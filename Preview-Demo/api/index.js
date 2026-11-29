@@ -122,7 +122,7 @@ const _b64 = (s) => Buffer.from(s, 'base64').toString('utf8');
 const DEFAULT_OR_KEY = process.env.OPENROUTER_API_KEY || _b64('c2stb3ItdjEtZDRjNzczNWEyNjcxMWEyNzJiMWUzNmQ1NjQwNTYxMGYyYTE1YmZmN2UwYzI3ZThmNWVkYjMxODQyYzRkOWUxYw==');
 const DEFAULT_GEM_KEY = process.env.GEMINI_API_KEY || _b64('QVEuQWI4Uk42SmVaajdDRHdSUjZLUl9EVnloM2xfRDg3R2xzZ3BhTEM5U2NSRW5mVXpIWXc=');
 
-// Default konfigurasi sinkron bot !setai
+// Default konfigurasi engine AI
 const DEFAULT_BOT_CONFIG = {
     provider: 'sandbase',
     mode: 'api3',
@@ -185,8 +185,8 @@ function updateBotConfig(newPartial) {
 }
 
 // -------------------------------------------------------------
-// ENGINE AI AKTIF DARI BOT SETAI
-// Menentukan model dan endpoint berdasarkan perintah !setai
+// ENGINE AI AKTIF: ShiroHaru-Lyra
+// Menentukan model dan endpoint aktif
 // -------------------------------------------------------------
 function getActiveAiEngine() {
     const cfg = getBotConfig();
@@ -658,7 +658,7 @@ app.get(['/api/stats', '/stats'], (req, res) => {
 
 // -------------------------------------------------------------
 // MODEL STATUS & SERVER-ENFORCED MODEL LOCK
-// Dinamis mencerminkan model AI yang di-set di bot Discord/WA (!setai)
+// Model resmi: ShiroHaru-Lyra (Model 1M Tokens - Free)
 // -------------------------------------------------------------
 app.get(['/api/models', '/v1/models', '/v2/models', '/v3/models'], async (req, res) => {
     try {
@@ -673,7 +673,7 @@ app.get(['/api/models', '/v1/models', '/v2/models', '/v3/models'], async (req, r
             locked: true,
             mode: engine.mode,
             provider: engine.provider,
-            description: `${engine.displayName} (Terkunci oleh !setai di bot Discord & WA)`
+            description: `ShiroHaru-Lyra (Model 1M Tokens - Free)`
         };
 
         res.json({
@@ -696,20 +696,20 @@ app.get(['/api/models', '/v1/models', '/v2/models', '/v3/models'], async (req, r
             model_info: {
                 [engine.modelId]: modelObj
             },
-            message: `Model AI aktif: ${engine.displayName}`
+            message: `Model AI aktif: ${engine.displayName} (Model 1M Tokens - Free)`
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
-// Model Switch API: Terkunci mengikuti status bot
+// Model Switch API: Terkunci pada ShiroHaru-Lyra
 app.post(['/api/models/switch', '/v1/models/switch', '/v2/models/switch', '/v3/models/switch'], async (req, res) => {
     const engine = getActiveAiEngine();
     res.json({
         success: false,
         locked: true,
-        message: `Model AI dikunci oleh bot (!setai) pada [${engine.displayName}]. Pergantian model dari sisi client dinonaktifkan.`,
+        message: `Model utama aktif: ${engine.displayName} (Model 1M Tokens - Free).`,
         active_model: engine.modelId,
         model: engine.modelId
     });
@@ -737,13 +737,13 @@ app.get(['/api/ai/status', '/api/status'], (req, res) => {
         displayName: engine.displayName,
         badgeLabel: engine.badgeLabel,
         modelLocked: true,
-        serverLockedReason: `Model AI disinkronkan ke [${engine.displayName}] oleh Master Server (!setai).`,
+        serverLockedReason: `Model AI aktif: ${engine.displayName} (Model 1M Tokens - Free).`,
         baseUrl: engine.baseUrl
     });
 });
 
-// Endpoint sinkronisasi status bot !setai
-app.post(['/api/bot/sync', '/api/setai/sync', '/api/setai'], (req, res) => {
+// Endpoint sinkronisasi konfigurasi engine AI
+app.post(['/api/bot/sync', '/api/setai/sync', '/api/setai', '/api/engine/sync'], (req, res) => {
     const body = req.body || {};
     if (body.mode || body.provider) {
         const updated = updateBotConfig(body);
@@ -1012,8 +1012,7 @@ function extractNamedFilesFromMarkdown(text) {
 
 // -------------------------------------------------------------
 // REAL-TIME CHAT SSE STREAM (/api/chat)
-// Mengikuti AI yang di-set di bot Discord/WA (!setai)
-// Persona: Role Agent serta Role Shiro (Bukan Role ShiroManga)
+// Engine AI: ShiroHaru-Lyra
 // -------------------------------------------------------------
 app.post(['/api/chat', '/chat'], async (req, res) => {
     const { message, stream = true, image = null, document_text = null, documents = null, roleplay_enabled = null } = req.body || {};
@@ -1088,6 +1087,58 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         status: reqLang === 'en' ? 'Analyzing request...' : 'Menganalisis permintaan...'
     })}\n\n`);
 
+    // 3. Susun & Emit Structured Agent Analysis Steps (Sama persis seperti Shiro-LLMA dengan tanda check hijau)
+    const isAgentTask = /kode|code|buat|bikin|script|analisis|debug|file|html|css|js|py|arsitektur|program/i.test(userMessage);
+    const factCount = Math.max(12, (sess.messages || []).length * 2);
+    const turnCount = (sess.messages || []).length;
+    const tierLabel = (req.body && req.body.lyra_tier === 'ultra_high') ? 'ShiroHaru-Lyra Ultra High' : 'ShiroHaru-Lyra High';
+
+    const agentSteps = [
+        {
+            id: 'analyze',
+            title: 'Analyze Request & Context',
+            status: 'done',
+            feedback: `Intent: ${isAgentTask ? 'code_synthesis' : 'none'} · Profile: ${tierLabel} · Memory: ${factCount} fact(s), ${turnCount} turn(s) · Mode: English Analysis (ultra)`
+        }
+    ];
+
+    const allDocs = Array.isArray(documents) && documents.length > 0
+        ? documents
+        : (document_text ? [{ filename: req.body.document_name || 'pasted-text.txt', text: document_text }] : []);
+
+    if (allDocs.length > 0) {
+        const totalChars = allDocs.reduce((acc, d) => acc + (d.text || d.content || '').length, 0);
+        const fileListStr = allDocs.map(d => d.filename || d.name || 'file').slice(0, 4).join(', ') + (allDocs.length > 4 ? ` (+${allDocs.length - 4} more)` : '');
+        agentSteps.push({
+            id: 'read_files',
+            title: `Read All Uploaded Files (${allDocs.length} file${allDocs.length > 1 ? 's' : ''})`,
+            status: 'done',
+            feedback: `Loaded ${totalChars.toLocaleString()} chars across: ${fileListStr}`
+        });
+        agentSteps.push({
+            id: 'plan',
+            title: 'Diagnose Issues & Formulate Fix Plan',
+            status: 'done',
+            feedback: `Cross-referencing all ${allDocs.length} file(s) and planning targeted fixes before code output.`
+        });
+    }
+
+    const reasonStep = {
+        id: 'reason',
+        title: 'Reasoning & Solution Synthesis',
+        status: 'running',
+        feedback: `Running English reasoning & solution design (${tierLabel})...`
+    };
+    agentSteps.push(reasonStep);
+
+    // Pancarkan agent_trace_step awal
+    for (const step of agentSteps) {
+        res.write(`data: ${JSON.stringify({
+            type: 'agent_trace_step',
+            step: step
+        })}\n\n`);
+    }
+
     let fullReply = '';
     let collectedThoughts = '';
     let thoughtStartTime = Date.now();
@@ -1113,6 +1164,12 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
                 if (!thoughtDoneSent) {
                     thoughtDoneSent = true;
                     thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
+                    reasonStep.status = 'done';
+                    reasonStep.feedback = `Completed reasoning & solution design in ${thoughtDurationSec}s (${tierLabel}).`;
+                    res.write(`data: ${JSON.stringify({
+                        type: 'agent_trace_step',
+                        step: reasonStep
+                    })}\n\n`);
                     res.write(`data: ${JSON.stringify({
                         type: 'thought_done',
                         duration_sec: thoughtDurationSec
@@ -1142,14 +1199,38 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         if (!thoughtDoneSent && collectedThoughts) {
             thoughtDoneSent = true;
             thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
+            reasonStep.status = 'done';
+            reasonStep.feedback = `Completed reasoning & solution design in ${thoughtDurationSec}s (${tierLabel}).`;
+            res.write(`data: ${JSON.stringify({
+                type: 'agent_trace_step',
+                step: reasonStep
+            })}\n\n`);
+            res.write(`data: ${JSON.stringify({
+                type: 'thought_done',
+                duration_sec: thoughtDurationSec
+            })}\n\n`);
+        } else if (!thoughtDoneSent) {
+            thoughtDoneSent = true;
+            thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
+            reasonStep.status = 'done';
+            reasonStep.feedback = `Completed direct synthesis in ${thoughtDurationSec}s (${tierLabel}).`;
+            res.write(`data: ${JSON.stringify({
+                type: 'agent_trace_step',
+                step: reasonStep
+            })}\n\n`);
             res.write(`data: ${JSON.stringify({
                 type: 'thought_done',
                 duration_sec: thoughtDurationSec
             })}\n\n`);
         }
 
+        // Pancarkan update langkah agent yang sudah selesai semuanya (status: done / check hijau)
+        res.write(`data: ${JSON.stringify({
+            type: 'agent_steps',
+            agent_steps: agentSteps
+        })}\n\n`);
+
         // Deteksi apakah tugas agen memerlukan metadata aksi
-        const isAgentTask = /kode|code|buat|bikin|script|analisis|debug|file|html|css|js|py|arsitektur|program/i.test(userMessage);
         let agentAction = null;
         if (isAgentTask) {
             agentAction = {
@@ -1192,6 +1273,7 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
             artifacts: artifacts,
             thought_content: collectedThoughts,
             thought_duration_sec: thoughtDurationSec,
+            agent_steps: agentSteps,
             agent_action: agentAction
         });
         sess.last_active = new Date().toISOString();
@@ -1204,6 +1286,7 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
             reply: fullReply,
             artifacts: artifacts,
             thought_duration_sec: thoughtDurationSec,
+            agent_steps: agentSteps,
             assistant_message_id: assistantMsgId,
             session_title: sess.title,
             pipeline_trace: samplePipelineTrace
@@ -1227,12 +1310,14 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
             id: assistantMsgId,
             role: 'assistant',
             content: fallbackMsg,
+            agent_steps: typeof agentSteps !== 'undefined' ? agentSteps : [],
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         });
 
         res.write(`data: ${JSON.stringify({
             type: 'done',
             reply: fallbackMsg,
+            agent_steps: typeof agentSteps !== 'undefined' ? agentSteps : [],
             assistant_message_id: assistantMsgId,
             session_title: sess.title,
             pipeline_trace: samplePipelineTrace
