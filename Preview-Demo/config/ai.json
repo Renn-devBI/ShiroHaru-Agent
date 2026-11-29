@@ -14,7 +14,7 @@
   "sandbaseFallbackModel": "deepseek/deepseek-v4-flash",
   "customUrl": "https://saskatchewan-patents-pretty-instances.trycloudflare.com/v3",
   "customApiKey": "shiro-sk-2267ec3a65b9f05084e9206e27177ec8",
-  "customModel": "ShiroHaru-0.1-Agent",
+  "customModel": "ShiroHaru-Lyra",
   "model": "sao10k/l3-lunaris-8b",
   "secondaryModel": "aion-labs/aion-rp-llama-3.1-8b",
   "fallbackModel": "meta-llama/llama-3.3-70b-instruct",

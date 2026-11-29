@@ -407,7 +407,7 @@ function syncActiveSessionUI() {
 }
 
 // State Mode Konteks Antigravity khusus ShiroHaru-Lyra-Agent
-const LYRA_DISPLAY_NAME = 'ShiroHaru-Lyra-Agent';
+const LYRA_DISPLAY_NAME = 'ShiroHaru-Lyra';
 const LYRA_TIER_LABELS = {
     low: 'ShiroHaru-Lyra Low',
     medium: 'ShiroHaru-Lyra Medium',

@@ -139,7 +139,7 @@ const DEFAULT_BOT_CONFIG = {
     sandbaseFallbackModel: 'deepseek/deepseek-v4-flash',
     customUrl: 'https://saskatchewan-patents-pretty-instances.trycloudflare.com/v3',
     customApiKey: 'shiro-sk-2267ec3a65b9f05084e9206e27177ec8',
-    customModel: 'ShiroHaru-0.1-Agent',
+    customModel: 'ShiroHaru-Lyra',
     model: 'sao10k/l3-lunaris-8b',
     secondaryModel: 'aion-labs/aion-rp-llama-3.1-8b',
     fallbackModel: 'meta-llama/llama-3.3-70b-instruct',
@@ -225,7 +225,7 @@ function getActiveAiEngine() {
             mode: 'custom',
             provider: 'custom',
             modelId: 'ShiroHaru-Lyra',
-            upstreamModel: cfg.customModel || 'ShiroHaru-0.1-Agent',
+            upstreamModel: cfg.customModel || 'ShiroHaru-Lyra',
             displayName: 'ShiroHaru-Lyra',
             badgeLabel: 'ShiroHaru-Lyra',
             baseUrl: cfg.customUrl || 'https://vii-courts-doubt-jets.trycloudflare.com/v3',
@@ -915,6 +915,57 @@ app.get(['/api/pipeline/events', '/pipeline/events'], (req, res) => {
     setTimeout(() => res.end(), 2000);
 });
 
+// Helper ekstraksi berkas bernama persis dari Markdown (mirip Shiro Agent Packager)
+function extractNamedFilesFromMarkdown(text) {
+    if (!text) return [];
+    const files = [];
+    const fenceRe = /```([^\n]*)\n([\s\S]*?)```/g;
+    let m;
+    let idx = 0;
+    const seenNames = new Set();
+    while ((m = fenceRe.exec(text)) !== null) {
+        const info = (m[1] || '').trim();
+        const code = (m[2] || '').trim();
+        if (!code) continue;
+        const firstTok = info.split(/\s+/)[0].toLowerCase();
+        if (firstTok === 'mermaid') continue;
+
+        idx++;
+        let filename = '';
+        let lang = '';
+
+        if (info.includes(':')) {
+            const parts = info.split(':');
+            lang = parts[0].trim().toLowerCase();
+            filename = parts.slice(1).join(':').trim();
+        } else if (info.includes('.')) {
+            filename = info;
+            lang = info.split('.').pop().toLowerCase();
+        } else {
+            lang = firstTok || 'text';
+            const extMap = { javascript: 'js', python: 'py', typescript: 'ts', html: 'html', css: 'css', json: 'json', markdown: 'md' };
+            const ext = extMap[lang] || lang || 'txt';
+            filename = `file_${idx}.${ext}`;
+        }
+
+        filename = filename.replace(/[<>:"|?*]/g, '').trim();
+        if (!filename) filename = `file_${idx}.txt`;
+        const base = path.basename(filename);
+
+        if (!seenNames.has(base.toLowerCase())) {
+            seenNames.add(base.toLowerCase());
+            files.push({
+                filename: filename,
+                basename: base,
+                content: code,
+                language: lang || 'text',
+                format: lang || 'text'
+            });
+        }
+    }
+    return files;
+}
+
 // -------------------------------------------------------------
 // REAL-TIME CHAT SSE STREAM (/api/chat)
 // Mengikuti AI yang di-set di bot Discord/WA (!setai)
@@ -973,7 +1024,18 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         active_session_id: sess.id
     })}\n\n`);
 
+    // 2. Emit status analisis awal
+    res.write(`data: ${JSON.stringify({
+        type: 'status',
+        status: reqLang === 'en' ? 'Analyzing request...' : 'Menganalisis permintaan...'
+    })}\n\n`);
+
     let fullReply = '';
+    let collectedThoughts = '';
+    let thoughtStartTime = Date.now();
+    let thoughtDoneSent = false;
+    let thoughtDurationSec = null;
+
     let heartbeatTimer = setInterval(() => {
         try { res.write(': heartbeat\n\n'); } catch (_) {}
     }, 1500);
@@ -990,12 +1052,25 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         fullReply = await executeAiStreamDirect(
             fullMessages,
             (token) => {
+                if (!thoughtDoneSent) {
+                    thoughtDoneSent = true;
+                    thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
+                    res.write(`data: ${JSON.stringify({
+                        type: 'thought_done',
+                        duration_sec: thoughtDurationSec
+                    })}\n\n`);
+                    res.write(`data: ${JSON.stringify({
+                        type: 'status',
+                        status: reqLang === 'en' ? 'Formulating response...' : 'Menyusun jawaban & solusi...'
+                    })}\n\n`);
+                }
                 res.write(`data: ${JSON.stringify({
                     type: 'token',
                     token: token
                 })}\n\n`);
             },
             (thought) => {
+                collectedThoughts += thought;
                 res.write(`data: ${JSON.stringify({
                     type: 'thought',
                     token: thought
@@ -1006,12 +1081,60 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
 
         stopHeartbeat();
 
-        // Simpan pesan balasan ke sesi percakapan
+        if (!thoughtDoneSent && collectedThoughts) {
+            thoughtDoneSent = true;
+            thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
+            res.write(`data: ${JSON.stringify({
+                type: 'thought_done',
+                duration_sec: thoughtDurationSec
+            })}\n\n`);
+        }
+
+        // Deteksi apakah tugas agen memerlukan metadata aksi
+        const isAgentTask = /kode|code|buat|bikin|script|analisis|debug|file|html|css|js|py|arsitektur|program/i.test(userMessage);
+        let agentAction = null;
+        if (isAgentTask) {
+            agentAction = {
+                tool: 'code_and_architecture_engine',
+                description: reqLang === 'en' ? 'Architecture analysis & code synthesis' : 'Menganalisis arsitektur sistem & sintesis kode',
+                status: 'success',
+                execution_time_sec: thoughtDurationSec || 1
+            };
+            res.write(`data: ${JSON.stringify({
+                type: 'agent_action',
+                agent_action: agentAction
+            })}\n\n`);
+        }
+
+        // Ekstraksi berkas kode sebagai Artifacts resmi (sama persis seperti Shiro Agent di Shiro-LLMA)
+        const extractedFiles = extractNamedFilesFromMarkdown(fullReply);
+        let artifacts = [];
+        if (extractedFiles.length > 0) {
+            artifacts = extractedFiles.map(f => ({
+                kind: 'file',
+                filename: f.filename,
+                basename: f.basename,
+                content: f.content,
+                language: f.language,
+                format: f.format,
+                download_url: `data:text/plain;charset=utf-8,${encodeURIComponent(f.content)}`
+            }));
+            res.write(`data: ${JSON.stringify({
+                type: 'artifacts',
+                artifacts: artifacts
+            })}\n\n`);
+        }
+
+        // Simpan pesan balasan ke sesi percakapan dengan metadata lengkap
         sess.messages.push({
             id: assistantMsgId,
             role: 'assistant',
             content: fullReply,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            artifacts: artifacts,
+            thought_content: collectedThoughts,
+            thought_duration_sec: thoughtDurationSec,
+            agent_action: agentAction
         });
         sess.last_active = new Date().toISOString();
         if (sess.title === 'Chat baru' || sess.title === 'Percakapan Baru' || sess.title === 'New chat') {
@@ -1021,6 +1144,8 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         res.write(`data: ${JSON.stringify({
             type: 'done',
             reply: fullReply,
+            artifacts: artifacts,
+            thought_duration_sec: thoughtDurationSec,
             assistant_message_id: assistantMsgId,
             session_title: sess.title,
             pipeline_trace: samplePipelineTrace
