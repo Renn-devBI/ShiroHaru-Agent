@@ -1011,6 +1011,30 @@ function extractNamedFilesFromMarkdown(text) {
 }
 
 // -------------------------------------------------------------
+// PENENTU TUGAS AGEN (HEAVY TASK) VS OBROLAN BIASA (CASUAL CHAT)
+// Selaras dengan prinsip _is_heavy_agent_task pada Shiro-LLMA
+// -------------------------------------------------------------
+const HEAVY_TASK_REGEX = /(?:\b(?:kode|code|script|skrip|website|html|css|javascript|typescript|python|flask|fastapi|react|vue|sql|database|db|api|endpoint|bug|error|traceback|exception|debug|fix|perbaiki|buatkan|buatin|bikinkan|bikinin|bikin|create|build|develop|implement|refactor|optimasi|optimize|deploy|server|docker|zip|tar|rar|7z|compress|kompres|arsip|analisa|analisis|analyze|audit|review|bandingkan|compare|arsitektur|algoritma|hitung|rumus|carikan|cariin|cari\s+di|search|google|browsing|browse|render|generate)\b|\b[\w\-]+\.(?:py|js|ts|html|css|json|sql|sh|app|jsx|tsx|java|cpp|go|rs)\b)/i;
+
+const CASUAL_CHAT_REGEX = /^(?:(?:halo|hai|hi|hello|hey|selamat\s+(?:pagi|siang|sore|malam))(?:\s+(?:shiro|kak|semua))?[\s,!?.]*$|(?:oke|ok|sip|mantap|keren|hebat|bagus|terima\s+kasih|makasih|thanks|thank\s+you)(?:\s+(?:shiro|kak|ya|banget))?[\s,!?.]*$|(?:siapa|siapakah)\s+(?:kamu|kau|anda|shiro|namamu|nama\s+kamu|pencipta(?:mu|\s+kamu)?|pembuat(?:mu|\s+kamu)?|developer(?:mu|\s+kamu)?|pengembang(?:mu|\s+kamu)?)\b|(?:kamu|kau|anda|shiro)\s+(?:itu\s+)?siapa\b|siapa\s+yang\s+(?:buat|bikin|membuat|menciptakan|mengembangkan)\s+(?:kamu|shiro)\b|(?:apa\s+kabar|gimana\s+kabar(?:mu)?|kamu\s+(?:sedang|lagi)\s+apa|lagi\s+ngapain|shiro\s+(?:kamu\s+)?(?:sedang|lagi)\s+apa)\b|(?:who\s+are\s+you|what\s+are\s+you|who\s+(?:made|created|built|developed)\s+you|how\s+are\s+you|what\s+can\s+you\s+do)\b|(?:kamu|shiro|anda)\s+bisa\s+apa(?:\s+aja|\s+saja)?[\s?!.,]*$|(?:apakah\s+)?(?:kamu|shiro|kau|anda)\s+(?:bisa|dapat|mampu|support|mendukung|punya\s+fitur)\b|(?:can\s+you|do\s+you\s+support|are\s+you\s+able\s+to)\b)/i;
+
+function isHeavyAgentTask(promptText, hasDoc = false, hasImage = false) {
+    if (hasDoc || hasImage) return true;
+    const txt = String(promptText || '').trim();
+    if (!txt) return false;
+    if (!txt.includes('\n') && txt.length <= 130 && CASUAL_CHAT_REGEX.test(txt)) {
+        return false;
+    }
+    if (txt.includes('```') || HEAVY_TASK_REGEX.test(txt)) {
+        return true;
+    }
+    if (txt.includes('\n') && txt.length > 130) {
+        return true;
+    }
+    return false;
+}
+
+// -------------------------------------------------------------
 // REAL-TIME CHAT SSE STREAM (/api/chat)
 // Engine AI: ShiroHaru-Lyra
 // -------------------------------------------------------------
@@ -1081,62 +1105,74 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         active_session_id: sess.id
     })}\n\n`);
 
-    // 2. Emit status analisis awal
-    res.write(`data: ${JSON.stringify({
-        type: 'status',
-        status: reqLang === 'en' ? 'Analyzing request...' : 'Menganalisis permintaan...'
-    })}\n\n`);
-
-    // 3. Susun & Emit Structured Agent Analysis Steps (Sama persis seperti Shiro-LLMA dengan tanda check hijau)
-    const isAgentTask = /kode|code|buat|bikin|script|analisis|debug|file|html|css|js|py|arsitektur|program/i.test(userMessage);
-    const factCount = Math.max(12, (sess.messages || []).length * 2);
-    const turnCount = (sess.messages || []).length;
-    const tierLabel = (req.body && req.body.lyra_tier === 'ultra_high') ? 'ShiroHaru-Lyra Ultra High' : 'ShiroHaru-Lyra High';
-
-    const agentSteps = [
-        {
-            id: 'analyze',
-            title: 'Analyze Request & Context',
-            status: 'done',
-            feedback: `Intent: ${isAgentTask ? 'code_synthesis' : 'none'} · Profile: ${tierLabel} · Memory: ${factCount} fact(s), ${turnCount} turn(s) · Mode: English Analysis (ultra)`
-        }
-    ];
-
+    // Deteksi berkas dokumen / gambar lampiran
     const allDocs = Array.isArray(documents) && documents.length > 0
         ? documents
         : (document_text ? [{ filename: req.body.document_name || 'pasted-text.txt', text: document_text }] : []);
+    const hasDoc = allDocs.length > 0;
+    const hasImage = Boolean(image);
 
-    if (allDocs.length > 0) {
-        const totalChars = allDocs.reduce((acc, d) => acc + (d.text || d.content || '').length, 0);
-        const fileListStr = allDocs.map(d => d.filename || d.name || 'file').slice(0, 4).join(', ') + (allDocs.length > 4 ? ` (+${allDocs.length - 4} more)` : '');
+    // Evaluasi apakah percakapan memerlukan alur agen berat (analisis mendalam) atau cukup obrolan biasa
+    const isHeavy = isHeavyAgentTask(userMessage, hasDoc, hasImage);
+    const isAgentTask = isHeavy && (hasDoc || /kode|code|buat|bikin|script|analisis|debug|file|html|css|js|py|arsitektur|program/i.test(userMessage));
+    const tierLabel = (req.body && req.body.lyra_tier === 'ultra_high') ? 'ShiroHaru-Lyra Ultra High' : 'ShiroHaru-Lyra High';
+
+    // 2. Emit status awal sesuai jenis percakapan
+    const initialStatus = isHeavy
+        ? (reqLang === 'en' ? 'Analyzing request...' : 'Menganalisis permintaan...')
+        : (reqLang === 'en' ? 'Shiro is thinking...' : 'Shiro sedang berpikir...');
+    res.write(`data: ${JSON.stringify({
+        type: 'status',
+        status: initialStatus
+    })}\n\n`);
+
+    // 3. Susun & Emit Structured Agent Trace Steps (HANYA untuk tugas agen berat / analisis mendalam seperti Shiro-LLMA)
+    const agentSteps = [];
+    let reasonStep = null;
+
+    if (isHeavy) {
+        const factCount = Math.max(12, (sess.messages || []).length * 2);
+        const turnCount = (sess.messages || []).length;
+
         agentSteps.push({
-            id: 'read_files',
-            title: `Read All Uploaded Files (${allDocs.length} file${allDocs.length > 1 ? 's' : ''})`,
+            id: 'analyze',
+            title: 'Analyze Request & Context',
             status: 'done',
-            feedback: `Loaded ${totalChars.toLocaleString()} chars across: ${fileListStr}`
+            feedback: `Intent: ${isAgentTask ? 'code_synthesis' : 'deep_analysis'} · Profile: ${tierLabel} · Memory: ${factCount} fact(s), ${turnCount} turn(s) · Mode: English Analysis (ultra)`
         });
-        agentSteps.push({
-            id: 'plan',
-            title: 'Diagnose Issues & Formulate Fix Plan',
-            status: 'done',
-            feedback: `Cross-referencing all ${allDocs.length} file(s) and planning targeted fixes before code output.`
-        });
-    }
 
-    const reasonStep = {
-        id: 'reason',
-        title: 'Reasoning & Solution Synthesis',
-        status: 'running',
-        feedback: `Running English reasoning & solution design (${tierLabel})...`
-    };
-    agentSteps.push(reasonStep);
+        if (hasDoc) {
+            const totalChars = allDocs.reduce((acc, d) => acc + (d.text || d.content || '').length, 0);
+            const fileListStr = allDocs.map(d => d.filename || d.name || 'file').slice(0, 4).join(', ') + (allDocs.length > 4 ? ` (+${allDocs.length - 4} more)` : '');
+            agentSteps.push({
+                id: 'read_files',
+                title: `Read All Uploaded Files (${allDocs.length} file${allDocs.length > 1 ? 's' : ''})`,
+                status: 'done',
+                feedback: `Loaded ${totalChars.toLocaleString()} chars across: ${fileListStr}`
+            });
+            agentSteps.push({
+                id: 'plan',
+                title: 'Diagnose Issues & Formulate Fix Plan',
+                status: 'done',
+                feedback: `Cross-referencing all ${allDocs.length} file(s) and planning targeted fixes before code output.`
+            });
+        }
 
-    // Pancarkan agent_trace_step awal
-    for (const step of agentSteps) {
-        res.write(`data: ${JSON.stringify({
-            type: 'agent_trace_step',
-            step: step
-        })}\n\n`);
+        reasonStep = {
+            id: 'reason',
+            title: 'Reasoning & Solution Synthesis',
+            status: 'running',
+            feedback: `Running English reasoning & solution design (${tierLabel})...`
+        };
+        agentSteps.push(reasonStep);
+
+        // Pancarkan event awal agent_trace_step untuk tugas agen berat
+        for (const step of agentSteps) {
+            res.write(`data: ${JSON.stringify({
+                type: 'agent_trace_step',
+                step: step
+            })}\n\n`);
+        }
     }
 
     let fullReply = '';
@@ -1164,19 +1200,21 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
                 if (!thoughtDoneSent) {
                     thoughtDoneSent = true;
                     thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
-                    reasonStep.status = 'done';
-                    reasonStep.feedback = `Completed reasoning & solution design in ${thoughtDurationSec}s (${tierLabel}).`;
-                    res.write(`data: ${JSON.stringify({
-                        type: 'agent_trace_step',
-                        step: reasonStep
-                    })}\n\n`);
+                    if (reasonStep) {
+                        reasonStep.status = 'done';
+                        reasonStep.feedback = `Completed reasoning & solution design in ${thoughtDurationSec}s (${tierLabel}).`;
+                        res.write(`data: ${JSON.stringify({
+                            type: 'agent_trace_step',
+                            step: reasonStep
+                        })}\n\n`);
+                    }
                     res.write(`data: ${JSON.stringify({
                         type: 'thought_done',
                         duration_sec: thoughtDurationSec
                     })}\n\n`);
                     res.write(`data: ${JSON.stringify({
                         type: 'status',
-                        status: reqLang === 'en' ? 'Formulating response...' : 'Menyusun jawaban & solusi...'
+                        status: reqLang === 'en' ? 'Formulating response...' : 'Menyusun jawaban...'
                     })}\n\n`);
                 }
                 res.write(`data: ${JSON.stringify({
@@ -1196,39 +1234,30 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
 
         stopHeartbeat();
 
-        if (!thoughtDoneSent && collectedThoughts) {
+        if (!thoughtDoneSent) {
             thoughtDoneSent = true;
             thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
-            reasonStep.status = 'done';
-            reasonStep.feedback = `Completed reasoning & solution design in ${thoughtDurationSec}s (${tierLabel}).`;
-            res.write(`data: ${JSON.stringify({
-                type: 'agent_trace_step',
-                step: reasonStep
-            })}\n\n`);
-            res.write(`data: ${JSON.stringify({
-                type: 'thought_done',
-                duration_sec: thoughtDurationSec
-            })}\n\n`);
-        } else if (!thoughtDoneSent) {
-            thoughtDoneSent = true;
-            thoughtDurationSec = Math.max(1, Math.round((Date.now() - thoughtStartTime) / 1000));
-            reasonStep.status = 'done';
-            reasonStep.feedback = `Completed direct synthesis in ${thoughtDurationSec}s (${tierLabel}).`;
-            res.write(`data: ${JSON.stringify({
-                type: 'agent_trace_step',
-                step: reasonStep
-            })}\n\n`);
+            if (reasonStep) {
+                reasonStep.status = 'done';
+                reasonStep.feedback = `Completed reasoning & solution design in ${thoughtDurationSec}s (${tierLabel}).`;
+                res.write(`data: ${JSON.stringify({
+                    type: 'agent_trace_step',
+                    step: reasonStep
+                })}\n\n`);
+            }
             res.write(`data: ${JSON.stringify({
                 type: 'thought_done',
                 duration_sec: thoughtDurationSec
             })}\n\n`);
         }
 
-        // Pancarkan update langkah agent yang sudah selesai semuanya (status: done / check hijau)
-        res.write(`data: ${JSON.stringify({
-            type: 'agent_steps',
-            agent_steps: agentSteps
-        })}\n\n`);
+        // Pancarkan update langkah agent jika tugas agen berat
+        if (agentSteps.length > 0) {
+            res.write(`data: ${JSON.stringify({
+                type: 'agent_steps',
+                agent_steps: agentSteps
+            })}\n\n`);
+        }
 
         // Deteksi apakah tugas agen memerlukan metadata aksi
         let agentAction = null;
