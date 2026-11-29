@@ -987,6 +987,159 @@
         </div>
     </div>
 
+    <!-- Modal Selamat Datang & Informasi Preview ShiroHaru-Lyra (Pop up latar belakang blur, default English) -->
+    <div id="preview-welcome-modal" class="preview-welcome-overlay">
+        <div class="preview-welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-modal-title">
+            <div class="preview-welcome-glow"></div>
+            <div class="preview-welcome-header">
+                <div class="preview-welcome-badge">
+                    <i class="ph ph-sparkle"></i>
+                    <span>Preview Information</span>
+                </div>
+                <div class="preview-welcome-lang-toggle">
+                    <button type="button" class="lang-toggle-btn active" id="btn-welcome-en" onclick="setWelcomeModalLanguage('en')">EN</button>
+                    <span class="lang-sep">|</span>
+                    <button type="button" class="lang-toggle-btn" id="btn-welcome-id" onclick="setWelcomeModalLanguage('id')">ID</button>
+                </div>
+            </div>
+            
+            <div class="preview-welcome-content">
+                <h2 id="welcome-modal-title" class="preview-welcome-title">ShiroHaru-Lyra Preview</h2>
+                <div class="preview-welcome-body">
+                    <p id="welcome-text-en" class="welcome-text">
+                        This website is a static preview of <strong>ShiroHaru-Lyra</strong>. You can chat freely, but you cannot upload or download files because the serverless hosting does not support file storage.
+                    </p>
+                    <p id="welcome-text-id" class="welcome-text hidden">
+                        WEB ini adalah preview dari <strong>ShiroHaru-Lyra</strong>, sifat nya statis anda bisa melakukan chat tapi anda tidak bisa mengunduh file/up file karena Hosting tidak support menerima file.
+                    </p>
+                </div>
+                
+                <div class="preview-welcome-badges">
+                    <span class="preview-pill"><i class="ph ph-cpu"></i> Model: ShiroHaru-Lyra</span>
+                    <span class="preview-pill"><i class="ph ph-cloud-slash"></i> Static Serverless Host</span>
+                    <span class="preview-pill"><i class="ph ph-chat-teardrop-dots"></i> Direct Chat Active</span>
+                </div>
+            </div>
+
+            <div class="preview-welcome-actions">
+                <button type="button" id="welcome-confirm-btn" class="btn-welcome-confirm" onclick="dismissWelcomeModal()">
+                    <span id="welcome-confirm-label">Understand &amp; Continue</span>
+                    <i class="ph ph-arrow-right"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notifikasi Peringatan di Pojok Kanan Bawah (Bottom Right Warning Toast: English & Indonesia) -->
+    <div id="preview-disclaimer-toast" class="preview-disclaimer-toast" role="alert">
+        <div class="disclaimer-header">
+            <div class="disclaimer-badge">
+                <i class="ph ph-warning-circle"></i>
+                <span class="disclaimer-title-text" id="disclaimer-title">Peringatan / Notice</span>
+            </div>
+            <div class="disclaimer-actions">
+                <button type="button" class="disclaimer-lang-btn active" id="disclaimer-lang-all" onclick="setDisclaimerLanguage('all')" title="Tampilkan Semua / Show All">ALL</button>
+                <button type="button" class="disclaimer-lang-btn" id="disclaimer-lang-en" onclick="setDisclaimerLanguage('en')">EN</button>
+                <button type="button" class="disclaimer-lang-btn" id="disclaimer-lang-id" onclick="setDisclaimerLanguage('id')">ID</button>
+                <button type="button" class="disclaimer-collapse-btn" onclick="toggleDisclaimerToast()" title="Minimize / Perkecil" aria-label="Minimize notification">
+                    <i class="ph ph-caret-down" id="disclaimer-collapse-icon"></i>
+                </button>
+            </div>
+        </div>
+        <div class="disclaimer-content" id="disclaimer-content-body">
+            <div class="disclaimer-text-row" id="disclaimer-text-en">
+                <span class="disclaimer-lang-tag">EN</span>
+                <p>Chat cannot be used as training datasets. This is a standard AI chat preview, not the autonomous AI Agent, though the basic API server originates from the AI agent.</p>
+            </div>
+            <div class="disclaimer-text-row" id="disclaimer-text-id">
+                <span class="disclaimer-lang-tag">ID</span>
+                <p>Chat tidak bisa digunakan sebagai data set training, ini AI chat bot biasa bukan AI Agent tapi basic API server merupakan dari AI Agent.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Modal Sambutan & Informasi Preview ShiroHaru-Lyra
+        window.dismissWelcomeModal = function() {
+            var modal = document.getElementById('preview-welcome-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                try { sessionStorage.setItem('shiro_welcome_dismissed', 'true'); } catch (_) {}
+            }
+        };
+
+        window.setWelcomeModalLanguage = function(lang) {
+            var textEn = document.getElementById('welcome-text-en');
+            var textId = document.getElementById('welcome-text-id');
+            var btnEn = document.getElementById('btn-welcome-en');
+            var btnId = document.getElementById('btn-welcome-id');
+            var confirmLabel = document.getElementById('welcome-confirm-label');
+            var title = document.getElementById('welcome-modal-title');
+
+            if (lang === 'id') {
+                if (textEn) textEn.classList.add('hidden');
+                if (textId) textId.classList.remove('hidden');
+                if (btnEn) btnEn.classList.remove('active');
+                if (btnId) btnId.classList.add('active');
+                if (confirmLabel) confirmLabel.textContent = 'Mengerti & Lanjutkan';
+                if (title) title.textContent = 'Informasi Preview ShiroHaru-Lyra';
+            } else {
+                if (textEn) textEn.classList.remove('hidden');
+                if (textId) textId.classList.add('hidden');
+                if (btnEn) btnEn.classList.add('active');
+                if (btnId) btnId.classList.remove('active');
+                if (confirmLabel) confirmLabel.textContent = 'Understand & Continue';
+                if (title) title.textContent = 'ShiroHaru-Lyra Preview';
+            }
+        };
+
+        // Persistent Disclaimer Toast (Pojok Kanan Bawah)
+        window.toggleDisclaimerToast = function() {
+            var toast = document.getElementById('preview-disclaimer-toast');
+            var icon = document.getElementById('disclaimer-collapse-icon');
+            if (!toast) return;
+            toast.classList.toggle('minimized');
+            if (icon) {
+                icon.className = toast.classList.contains('minimized') ? 'ph ph-caret-up' : 'ph ph-caret-down';
+            }
+        };
+
+        window.setDisclaimerLanguage = function(lang) {
+            var btnAll = document.getElementById('disclaimer-lang-all');
+            var btnEn = document.getElementById('disclaimer-lang-en');
+            var btnId = document.getElementById('disclaimer-lang-id');
+            var rowEn = document.getElementById('disclaimer-text-en');
+            var rowId = document.getElementById('disclaimer-text-id');
+
+            if (btnAll) btnAll.classList.toggle('active', lang === 'all');
+            if (btnEn) btnEn.classList.toggle('active', lang === 'en');
+            if (btnId) btnId.classList.toggle('active', lang === 'id');
+
+            if (rowEn && rowId) {
+                if (lang === 'en') {
+                    rowEn.classList.remove('hidden');
+                    rowId.classList.add('hidden');
+                } else if (lang === 'id') {
+                    rowEn.classList.add('hidden');
+                    rowId.classList.remove('hidden');
+                } else {
+                    rowEn.classList.remove('hidden');
+                    rowId.classList.remove('hidden');
+                }
+            }
+        };
+
+        // Inisialisasi awal saat halaman dibuka
+        (function() {
+            try {
+                if (sessionStorage.getItem('shiro_welcome_dismissed') === 'true') {
+                    var m = document.getElementById('preview-welcome-modal');
+                    if (m) m.classList.add('hidden');
+                }
+            } catch (_) {}
+        })();
+    </script>
+
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>

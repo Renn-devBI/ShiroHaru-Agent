@@ -4939,3 +4939,336 @@ body.sidebar-resizing iframe {
     object-fit: cover;
     display: block;
 }
+
+/* ============================================================
+   PREVIEW WELCOME MODAL (SHIROHARU-LYRA) & BOTTOM-RIGHT WARNING
+   ============================================================ */
+.preview-welcome-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 999999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem;
+    background: rgba(5, 8, 16, 0.78);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.3s ease;
+}
+
+.preview-welcome-overlay.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.preview-welcome-card {
+    position: relative;
+    width: 100%;
+    max-width: 520px;
+    background: #111827;
+    background: linear-gradient(145deg, rgba(23, 31, 51, 0.95), rgba(13, 18, 30, 0.98));
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6), 0 0 30px rgba(139, 92, 246, 0.15);
+    border-radius: 16px;
+    padding: 1.75rem;
+    color: #e5e7eb;
+    overflow: hidden;
+    animation: welcomeCardPop 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes welcomeCardPop {
+    from {
+        transform: scale(0.92) translateY(12px);
+        opacity: 0;
+    }
+    to {
+        transform: scale(1) translateY(0);
+        opacity: 1;
+    }
+}
+
+.preview-welcome-glow {
+    position: absolute;
+    top: -60px;
+    right: -60px;
+    width: 160px;
+    height: 160px;
+    background: radial-gradient(circle, rgba(139, 92, 246, 0.35) 0%, transparent 70%);
+    pointer-events: none;
+    filter: blur(20px);
+}
+
+.preview-welcome-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 1.25rem;
+}
+
+.preview-welcome-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    background: rgba(139, 92, 246, 0.18);
+    border: 1px solid rgba(139, 92, 246, 0.4);
+    color: #c4b5fd;
+    font-size: 0.8rem;
+    font-weight: 600;
+    border-radius: 9999px;
+    letter-spacing: 0.02em;
+}
+
+.preview-welcome-lang-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 2px 6px;
+    border-radius: 8px;
+}
+
+.lang-toggle-btn {
+    background: transparent;
+    border: none;
+    color: #9ca3af;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.lang-toggle-btn.active {
+    background: rgba(139, 92, 246, 0.35);
+    color: #ffffff;
+}
+
+.lang-sep {
+    color: rgba(255, 255, 255, 0.2);
+    font-size: 0.75rem;
+}
+
+.preview-welcome-title {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: #f9fafb;
+    margin: 0 0 0.85rem 0;
+    letter-spacing: -0.01em;
+}
+
+.preview-welcome-body .welcome-text {
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: #d1d5db;
+    margin: 0 0 1.25rem 0;
+}
+
+.preview-welcome-body .welcome-text strong {
+    color: #a78bfa;
+    font-weight: 600;
+}
+
+.preview-welcome-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.preview-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    color: #9ca3af;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 0.25rem 0.6rem;
+    border-radius: 6px;
+}
+
+.preview-pill i {
+    color: #8b5cf6;
+}
+
+.preview-welcome-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.btn-welcome-confirm {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 1.4rem;
+    background: linear-gradient(135deg, #7c3aed, #6366f1);
+    border: none;
+    border-radius: 10px;
+    color: #ffffff;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(124, 58, 237, 0.4);
+    transition: transform 0.15s, box-shadow 0.15s, opacity 0.15s;
+}
+
+.btn-welcome-confirm:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(124, 58, 237, 0.5);
+    opacity: 0.95;
+}
+
+.btn-welcome-confirm:active {
+    transform: translateY(0);
+}
+
+/* ============================================================
+   BOTTOM-RIGHT PERSISTENT WARNING NOTIFICATION
+   ============================================================ */
+.preview-disclaimer-toast {
+    position: fixed;
+    bottom: 1.25rem;
+    right: 1.25rem;
+    z-index: 99998;
+    max-width: 420px;
+    width: calc(100vw - 2.5rem);
+    background: rgba(17, 24, 39, 0.94);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    border-radius: 12px;
+    padding: 0.9rem 1.1rem;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 15px rgba(245, 158, 11, 0.12);
+    color: #f3f4f6;
+    font-family: inherit;
+    transition: transform 0.3s ease, opacity 0.3s ease, max-width 0.3s ease;
+    animation: disclaimerSlideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes disclaimerSlideIn {
+    from {
+        transform: translateY(30px);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+.preview-disclaimer-toast.minimized .disclaimer-content {
+    display: none;
+}
+
+.preview-disclaimer-toast.minimized {
+    padding: 0.6rem 0.9rem;
+    max-width: 280px;
+    background: rgba(17, 24, 39, 0.88);
+}
+
+.disclaimer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.disclaimer-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #fbbf24;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.disclaimer-badge i {
+    font-size: 1.1rem;
+    color: #f59e0b;
+}
+
+.disclaimer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.disclaimer-lang-btn {
+    background: transparent;
+    border: none;
+    color: #9ca3af;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 1px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.disclaimer-lang-btn.active {
+    background: rgba(245, 158, 11, 0.25);
+    color: #fbbf24;
+}
+
+.disclaimer-lang-sep {
+    color: rgba(255, 255, 255, 0.2);
+    font-size: 0.72rem;
+}
+
+.disclaimer-collapse-btn {
+    background: transparent;
+    border: none;
+    color: #9ca3af;
+    cursor: pointer;
+    padding: 2px 4px;
+    font-size: 0.85rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    transition: color 0.2s, background 0.2s;
+}
+
+.disclaimer-collapse-btn:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.disclaimer-content {
+    margin-top: 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.disclaimer-text-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: #d1d5db;
+}
+
+.disclaimer-lang-tag {
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(245, 158, 11, 0.15);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.disclaimer-text-row p {
+    margin: 0;
+}

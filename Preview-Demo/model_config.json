@@ -1,16 +1,16 @@
 {
-  "current_model": "deepseek/deepseek-v4.1-flash:free",
-  "current_model_display_name": "DeepSeek-v4-Flash (API3)",
+  "current_model": "ShiroHaru-Lyra",
+  "current_model_display_name": "ShiroHaru-Lyra",
   "available_models": [
-    "deepseek/deepseek-v4.1-flash:free"
+    "ShiroHaru-Lyra"
   ],
   "model_info": {
-    "deepseek/deepseek-v4.1-flash:free": {
-      "name": "deepseek/deepseek-v4.1-flash:free",
-      "display_name": "DeepSeek-v4-Flash (API3)",
-      "badge_label": "DeepSeek-v4-Flash",
-      "description": "DeepSeek-v4-Flash (Cognitive Reasoning & AI Agent Engine)",
-      "family": "DeepSeek Cognitive Reasoning",
+    "ShiroHaru-Lyra": {
+      "name": "ShiroHaru-Lyra",
+      "display_name": "ShiroHaru-Lyra",
+      "badge_label": "ShiroHaru-Lyra",
+      "description": "ShiroHaru-Lyra (AI Cognitive Reasoning & Agent Engine)",
+      "family": "ShiroHaru Cognitive Architecture",
       "locked": true
     }
   }
