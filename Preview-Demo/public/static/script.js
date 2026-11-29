@@ -603,6 +603,9 @@ const SHIRO_I18N = {
         edit_msg: 'Edit pesan',
         copy_msg: 'Salin pesan',
         copy_reply: 'Salin jawaban',
+        download_reply: 'Unduh jawaban',
+        download_msg: 'Unduh pesan',
+        download_reply_tooltip: 'Unduh jawaban ini sebagai berkas Markdown',
         regen_reply: 'Buat ulang jawaban',
         no_sessions: 'Belum ada riwayat chat.',
         delete_chat_tooltip: 'Hapus chat ini',
@@ -822,6 +825,9 @@ const SHIRO_I18N = {
         edit_msg: 'Edit message',
         copy_msg: 'Copy message',
         copy_reply: 'Copy reply',
+        download_reply: 'Download reply',
+        download_msg: 'Download message',
+        download_reply_tooltip: 'Download this reply as a Markdown file',
         regen_reply: 'Regenerate reply',
         no_sessions: 'No conversation history yet.',
         delete_chat_tooltip: 'Delete this chat',
@@ -1259,6 +1265,64 @@ function applyMermaidTheme() {
 
 let mermaidCounter = 0;
 
+async function copyTextToClipboard(text) {
+    if (text === null || text === undefined) return false;
+    const str = String(text);
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(str);
+            return true;
+        } catch (e) {
+            console.warn('[Clipboard API failed, trying fallback]', e);
+        }
+    }
+    try {
+        const textarea = document.createElement('textarea');
+        textarea.value = str;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        const successful = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        return successful;
+    } catch (err) {
+        console.error('[Fallback copy failed]', err);
+        return false;
+    }
+}
+
+function downloadFileContent(content, filename, mimeType = 'text/plain;charset=utf-8') {
+    if (!content && content !== '') return false;
+    const safeName = (typeof sanitizeDownloadFilename === 'function' ? sanitizeDownloadFilename(filename) : String(filename || '')) || 'download.txt';
+    try {
+        const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = safeName;
+        link.setAttribute('target', '_blank');
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => {
+            try {
+                document.body.removeChild(link);
+                URL.revokeObjectURL(blobUrl);
+            } catch (_) {}
+        }, 1500);
+        return true;
+    } catch (err) {
+        console.error('[Download trigger failed]', err);
+        return false;
+    }
+}
+
 function looksLikeCodeFilename(cand) {
     if (!cand) return false;
     const cleaned = String(cand).trim().replace(/^[`"'\(\[]+|[`"'\)\],.;:]+$/g, '');
@@ -1344,6 +1408,16 @@ function extractFilenameForCodeBlock(fenceInfo, precedingText, rawCode) {
                      || firstLines.match(/^(?:(?:\/\/|#|<!--|\/\*|--)\s*)([a-zA-Z0-9_\-\/\\]+\.[a-zA-Z0-9]{1,12})(?:\s*(?:-->|\*\/))?\s*$/m);
         if (fnMatch && fnMatch[1] && looksLikeCodeFilename(fnMatch[1])) {
             detectedFile = fnMatch[1].trim();
+        }
+    }
+
+    if (detectedFile && cleanLang) {
+        const fileExt = (detectedFile.split('.').pop() || '').toLowerCase();
+        const expectedExt = CODE_LANG_EXT_MAP[cleanLang] || cleanLang;
+        if (fileExt !== expectedExt && !['txt', 'text'].includes(expectedExt)) {
+            if (cleanLang === 'css' && fileExt === 'html') detectedFile = 'style.css';
+            else if (cleanLang === 'js' && (fileExt === 'html' || fileExt === 'css')) detectedFile = 'script.js';
+            else if (cleanLang === 'html' && (fileExt === 'css' || fileExt === 'js')) detectedFile = 'index.html';
         }
     }
 
@@ -1724,7 +1798,7 @@ function parseMessageContent(text) {
                 ? renderDiffCodeHTML(rawCode)
                 : `<pre><code class="${langClass}">${escapeHtml(rawCode)}</code></pre>`;
             codeBlocks.push(`
-                <div class="code-block-wrapper" data-lang="${escapeHtml(cleanLang || 'txt')}" data-filename="${escapeHtml(detectedFilename)}" data-downloadable="${canDownload ? 'true' : 'false'}">
+                <div class="code-block-wrapper" data-lang="${escapeHtml(cleanLang || 'txt')}" data-filename="${escapeHtml(detectedFilename)}" data-downloadable="${canDownload ? 'true' : 'false'}" data-raw-code="${escapeHtml(rawCode)}">
                     <div class="code-block-header">
                         <span class="code-lang-label">${headerLabelHTML}</span>
                         <div class="code-block-actions">
@@ -1951,9 +2025,13 @@ const CODE_LANG_EXT_MAP = {
 
 function resolveCodeBlockMeta(wrapper) {
     if (!wrapper) return null;
-    const codeEl = wrapper.querySelector('code');
-    if (!codeEl) return null;
-    const text = codeEl.innerText || codeEl.textContent;
+    let text = '';
+    if (wrapper.dataset.rawCode) {
+        text = decodeHtmlEntities(wrapper.dataset.rawCode);
+    } else {
+        const codeEl = wrapper.querySelector('code');
+        text = (codeEl ? codeEl.textContent : '') || wrapper.innerText || '';
+    }
     if (!text) return null;
 
     const rawLang = (wrapper.dataset.lang || '').trim().toLowerCase();
@@ -1970,6 +2048,14 @@ function resolveCodeBlockMeta(wrapper) {
     }
     if (!filename && looksLikeCodeFilename(rawLang)) {
         filename = sanitizeDownloadFilename(rawLang);
+    }
+
+    if (filename && rawLang) {
+        const fExt = filename.split('.').pop().toLowerCase();
+        if (rawLang === 'css' && fExt !== 'css') filename = 'style.css';
+        else if (rawLang === 'html' && fExt !== 'html') filename = 'index.html';
+        else if (rawLang === 'js' && (fExt !== 'js' && fExt !== 'mjs')) filename = 'script.js';
+        else if (rawLang === 'py' && fExt !== 'py') filename = 'main.py';
     }
 
     if (!filename) {
@@ -2012,16 +2098,8 @@ function downloadCodeFromWrapper(wrapper, feedbackBtn = null, silent = false) {
     const meta = resolveCodeBlockMeta(wrapper);
     if (!meta) return null;
     try {
-        const blob = new Blob([meta.text], { type: meta.mimeType });
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = meta.filename;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        const ok = downloadFileContent(meta.text, meta.filename, meta.mimeType);
+        if (!ok) throw new Error('Download trigger failed');
 
         if (feedbackBtn) {
             const span = feedbackBtn.querySelector('span');
@@ -2029,13 +2107,13 @@ function downloadCodeFromWrapper(wrapper, feedbackBtn = null, silent = false) {
             const oldText = span ? span.textContent : '';
             const origIconCls = icon ? icon.className : 'ph ph-download-simple';
             if (span && feedbackBtn.classList.contains('btn-download-code')) {
-                span.textContent = t('downloaded_code') || 'Tersimpan';
+                span.textContent = t('downloaded_code') || (currentLang === 'en' ? 'Downloaded' : 'Tersimpan');
             }
             if (icon) icon.className = 'ph ph-check';
             feedbackBtn.classList.add('download-success');
             setTimeout(() => {
                 if (span && feedbackBtn.classList.contains('btn-download-code')) {
-                    span.textContent = oldText || t('download_code') || 'Unduh';
+                    span.textContent = oldText || t('download_code') || (currentLang === 'en' ? 'Download' : 'Unduh');
                 }
                 if (icon) icon.className = origIconCls;
                 feedbackBtn.classList.remove('download-success');
@@ -2126,36 +2204,113 @@ function syncQuickCodeDownloadsInMsg(msgEl) {
     updateQuickFilesBadge();
 }
 
-function copyCodeSnippet(btn) {
-    const wrapper = btn.closest('.code-block-wrapper');
+async function copyCodeSnippet(btn) {
+    const wrapper = btn ? btn.closest('.code-block-wrapper') : null;
     if (!wrapper) return;
-    const codeEl = wrapper.querySelector('code');
-    if (!codeEl) return;
-    const text = codeEl.innerText || codeEl.textContent;
-    navigator.clipboard.writeText(text).then(() => {
+    let text = '';
+    if (wrapper.dataset.rawCode) {
+        text = decodeHtmlEntities(wrapper.dataset.rawCode);
+    } else {
+        const codeEl = wrapper.querySelector('code');
+        text = (codeEl ? codeEl.textContent : '') || wrapper.innerText || '';
+    }
+    if (!text) return;
+
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
         const span = btn.querySelector('span');
         const icon = btn.querySelector('i');
         const oldText = span ? span.textContent : '';
-        if (span) span.textContent = t('copied_code') || 'Tersalin';
+        if (span) span.textContent = t('copied_code') || (currentLang === 'en' ? 'Copied' : 'Tersalin');
         if (icon) icon.className = 'ph ph-check';
         btn.classList.add('copy-success');
         setTimeout(() => {
-            if (span) span.textContent = oldText || t('copy_code') || 'Salin';
+            if (span) span.textContent = oldText || t('copy_code') || (currentLang === 'en' ? 'Copy' : 'Salin');
             if (icon) icon.className = 'ph ph-copy';
             btn.classList.remove('copy-success');
         }, 2000);
-    });
+        if (typeof showToast === 'function') {
+            showToast(currentLang === 'en' ? 'Code copied to clipboard' : 'Kode berhasil disalin');
+        }
+    } else {
+        if (typeof showToast === 'function') {
+            showToast(currentLang === 'en' ? 'Failed to copy code' : 'Gagal menyalin kode');
+        }
+    }
 }
 
-function copyMessageText(btn) {
-    const bubble = btn.closest('.message').querySelector('.bubble');
+async function copyMessageText(btn) {
+    const msgEl = btn ? btn.closest('.message') : null;
+    if (!msgEl) return;
+    const bubble = msgEl.querySelector('.bubble');
     if (!bubble) return;
-    const orig = bubble.getAttribute('data-original-text') || bubble.innerText;
-    navigator.clipboard.writeText(orig).then(() => {
+    const rawAttr = bubble.getAttribute('data-original-text');
+    let text = rawAttr ? decodeHtmlEntities(rawAttr) : '';
+    if (!text) {
+        const textEl = bubble.querySelector('.msg-text');
+        text = textEl ? textEl.innerText.trim() : bubble.innerText.trim();
+    }
+    if (!text) return;
+
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
         const oldHTML = btn.innerHTML;
         btn.innerHTML = '<i class="ph ph-check"></i>';
         setTimeout(() => { btn.innerHTML = oldHTML; }, 1500);
-    });
+        if (typeof showToast === 'function') {
+            showToast(currentLang === 'en' ? 'Reply copied to clipboard' : 'Pesan berhasil disalin ke papan klip');
+        }
+    } else {
+        if (typeof showToast === 'function') {
+            showToast(currentLang === 'en' ? 'Failed to copy' : 'Gagal menyalin pesan');
+        }
+    }
+}
+
+function downloadMessageText(btn) {
+    const msgEl = btn ? btn.closest('.message') : null;
+    if (!msgEl) return;
+    const bubble = msgEl.querySelector('.bubble');
+    if (!bubble) return;
+    const rawAttr = bubble.getAttribute('data-original-text');
+    let text = rawAttr ? decodeHtmlEntities(rawAttr) : '';
+    if (!text) {
+        const textEl = bubble.querySelector('.msg-text');
+        text = textEl ? textEl.innerText.trim() : bubble.innerText.trim();
+    }
+    if (!text) {
+        if (typeof showToast === 'function') {
+            showToast(currentLang === 'en' ? 'No text content to download' : 'Tidak ada konten untuk diunduh');
+        }
+        return;
+    }
+
+    let filename = '';
+    const codeWrapper = msgEl.querySelector('.code-block-wrapper');
+    if (codeWrapper) {
+        const meta = resolveCodeBlockMeta(codeWrapper);
+        if (meta && meta.filename) {
+            filename = meta.filename;
+        }
+    }
+    if (!filename) {
+        const now = new Date();
+        const stamp = now.toISOString().slice(0, 10).replace(/-/g, '') + '_' + now.toTimeString().slice(0, 8).replace(/:/g, '');
+        filename = `shiro_pesan_${stamp}.md`;
+    }
+
+    const ok = downloadFileContent(text, filename, 'text/markdown;charset=utf-8');
+    if (ok) {
+        const oldHTML = btn.innerHTML;
+        btn.innerHTML = '<i class="ph ph-check"></i>';
+        setTimeout(() => { btn.innerHTML = oldHTML; }, 1500);
+        if (typeof showToast === 'function') {
+            const toastMsg = currentLang === 'en'
+                ? `Message downloaded as "${filename}"`
+                : `Pesan berhasil diunduh sebagai "${filename}"`;
+            showToast(toastMsg);
+        }
+    }
 }
 
 function toggleMermaidCode(btn) {
@@ -2704,6 +2859,9 @@ function addMessage(role, content, imageUrl = null, docName = null, docUrl = nul
                 ${pinBtnHTML}
                 <button type="button" class="btn-msg-action" onclick="copyMessageText(this)" title="${t('copy_reply')}" data-i18n-title="copy_reply" aria-label="Salin jawaban">
                     <i class="ph ph-copy"></i>
+                </button>
+                <button type="button" class="btn-msg-action" onclick="downloadMessageText(this)" title="${t('download_reply') || 'Unduh jawaban'}" data-i18n-title="download_reply" aria-label="Unduh jawaban">
+                    <i class="ph ph-download-simple"></i>
                 </button>
                 <button type="button" class="btn-msg-action" onclick="regenerateLastResponse()" title="${t('regen_reply')}" data-i18n-title="regen_reply" aria-label="Buat ulang jawaban">
                     <i class="ph ph-arrows-clockwise"></i>
@@ -7283,12 +7441,17 @@ function switchDocViewMode(mode) {
 async function copyDocModalContent() {
     if (!currentDocModalContent) return;
     try {
-        await navigator.clipboard.writeText(currentDocModalContent);
-        const copyBtn = document.getElementById('doc-modal-copy-btn');
-        if (copyBtn) {
-            const oldHtml = copyBtn.innerHTML;
-            copyBtn.innerHTML = `<i class="ph ph-check"></i> ${t('copied_toast')}`;
-            setTimeout(() => { copyBtn.innerHTML = oldHtml; }, 2000);
+        const ok = await copyTextToClipboard(currentDocModalContent);
+        if (ok) {
+            const copyBtn = document.getElementById('doc-modal-copy-btn');
+            if (copyBtn) {
+                const oldHtml = copyBtn.innerHTML;
+                copyBtn.innerHTML = `<i class="ph ph-check"></i> ${t('copied_toast') || 'Tersalin'}`;
+                setTimeout(() => { copyBtn.innerHTML = oldHtml; }, 2000);
+            }
+            if (typeof showToast === 'function') {
+                showToast(t('copied_toast') || 'Tersalin ke papan klip');
+            }
         }
     } catch (err) {
         console.error("Gagal menyalin teks:", err);
