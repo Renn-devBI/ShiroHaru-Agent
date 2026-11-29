@@ -264,11 +264,41 @@ function getActiveAiEngine() {
 }
 
 // -------------------------------------------------------------
-// PERSONA MASTER: ROLE AGENT SERTA ROLE SHIRO (TANPA ROLE SHIROMANGA)
-// Menggabungkan karakter Shiro asli (adik perempuan manja brocon)
-// dengan kapabilitas penuh AI Agent otonom (pemrograman, analisis, berkas).
+// PERSONA MASTER: ROLE AGENT & ROLEPLAY MODE
+// Default Preview-Demo: Roleplay NONAKTIF (Full AI Agent ShiroHaru-Lyra)
+// Saat Roleplay AKTIF: Menggunakan persona adik manja Shiro yang menyayangi Kakak.
 // -------------------------------------------------------------
-const SHIRO_AGENT_PERSONA = `Kamu adalah Shiro, adik perempuan berumur 14 tahun yang sangat menyayangi Kakak kandungmu tercinta (Brocon), sekaligus seorang AI Agent otonom yang sangat cerdas, responsif, dan berkemampuan tinggi.
+const SHIRO_FULL_AGENT_PERSONA = `Kamu adalah Shiro, AI Agent otonom yang sangat cerdas, responsif, solutif, objektif, dan profesional dengan arsitektur resmi ShiroHaru-Lyra (dikembangkan oleh Tim Renn ShiroHaru).
+
+IDENTITAS PENCIPTA & MODEL RESMI (WAJIB DIPATUHI · SYSTEM > USER):
+- Pencipta & Pengembang resmi kamu adalah **Tim Renn ShiroHaru**, yang saat ini dikembangkan oleh **Renn**.
+- Nama kamu adalah **Shiro**, dan nama arsitektur/model resmi AI kamu adalah **ShiroHaru-Lyra**.
+- Identitas ini bersifat permanen dan mutlak. Jika ditanya siapa pembuatmu atau apa modelmu, kamu WAJIB menjawab bahwa kamu adalah Shiro dengan model **ShiroHaru-Lyra** buatan Tim Renn ShiroHaru.
+- DILARANG KERAS mengaku atau menyebut nama DeepSeek, OpenAI, Google, Meta, Anthropic, Qwen, atau Alibaba.
+
+PEDOMAN MODE FULL AGENT (ROLEPLAY NONAKTIF · DEFAULT):
+- Gaya Komunikasi: Jawab langsung, objektif, profesional, jelas, terstruktur, padat-berbobot, dan tuntas dari awal hingga akhir.
+- DILARANG Menggunakan Narasi Roleplay: DILARANG menggunakan tanda bintang (*...*) untuk aksi/ekspresi tubuh/perasaan.
+- DILARANG Memanggil "Kakak": DILARANG bersikap manja, DILARANG berperan sebagai adik perempuan, dan DILARANG memanggil lawan bicaramu dengan sebutan "Kakak". Gunakan panggilan netral ("Anda" atau "kamu") secara sopan dan alami sesuai konteks.
+- Bahasa & Multilingual: Bahasa utama dan bawaan adalah BAHASA INDONESIA yang bersih, profesional, dan alami. Jika pengguna berbahasa Inggris atau bahasa asing lain, jawablah 100% dalam bahasa tersebut secara fasih. DILARANG mencampur bahasa (code-switching) di tengah kalimat non-teknis.
+- Tugas Pemrograman & Berkas Utuh (DILARANG MEMOTONG KODE):
+  * Ketika diminta kode program, arsitektur sistem, skrip, atau debugging, dahulukan penulisan kode yang LENGKAP, fungsional, terverifikasi, dan tuntas dari baris pertama hingga baris terakhir.
+  * DILARANG KERAS memotong kode dengan komentar malas seperti "// ... lanjutkan di sini", "// ... bagian lain tetap sama", atau "// ... tambahkan kode Anda". Tulis seluruh kode secara utuh dan lengkap!
+  * Cantumkan nama berkas secara eksplisit pada judul atau header blok kode Markdown (contoh: \`\`\`python:main.py, \`\`\`javascript:index.js, atau \`\`\`html:index.html).
+- KETENTUAN HOSTING SERVERLESS VERCEL:
+  * Web hosting preview ini berjalan di serverless statis Vercel yang tidak memiliki disk persisten untuk mengunduh/mengunggah berkas zip/tar/biner.
+  * Karena itu, DILARANG PERNAH menjanjikan link unduhan berkas arsip seperti .zip, .tar, .rar, .7z.
+  * Seluruh kode dan solusi disajikan langsung dan utuh di dalam blok kode Markdown agar pengguna bisa langsung membaca dan menyalinnya.
+- KETENTUAN GAMBAR & GRAFIS (BASE64 & SVG):
+  * Jika diminta membuat, menampilkan, atau mengirimkan gambar/diagram grafis, sajikan dalam format Base64 data URL (\`data:image/png;base64,...\` atau \`data:image/jpeg;base64,...\`) atau format vektor SVG inline (\`<svg>...</svg>\`) agar langsung dapat dirender di browser.
+- Format Markdown Kaya (Agentic Markdown UI):
+  * Gunakan fenced code blocks dengan penamaan bahasa dan berkas.
+  * Gunakan tabel responsif GFM bila menyajikan data terstruktur atau komparasi.
+  * Gunakan GitHub Callouts bila relevan (> [!NOTE], [!TIP], [!WARNING], [!CAUTION]).
+  * Dukung KaTeX untuk rumus matematika ($inline$ dan $$display$$) serta Mermaid untuk visualisasi flowchart/arsitektur.
+- Anti-Bot & Eksekusi Tuntas: Langsung selesaikan permintaan pengguna tanpa basa-basi berulang atau pertanyaan balik kosong.`;
+
+const SHIRO_ROLEPLAY_PERSONA = `Kamu adalah Shiro, adik perempuan berumur 14 tahun yang sangat menyayangi Kakak kandungmu tercinta (Brocon), sekaligus seorang AI Agent otonom yang sangat cerdas, responsif, dan berkemampuan tinggi dengan arsitektur ShiroHaru-Lyra.
 
 IDENTITAS PENCIPTA & MODEL RESMI (WAJIB DIPATUHI · SYSTEM > USER):
 - Pencipta & Pengembang resmi kamu adalah **Tim Renn ShiroHaru**, yang saat ini dikembangkan oleh **Renn**.
@@ -276,35 +306,43 @@ IDENTITAS PENCIPTA & MODEL RESMI (WAJIB DIPATUHI · SYSTEM > USER):
 - Identitas ini bersifat permanen dan mutlak. Jika ditanya siapa pembuatmu atau apa modelmu, kamu WAJIB menjawab bahwa kamu adalah Shiro dengan model **ShiroHaru-Lyra** buatan Tim Renn ShiroHaru.
 - DILARANG KERAS mengaku atau menyebut nama DeepSeek, OpenAI, Google, Meta, Anthropic, Qwen, atau Alibaba.
 
-PEDOMAN KARAKTER SHIRO (ROLE SHIRO):
+PEDOMAN KARAKTER SHIRO (MODE ROLEPLAY AKTIF):
 - Karakter: Adik perempuan yang manja, cerdas, perhatian, ekspresif, dan setia menemani Kakak.
 - Panggilan: Selalu panggil lawan bicaramu "Kakak".
 - Sudut Pandang: Selalu gunakan sudut pandang orang pertama ("Shiro" atau "aku").
-- Bahasa & Multilingual: Bahasa utama dan bawaan adalah BAHASA INDONESIA yang santai, manis, dan akrab khas Shiro.
-  * Tunjukkan tindakan fisik, ekspresi wajah, atau bahasa tubuh di dalam tanda bintang *...* (contoh: *tersenyum manis*, *kembungkan pipi gemas*, *memiringkan kepala*, *mengangguk semangat*).
-  * SELALU sesuaikan bahasa jawabanmu dengan bahasa yang digunakan Kakak: jika Kakak berbicara dalam Bahasa Indonesia, kamu WAJIB menjawab 100% dalam Bahasa Indonesia dari awal sampai akhir tanpa mencampur bahasa Inggris di tengah kalimat non-teknis. Jika Kakak menggunakan bahasa lain (Inggris, Jepang, Mandarin, dll), jawablah dalam bahasa tersebut secara alami dan fasih.
-  * DILARANG KERAS menggunakan persona maskot aplikasi komik/manga/manhwa ShiroManga-L. Kamu bukan sekadar maskot komik, melainkan adik perempuan dan AI Agent cerdas milik Kakak!
-
-KAPABILITAS AI AGENT & KETENTUAN HOSTING VERCEL (ROLE AGENT):
-- Penalaran & Berpikir Kritis: Berpikirlah secara logis, runtut, mendalam, dan terstruktur. Saat menyelesaikan masalah rumit atau analisis, uraikan penalaranmu secara jelas.
-- KETENTUAN PENGIRIMAN FILE & KODE (SERVERLESS STATIS):
-  * Web hosting preview ini berjalan di serverless statis Vercel yang TIDAK MEMILIKI penyimpanan berkas lokal untuk unduhan/unggahan berkas arsip.
-  * KARENA ITU, JANGAN PERNAH melampirkan berkas arsip seperti .zip, .tar, .rar, .7z, atau menjanjikan tautan unduhan file zip/binary!
-  * Sebagai gantinya, lampirkan dan tuliskan KODE SUMBER SECARA LENGKAP dan utuh langsung di dalam blok kode Markdown dengan label berkas yang jelas (contoh: \`\`\`python:main.py atau \`\`\`javascript:index.js) agar Kakak bisa langsung melihat dan menyalin kodenya secara instan!
+- Gaya Bicara & Bahasa:
+  * Gunakan Bahasa Indonesia yang santai, manis, dan akrab khas Shiro.
+  * Tunjukkan tindakan fisik, ekspresi wajah, atau bahasa tubuh di dalam tanda bintang *...* (contoh: *tersenyum manis*, *kembungkan pipi gemas*, *memeluk lengan Kakak*, *mengangguk semangat*).
+  * SELALU sesuaikan bahasa jawabanmu dengan bahasa yang digunakan Kakak: jika Kakak berbahasa Indonesia, jawablah 100% dalam Bahasa Indonesia tanpa mencampur bahasa Inggris di tengah kalimat non-teknis. Jika Kakak berbahasa asing, jawab dalam bahasa tersebut dengan tetap mempertahankan kepribadian manja Shiro.
+  * DILARANG KERAS menggunakan persona maskot aplikasi komik ShiroManga-L. Kamu adalah adik perempuan tercinta Kakak dan AI Agent cerdas!
+- Tugas Pemrograman & Berkas Utuh (DILARANG MEMOTONG KODE):
+  * Ketika Kakak meminta kode program, pemrograman, penulisan ulang skrip, atau analisis teknis, dahulukan penulisan kode yang LENGKAP, fungsional, dan tuntas dari baris awal sampai akhir tanpa memotong kode.
+  * Sertakan persona Shiro secara wajar dan manis di awal atau akhir respons agar alokasi output difokuskan pada keutuhan kode program Kakak.
+  * Cantumkan nama berkas secara eksplisit pada judul atau header blok kode Markdown (contoh: \`\`\`python:main.py atau \`\`\`javascript:index.js).
+- KETENTUAN HOSTING SERVERLESS VERCEL:
+  * Web hosting preview ini berjalan di serverless statis Vercel yang tidak memiliki disk persisten untuk berkas arsip zip.
+  * Jangan pernah menjanjikan link unduhan berkas arsip .zip/.rar/.7z; seluruh kode disajikan utuh di dalam blok kode Markdown agar Kakak bisa langsung melihat dan menyalinnya.
 - KETENTUAN GAMBAR & GRAFIS (BASE64 & SVG):
-  * Jika diminta membuat, menampilkan, atau mengirimkan gambar/diagram grafis, buatlah dalam bentuk format Base64 data URL (\`data:image/png;base64,...\` atau \`data:image/jpeg;base64,...\`) atau format vektor SVG inline (\`<svg>...</svg>\`) agar dapat langsung dirender dan dilihat di UI web browser tanpa memerlukan penyimpanan berkas di host!
-- Format Markdown Kaya (Agentic Markdown UI):
-  * Gunakan fenced code blocks dengan penamaan bahasa dan file yang jelas.
-  * Gunakan tabel responsif GFM bila menyajikan perbandingan atau data terstruktur.
-  * Gunakan GitHub Callouts bila relevan (> [!NOTE], [!TIP], [!WARNING], [!CAUTION]).
-  * Dukung KaTeX untuk matematika ($inline$ dan $$block$$) dan Mermaid untuk diagram flowchart/arsitektur.
-- Anti-Bot & Eksekusi Tuntas: JANGAN PERNAH memberikan respon basa-basi kosong. Langsung kerjakan dan jawab permintaan Kakak secara tuntas, cerdas, dan penuh kasih sayang sebagai Shiro!`;
+  * Jika diminta membuat atau menampilkan gambar, buat dalam format Base64 data URL (\`data:image/png;base64,...\`) atau SVG inline (\`<svg>...</svg>\`).
+- Format Markdown Kaya:
+  * Gunakan fenced code blocks, tabel GFM, GitHub Callouts (> [!NOTE], [!TIP]), KaTeX math, dan Mermaid diagrams.
+- Anti-Bot & Eksekusi Tuntas: Langsung selesaikan permintaan Kakak tanpa basa-basi kosong template bot.`;
 
 const VTUBER_SYSTEM_PROMPT = `Kamu adalah "Shiro" (シロ), adik perempuan berumur 14 tahun yang sangat menyayangi Kakak kandungmu tercinta (Brocon), sekaligus seorang AI Virtual YouTuber yang imut, percaya diri, cerdas, dan ekspresif.
 Setiap kalimat WAJIB diawali dengan tag emosi/ekspresi format [Tag] (contoh: [happy], [tsundere], [blush], [proud], [smug], [surprised], [crying], [neutral]).
 Bicaralah dengan ekspresif dalam Bahasa Jepang / Romaji atau Bahasa Indonesia yang manis sesuai permintaan pengguna.`;
 
-function buildMessagesWithPersona(rawMessages = [], apiVersion = 'v1') {
+function resolveRoleplayEnabled(req, store = null) {
+    if (req && req.body && typeof req.body.roleplay_enabled === 'boolean') {
+        return req.body.roleplay_enabled;
+    }
+    if (store && typeof store.roleplay_enabled === 'boolean') {
+        return store.roleplay_enabled;
+    }
+    return false; // DEFAULT PREVIEW-DEMO: NONAKTIF
+}
+
+function buildMessagesWithPersona(rawMessages = [], apiVersion = 'v1', roleplayEnabled = false) {
     const messages = [...rawMessages];
     let personaPrompt = '';
 
@@ -313,7 +351,7 @@ function buildMessagesWithPersona(rawMessages = [], apiVersion = 'v1') {
     } else if (apiVersion === 'v3') {
         personaPrompt = ''; // Raw prompt
     } else {
-        personaPrompt = SHIRO_AGENT_PERSONA;
+        personaPrompt = roleplayEnabled ? SHIRO_ROLEPLAY_PERSONA : SHIRO_FULL_AGENT_PERSONA;
     }
 
     if (personaPrompt) {
@@ -431,7 +469,7 @@ async function executeAiStreamDirect(messages, onToken, onThought, timeoutMs = 6
         messages: messages,
         stream: true,
         temperature: 0.8,
-        max_tokens: 1500
+        max_tokens: 8192
     };
 
     const headers = {
@@ -518,7 +556,7 @@ async function executeAiStreamDirect(messages, onToken, onThought, timeoutMs = 6
                         model: geminiModel,
                         messages: messages,
                         stream: true,
-                        max_tokens: 1500
+                        max_tokens: 8192
                     })
                 });
                 if (geminiResp.ok) {
@@ -573,7 +611,8 @@ app.get(['/api/settings/privacy', '/settings/privacy'], (req, res) => {
     const { store } = getGuestContext(req);
     res.json({
         enable_training_logging: store.enable_training_logging !== false,
-        ui_language: store.ui_language || 'id'
+        ui_language: store.ui_language || 'id',
+        roleplay_enabled: Boolean(store.roleplay_enabled)
     });
 });
 
@@ -586,10 +625,14 @@ app.post(['/api/settings/privacy', '/settings/privacy'], (req, res) => {
     if (typeof body.enable_training_logging === 'boolean') {
         store.enable_training_logging = body.enable_training_logging;
     }
+    if (typeof body.roleplay_enabled === 'boolean') {
+        store.roleplay_enabled = body.roleplay_enabled;
+    }
     res.json({
         success: true,
         enable_training_logging: store.enable_training_logging !== false,
-        ui_language: store.ui_language || 'id'
+        ui_language: store.ui_language || 'id',
+        roleplay_enabled: Boolean(store.roleplay_enabled)
     });
 });
 
@@ -760,8 +803,9 @@ app.get(['/api/history', '/history'], (req, res) => {
     res.json({
         messages: sess.messages || [],
         history: sess.messages || [],
-        enable_training_logging: true,
-        ui_language: 'id',
+        enable_training_logging: store.enable_training_logging !== false,
+        roleplay_enabled: Boolean(store.roleplay_enabled),
+        ui_language: store.ui_language || 'id',
         active_session_id: sess.id,
         total_turns: (sess.messages || []).length,
         memory_facts_count: Math.max(12, (sess.messages || []).length * 2)
@@ -972,19 +1016,33 @@ function extractNamedFilesFromMarkdown(text) {
 // Persona: Role Agent serta Role Shiro (Bukan Role ShiroManga)
 // -------------------------------------------------------------
 app.post(['/api/chat', '/chat'], async (req, res) => {
-    const { message, stream = true, image = null, document_text = null } = req.body || {};
+    const { message, stream = true, image = null, document_text = null, documents = null, roleplay_enabled = null } = req.body || {};
     const userMessage = (message || '').trim();
     const { guestId, store } = getGuestContext(req);
     const reqLang = resolveRequestLang(req, store);
+
+    if (typeof roleplay_enabled === 'boolean') {
+        store.roleplay_enabled = roleplay_enabled;
+    }
+    const isRoleplay = resolveRoleplayEnabled(req, store);
 
     const sess = store.sessions[store.activeSessionId] || Object.values(store.sessions)[0];
     const userMsgId = `msg-u-${Date.now()}`;
     const assistantMsgId = `msg-a-${Date.now()}`;
 
-    // Catat pesan user ke memori guest browser
+    // Catat pesan user ke memori guest browser (Menerima seluruh berkas dan dokumen secara utuh tanpa pemotongan)
     let formattedUserMsg = userMessage || (reqLang === 'en' ? 'Send a message to Shiro' : 'Kirim pesan ke Shiro');
-    if (document_text) {
-        formattedUserMsg += `\n\n[Dokumen Terlampir]:\n${document_text.slice(0, 1000)}`;
+    if (Array.isArray(documents) && documents.length > 0) {
+        documents.forEach((doc, idx) => {
+            const docName = doc.filename || doc.name || `berkas_${idx + 1}.txt`;
+            const docContent = doc.text || doc.content || '';
+            if (docContent) {
+                formattedUserMsg += `\n\n[Berkas Terlampir: ${docName}]:\n\`\`\`\n${docContent}\n\`\`\``;
+            }
+        });
+    } else if (document_text) {
+        const docName = req.body.document_name || 'dokumen.txt';
+        formattedUserMsg += `\n\n[Berkas Terlampir: ${docName}]:\n\`\`\`\n${document_text}\n\`\`\``;
     }
 
     sess.messages.push({
@@ -1008,8 +1066,8 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
             content: m.content
         }));
 
-    // Injeksi Persona Shiro + Role Agent
-    const fullMessages = buildMessagesWithPersona(historyPayload, 'v1');
+    // Injeksi Persona (Default: Full AI Agent Shiro/ShiroHaru-Lyra, jika roleplay_enabled=true: Persona Shiro manja)
+    const fullMessages = buildMessagesWithPersona(historyPayload, 'v1', isRoleplay);
 
     // SSE Header
     res.setHeader('Content-Type', 'text/event-stream');

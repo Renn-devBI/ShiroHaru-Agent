@@ -19,7 +19,7 @@
   "secondaryModel": "aion-labs/aion-rp-llama-3.1-8b",
   "fallbackModel": "meta-llama/llama-3.3-70b-instruct",
   "localGgufUrl": "http://127.0.0.1:8080/v1",
-  "maxTokens": 1024,
+  "maxTokens": 8192,
   "temperature": 0.85,
   "topP": 0.9,
   "maxHistoryPerUser": 10,

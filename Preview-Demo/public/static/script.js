@@ -196,7 +196,7 @@ let queuedPanelCollapsed = false;
 let inFlightUploadsCount = 0;
 let activeUploadPromises = [];
 let enableTrainingLogging = true;
-let roleplayEnabled = true;
+let roleplayEnabled = localStorage.getItem('shiro_roleplay_enabled') === 'true';
 let notificationsEnabled = localStorage.getItem('shiro_notifications_enabled') !== 'false';
 let currentLang = localStorage.getItem('shiro_lang') || 'id';
 let currentUILang = currentLang;
@@ -625,11 +625,11 @@ const SHIRO_I18N = {
         session_not_found_toast: 'Sesi percakapan tidak ditemukan.',
         roleplay_panel_title: 'Mode Roleplay Karakter',
         roleplay_toggle_title: 'Aktifkan Roleplay Bawaan (Shiro)',
-        roleplay_toggle_desc: 'Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru tanpa roleplay atau panggilan Kakak.',
+        roleplay_toggle_desc: 'Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru-Lyra tanpa roleplay atau panggilan Kakak.',
         roleplay_status_on: 'Mode Roleplay AKTIF — Asisten merespons dengan persona hangat khas Shiro.',
-        roleplay_status_off: 'Mode Roleplay NONAKTIF — Asisten bekerja sebagai AI Agent penuh ShiroHaru (tanpa roleplay/panggilan Kakak).',
+        roleplay_status_off: 'Mode Roleplay NONAKTIF — Asisten bekerja sebagai AI Agent penuh ShiroHaru-Lyra (tanpa roleplay/panggilan Kakak).',
         roleplay_toast_on: 'Mode Roleplay Shiro diaktifkan.',
-        roleplay_toast_off: 'Mode Full Agent ShiroHaru diaktifkan (tanpa roleplay).',
+        roleplay_toast_off: 'Mode Full Agent ShiroHaru-Lyra diaktifkan (tanpa roleplay).',
         uploading_file: 'Mengunggah berkas...',
         uploading_video: 'Mengunggah video...',
         uploading_image: 'Memuat gambar...',
@@ -844,11 +844,11 @@ const SHIRO_I18N = {
         session_not_found_toast: 'Conversation session not found.',
         roleplay_panel_title: 'Character Roleplay Mode',
         roleplay_toggle_title: 'Enable Default Roleplay (Shiro)',
-        roleplay_toggle_desc: 'When enabled, uses Shiro affectionate sister persona. When disabled, works purely as a professional ShiroHaru AI Agent without roleplay or calling you Kakak.',
+        roleplay_toggle_desc: 'When enabled, uses Shiro affectionate sister persona. When disabled, works purely as a professional ShiroHaru-Lyra AI Agent without roleplay or calling you Kakak.',
         roleplay_status_on: 'Roleplay Mode ON — Assistant responds with Shiro warm sister persona.',
-        roleplay_status_off: 'Roleplay Mode OFF — Assistant works as full ShiroHaru AI Agent (no roleplay).',
+        roleplay_status_off: 'Roleplay Mode OFF — Assistant works as full ShiroHaru-Lyra AI Agent (no roleplay).',
         roleplay_toast_on: 'Shiro Roleplay mode enabled.',
-        roleplay_toast_off: 'Full ShiroHaru Agent mode enabled (roleplay disabled).',
+        roleplay_toast_off: 'Full ShiroHaru-Lyra Agent mode enabled (roleplay disabled).',
         uploading_file: 'Uploading file...',
         uploading_video: 'Uploading video...',
         uploading_image: 'Loading image...',
@@ -1017,6 +1017,7 @@ function updateRoleplayModeUI(enabled) {
 async function toggleRoleplayMode(enabled) {
     updateRoleplayModeUI(enabled);
     try {
+        localStorage.setItem('shiro_roleplay_enabled', enabled ? 'true' : 'false');
         const res = await fetch('/api/settings/privacy', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1089,7 +1090,9 @@ async function loadPrivacySettings() {
             updateTrainingBannerUI(data.enable_training_logging);
         }
         if (typeof data.roleplay_enabled === 'boolean') {
-            updateRoleplayModeUI(data.roleplay_enabled);
+            const savedLocalRoleplay = localStorage.getItem('shiro_roleplay_enabled');
+            const resolvedRoleplay = savedLocalRoleplay !== null ? (savedLocalRoleplay === 'true') : data.roleplay_enabled;
+            updateRoleplayModeUI(resolvedRoleplay);
         }
         if (typeof data.notifications_enabled === 'boolean') {
             updateNotificationsModeUI(data.notifications_enabled);
@@ -3416,7 +3419,8 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         const payload = { 
             message: message,
             session_id: targetSessionId,
-            stream: true 
+            stream: true,
+            roleplay_enabled: Boolean(roleplayEnabled)
         };
         if (isLyraActive && activeLyraTier) {
             payload.lyra_tier = activeLyraTier;
@@ -4303,7 +4307,9 @@ async function loadChatHistory() {
             updateTrainingBannerUI(data.enable_training_logging);
         }
         if (typeof data.roleplay_enabled === 'boolean') {
-            updateRoleplayModeUI(data.roleplay_enabled);
+            const savedLocalRoleplay = localStorage.getItem('shiro_roleplay_enabled');
+            const resolvedRoleplay = savedLocalRoleplay !== null ? (savedLocalRoleplay === 'true') : data.roleplay_enabled;
+            updateRoleplayModeUI(resolvedRoleplay);
         }
         if (typeof data.notifications_enabled === 'boolean') {
             updateNotificationsModeUI(data.notifications_enabled);

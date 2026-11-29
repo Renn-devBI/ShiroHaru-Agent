@@ -561,16 +561,16 @@
                         <div class="privacy-toggle-row">
                             <div class="privacy-info">
                                 <strong data-i18n="roleplay_toggle_title">Aktifkan Roleplay Bawaan (Shiro)</strong>
-                                <span class="field-help" data-i18n="roleplay_toggle_desc">Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru tanpa roleplay atau panggilan Kakak.</span>
+                                <span class="field-help" data-i18n="roleplay_toggle_desc">Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru-Lyra tanpa roleplay atau panggilan Kakak.</span>
                             </div>
                             <label class="shiro-switch" title="On/Off Mode Roleplay">
-                                <input type="checkbox" id="roleplay-enabled-toggle" checked onchange="toggleRoleplayMode(this.checked)">
+                                <input type="checkbox" id="roleplay-enabled-toggle" onchange="toggleRoleplayMode(this.checked)">
                                 <span class="shiro-slider"></span>
                             </label>
                         </div>
-                        <div id="roleplay-mode-banner" class="training-mode-banner mode-on roleplay-mode-banner">
-                            <i id="roleplay-mode-icon" class="ph ph-sparkle"></i>
-                            <span id="roleplay-mode-status-text" data-i18n="roleplay_status_on">Mode Roleplay AKTIF — Asisten merespons dengan persona hangat khas Shiro.</span>
+                        <div id="roleplay-mode-banner" class="training-mode-banner mode-off roleplay-mode-banner">
+                            <i id="roleplay-mode-icon" class="ph ph-terminal-window"></i>
+                            <span id="roleplay-mode-status-text" data-i18n="roleplay_status_off">Mode Roleplay NONAKTIF — Asisten bekerja sebagai AI Agent penuh ShiroHaru-Lyra (tanpa roleplay/panggilan Kakak).</span>
                         </div>
                     </div>
                     <form id="ai-form" enctype="multipart/form-data">
