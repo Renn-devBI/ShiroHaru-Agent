@@ -10,106 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-    <script>
-(function () {
-    // Mesin tema bersama (index.html dan pipeline.html). Tema "default" tidak
-    // menimpa apa pun, jadi tampilan awal persis seperti di style.css.
-    var KEY = 'shiro_theme_v1';
-    var PRESETS = [
-        { id: 'default',  name: 'Grafit',       bg: '#121315', fg: '#ececef', accent: '#94a3b8' },
-        { id: 'shiro',    name: 'Shiro',        bg: '#f4f4f2', fg: '#1d1e21', accent: '#3d6a8c' },
-        { id: 'midnight', name: 'Tengah malam', bg: '#10151d', fg: '#e4e8ef', accent: '#6f9cc4' },
-        { id: 'forest',   name: 'Hutan',        bg: '#121713', fg: '#e4eae3', accent: '#8fce9e' },
-        { id: 'dusk',     name: 'Senja',        bg: '#191615', fg: '#ece5e0', accent: '#d9a066' },
-        { id: 'sakura',   name: 'Sakura',       bg: '#191416', fg: '#eee5e9', accent: '#e596b2' }
-    ];
-    var TOKENS = ['--bg-base', '--bg-surface', '--bg-elevated', '--bg-input', '--bg-code',
-        '--border-subtle', '--border-default', '--border-hover',
-        '--text-primary', '--text-secondary', '--text-muted',
-        '--accent', '--accent-soft', '--ok', '--warn', '--danger', '--danger-soft',
-        '--wire', '--wire-done', '--grid-dot', '--grid-line',
-        '--code-fg', '--code-secondary', '--code-muted', '--code-border', '--code-hover'];
-    var HEX = /^#[0-9a-f]{6}$/i;
-
-    function toRgb(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
-    function toHex(r) { return '#' + r.map(function (v) { return Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0'); }).join(''); }
-    function mix(a, b, t) { var A = toRgb(a), B = toRgb(b); return toHex(A.map(function (v, i) { return v + (B[i] - v) * t; })); }
-    function rgba(h, a) { var c = toRgb(h); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
-    function lum(h) {
-        var c = toRgb(h).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    }
-    function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
-    function isLight(h) { return lum(h) > 0.35; }
-
-    function derive(bg, fg, ac) {
-        var light = isLight(bg);
-        var surface = light ? mix(bg, '#ffffff', 0.55) : mix(bg, fg, 0.035);
-        var ok = light ? '#2e9467' : '#5fbf8f', warn = light ? '#b57a14' : '#e0a84a', danger = light ? '#d04a45' : '#e5736f';
-        var secondary = mix(fg, bg, 0.35), muted = mix(fg, bg, 0.58);
-        var codeBg = light ? '#1f2126' : mix(bg, '#000000', 0.28);
-        var codeFg = light ? '#e8e8ea' : fg;
-        var t = {
-            '--bg-base': bg, '--bg-surface': surface, '--bg-elevated': mix(bg, fg, light ? 0.07 : 0.075),
-            '--bg-input': surface, '--bg-code': codeBg,
-            '--border-subtle': mix(bg, fg, 0.09), '--border-default': mix(bg, fg, 0.17), '--border-hover': mix(bg, fg, 0.3),
-            '--text-primary': fg, '--text-secondary': secondary, '--text-muted': muted,
-            '--accent': ac, '--accent-soft': rgba(ac, 0.16),
-            '--ok': ok, '--warn': warn, '--danger': danger, '--danger-soft': rgba(danger, 0.12),
-            '--wire': mix(bg, fg, 0.2), '--wire-done': light ? '#3f8a68' : '#4f8f72',
-            '--grid-dot': mix(bg, fg, light ? 0.18 : 0.12), '--grid-line': mix(bg, fg, 0.07),
-            '--code-fg': codeFg,
-            '--code-secondary': light ? '#a3a5ab' : secondary,
-            '--code-muted': light ? '#80848c' : muted,
-            '--code-border': light ? '#2c2e33' : mix(codeBg, fg, 0.1),
-            '--code-hover': light ? '#2a2c31' : mix(codeBg, fg, 0.09)
-        };
-        return t;
-    }
-
-    function defaults() { var p = PRESETS[0]; return { preset: 'default', custom: { bg: p.bg, fg: p.fg, accent: p.accent } }; }
-
-    function validCustom(c) { return c && HEX.test(c.bg) && HEX.test(c.fg) && HEX.test(c.accent); }
-
-    function get() {
-        try {
-            var s = JSON.parse(localStorage.getItem(KEY));
-            if (s) {
-                var custom = validCustom(s.custom) ? s.custom : defaults().custom;
-                if (s.preset === 'custom' && validCustom(s.custom)) return { preset: 'custom', custom: custom };
-                if (PRESETS.some(function (p) { return p.id === s.preset; })) return { preset: s.preset, custom: custom };
-            }
-        } catch (e) { /* pakai default */ }
-        return defaults();
-    }
-
-    function resolve(theme) {
-        if (theme.preset === 'custom') return theme.custom;
-        var p = PRESETS.filter(function (x) { return x.id === theme.preset; })[0] || PRESETS[0];
-        return { bg: p.bg, fg: p.fg, accent: p.accent };
-    }
-
-    function apply(theme) {
-        var root = document.documentElement;
-        if (theme.preset === 'default') {
-            TOKENS.forEach(function (k) { root.style.removeProperty(k); });
-            root.style.colorScheme = '';
-            return;
-        }
-        var c = resolve(theme), t = derive(c.bg, c.fg, c.accent);
-        Object.keys(t).forEach(function (k) { root.style.setProperty(k, t[k]); });
-        root.style.colorScheme = isLight(c.bg) ? 'light' : 'dark';
-    }
-
-    function set(theme) {
-        try { localStorage.setItem(KEY, JSON.stringify(theme)); } catch (e) { /* penyimpanan dinonaktifkan */ }
-        apply(theme);
-    }
-
-    window.ShiroTheme = { presets: PRESETS, get: get, set: set, apply: apply, resolve: resolve, derive: derive, defaults: defaults, contrast: contrast, isLight: isLight, key: KEY };
-    apply(get());
-})();
-    </script>
+    <script src="/static/theme.js?v=3.0.0"></script>
     <script>
         // Mode embed: dipakai saat halaman ini dimuat di dalam modal pada halaman chat
         if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
@@ -498,6 +399,7 @@
             border-radius: var(--radius-md);
             max-width: calc(100% - 24px);
             overflow-x: auto;
+            pointer-events: auto;
         }
         .tool-btn {
             width: 30px;
@@ -530,6 +432,13 @@
             color: var(--text-secondary);
             flex-shrink: 0;
             font-variant-numeric: tabular-nums;
+            cursor: pointer;
+            user-select: none;
+            transition: color 0.12s;
+        }
+        .zoom-text:hover {
+            color: var(--text-primary);
+            text-decoration: underline;
         }
         .tool-select {
             height: 30px;
@@ -824,16 +733,18 @@
             <div class="toolbar" role="toolbar" aria-label="Kontrol kanvas">
                 <button type="button" class="tool-btn" id="tb-undo" title="Urungkan (Ctrl+Z)" aria-label="Urungkan"><i class="ph ph-arrow-counter-clockwise"></i></button>
                 <button type="button" class="tool-btn" id="tb-redo" title="Ulangi (Ctrl+Shift+Z)" aria-label="Ulangi"><i class="ph ph-arrow-clockwise"></i></button>
+                <button type="button" class="tool-btn" id="tb-refresh" title="Muat ulang status alur (Fetch)" aria-label="Muat ulang"><i class="ph ph-arrows-clockwise"></i></button>
                 <span class="tool-sep"></span>
                 <button type="button" class="tool-btn" id="tb-zoom-out" title="Perkecil (-)" aria-label="Perkecil"><i class="ph ph-minus"></i></button>
-                <span class="zoom-text" id="zoom-level-text">100%</span>
+                <span class="zoom-text" id="zoom-level-text" title="Klik untuk reset zoom 100%">100%</span>
                 <button type="button" class="tool-btn" id="tb-zoom-in" title="Perbesar (+)" aria-label="Perbesar"><i class="ph ph-plus"></i></button>
-                <button type="button" class="tool-btn" id="tb-fit" title="Sesuaikan ke layar (Shift+1)" aria-label="Sesuaikan ke layar"><i class="ph ph-corners-out"></i></button>
+                <button type="button" class="tool-btn" id="tb-fit" title="Sesuaikan ke layar (Shift+1)" aria-label="Sesuaikan ke layar"><i class="ph ph-frame-corners"></i></button>
+                <button type="button" class="tool-btn" id="tb-fullscreen" title="Layar penuh (Fullscreen)" aria-label="Layar penuh"><i class="ph ph-corners-out"></i></button>
                 <span class="tool-sep"></span>
-                <button type="button" class="tool-btn active" id="tb-tool-select" title="Pilih dan seret node" aria-label="Mode pilih"><i class="ph ph-cursor"></i></button>
-                <button type="button" class="tool-btn" id="tb-tool-pan" title="Geser kanvas (atau tahan Spasi)" aria-label="Mode geser"><i class="ph ph-hand"></i></button>
+                <button type="button" class="tool-btn active" id="tb-tool-select" title="Mode Pilih & Pindah Node (V)" aria-label="Mode pilih"><i class="ph ph-cursor"></i></button>
+                <button type="button" class="tool-btn" id="tb-tool-pan" title="Mode Geser Kanvas / Hand Tool (H)" aria-label="Mode geser"><i class="ph ph-hand"></i></button>
                 <span class="tool-sep"></span>
-                <button type="button" class="tool-btn" id="tb-tidy" title="Kembalikan posisi node bawaan" aria-label="Kembalikan posisi node bawaan"><i class="ph ph-squares-four"></i></button>
+                <button type="button" class="tool-btn" id="tb-tidy" title="Rapikan tata letak node bawaan (Auto Layout)" aria-label="Rapikan tata letak node bawaan"><i class="ph ph-squares-four"></i></button>
                 <button type="button" class="tool-btn" id="tb-reset-wires" title="Kembalikan sambungan garis bawaan" aria-label="Kembalikan sambungan garis bawaan"><i class="ph ph-flow-arrow"></i></button>
                 <select id="wire-style-select" class="tool-select" title="Gaya garis penghubung" aria-label="Gaya garis penghubung">
                     <option value="curved">Melengkung</option>
@@ -857,7 +768,7 @@
                     <div class="shortcuts-title">Pintasan kanvas</div>
                     <dl>
                         <div class="shortcut"><dt>Geser kanvas</dt><dd>Scroll / Spasi + seret</dd></div>
-                        <div class="shortcut"><dt>Perbesar / perkecil</dt><dd>Ctrl + Scroll</dd></div>
+                        <div class="shortcut"><dt>Perbesar / perkecil</dt><dd>Scroll / + / -</dd></div>
                         <div class="shortcut"><dt>Multi-pilihan</dt><dd>Shift + Klik</dd></div>
                         <div class="shortcut"><dt>Sambungkan node</dt><dd>Tarik titik kanan</dd></div>
                         <div class="shortcut"><dt>Hapus garis</dt><dd>Delete</dd></div>
@@ -916,7 +827,7 @@
 
     const NS = 'http://www.w3.org/2000/svg';
     const NODE_W = 240, NODE_H = 60, GRID = 16;
-    const MIN_ZOOM = 0.3, MAX_ZOOM = 2;
+    const MIN_ZOOM = 0.15, MAX_ZOOM = 3.5;
     const STORE_KEY = 'shiro_flow_v4';
 
     const $ = (id) => document.getElementById(id);
@@ -1470,7 +1381,7 @@
 
     /* ---------------- Gestur pointer ---------------- */
     viewport.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('#wire-tools button')) return;
+        if (e.target.closest('.toolbar, .hint-chip, .canvas-status, #wire-tools')) return;
         if (e.button !== 0 && e.button !== 1) return;
         if (e.button === 1) e.preventDefault();
         viewport.focus({ preventScroll: true });
@@ -1642,15 +1553,13 @@
     }
 
     viewport.addEventListener('wheel', (e) => {
+        if (e.target.closest('.toolbar, .hint-chip, .canvas-status')) return;
         e.preventDefault();
-        if (e.ctrlKey || e.metaKey) {
-            setZoom(zoom * clamp(Math.exp(-e.deltaY * 0.01), 0.8, 1.25), e.clientX, e.clientY);
-        } else {
-            const horizontal = e.shiftKey && !e.deltaX;
-            pan.x -= horizontal ? e.deltaY : e.deltaX;
-            pan.y -= horizontal ? 0 : e.deltaY;
-            viewTouched = true;
-            applyView();
+        // Zoom langsung menggunakan scroll mouse (baik biasa, Ctrl+Scroll, maupun trackpad pinch)
+        const delta = e.deltaY !== undefined ? e.deltaY : 0;
+        if (delta !== 0) {
+            const factor = Math.exp(-delta * 0.002);
+            setZoom(zoom * clamp(factor, 0.72, 1.38), e.clientX, e.clientY);
         }
     }, { passive: false });
 
@@ -1662,6 +1571,20 @@
         if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
         const mod = e.ctrlKey || e.metaKey;
         const key = e.key.toLowerCase();
+
+        if (key === '+' || key === '=' || (mod && (key === '+' || key === '='))) {
+            e.preventDefault();
+            setZoom(zoom * 1.25);
+            return;
+        } else if (key === '-' || key === '_' || (mod && (key === '-' || key === '_'))) {
+            e.preventDefault();
+            setZoom(zoom / 1.25);
+            return;
+        } else if (mod && key === '0') {
+            e.preventDefault();
+            fitView();
+            return;
+        }
 
         if (mod && key === 'a') {
             e.preventDefault();
@@ -1703,6 +1626,10 @@
             setZoom(zoom / 1.15);
         } else if (e.shiftKey && e.code === 'Digit1') {
             viewTouched = false; fitView();
+        } else if (key === 'h') {
+            setTool('pan');
+        } else if (key === 'v') {
+            setTool('select');
         }
     });
 
@@ -1734,11 +1661,39 @@
         viewport.classList.toggle('grid-none', gridMode === 2);
     }
 
+    // Cegah pointerdown / mousedown pada toolbar agar tidak tertangkap oleh gestur kanvas
+    const tbEl = document.querySelector('.toolbar');
+    if (tbEl) {
+        tbEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+        tbEl.addEventListener('mousedown', (e) => e.stopPropagation());
+        tbEl.addEventListener('wheel', (e) => e.stopPropagation());
+    }
+
+    function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+            document.exitFullscreen().catch(() => {});
+        }
+    }
+
     $('tb-undo').addEventListener('click', undo);
     $('tb-redo').addEventListener('click', redo);
-    $('tb-zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
-    $('tb-zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
+    $('tb-refresh').addEventListener('click', async () => {
+        await fetchLatestTrace();
+        updateHistoryUi();
+    });
+    $('tb-zoom-in').addEventListener('click', () => setZoom(zoom * 1.25));
+    $('tb-zoom-out').addEventListener('click', () => setZoom(zoom / 1.25));
+    $('zoom-level-text').addEventListener('click', () => setZoom(1));
     $('tb-fit').addEventListener('click', () => { viewTouched = false; fitView(); });
+    $('tb-fullscreen').addEventListener('click', toggleFullscreen);
+    document.addEventListener('fullscreenchange', () => {
+        const isFull = !!document.fullscreenElement;
+        $('tb-fullscreen').classList.toggle('active', isFull);
+        const icon = $('tb-fullscreen').querySelector('i');
+        if (icon) icon.className = isFull ? 'ph ph-corners-in' : 'ph ph-corners-out';
+    });
     $('tb-tool-select').addEventListener('click', () => setTool('select'));
     $('tb-tool-pan').addEventListener('click', () => setTool('pan'));
     $('tb-tidy').addEventListener('click', () => {

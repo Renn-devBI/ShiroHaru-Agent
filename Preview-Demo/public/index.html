@@ -9,1497 +9,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=2.5">
+    <link rel="stylesheet" href="/static/style.css?v=3.15.0">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-    <script>
-(function () {
-    // Mesin tema bersama (index.html dan pipeline.html). Tema "default" tidak
-    // menimpa apa pun, jadi tampilan awal persis seperti di style.css.
-    var KEY = 'shiro_theme_v1';
-    var PRESETS = [
-        { id: 'default',  name: 'Grafit',       bg: '#121315', fg: '#ececef', accent: '#94a3b8' },
-        { id: 'shiro',    name: 'Shiro',        bg: '#f4f4f2', fg: '#1d1e21', accent: '#3d6a8c' },
-        { id: 'midnight', name: 'Tengah malam', bg: '#10151d', fg: '#e4e8ef', accent: '#6f9cc4' },
-        { id: 'forest',   name: 'Hutan',        bg: '#121713', fg: '#e4eae3', accent: '#8fce9e' },
-        { id: 'dusk',     name: 'Senja',        bg: '#191615', fg: '#ece5e0', accent: '#d9a066' },
-        { id: 'sakura',   name: 'Sakura',       bg: '#191416', fg: '#eee5e9', accent: '#e596b2' }
-    ];
-    var TOKENS = ['--bg-base', '--bg-surface', '--bg-elevated', '--bg-input', '--bg-code',
-        '--border-subtle', '--border-default', '--border-hover',
-        '--text-primary', '--text-secondary', '--text-muted',
-        '--accent', '--accent-soft', '--ok', '--warn', '--danger', '--danger-soft',
-        '--wire', '--wire-done', '--grid-dot', '--grid-line',
-        '--code-fg', '--code-secondary', '--code-muted', '--code-border', '--code-hover'];
-    var HEX = /^#[0-9a-f]{6}$/i;
-
-    function toRgb(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
-    function toHex(r) { return '#' + r.map(function (v) { return Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0'); }).join(''); }
-    function mix(a, b, t) { var A = toRgb(a), B = toRgb(b); return toHex(A.map(function (v, i) { return v + (B[i] - v) * t; })); }
-    function rgba(h, a) { var c = toRgb(h); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
-    function lum(h) {
-        var c = toRgb(h).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    }
-    function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
-    function isLight(h) { return lum(h) > 0.35; }
-
-    function derive(bg, fg, ac) {
-        var light = isLight(bg);
-        var surface = light ? mix(bg, '#ffffff', 0.55) : mix(bg, fg, 0.035);
-        var ok = light ? '#2e9467' : '#5fbf8f', warn = light ? '#b57a14' : '#e0a84a', danger = light ? '#d04a45' : '#e5736f';
-        var secondary = mix(fg, bg, 0.35), muted = mix(fg, bg, 0.58);
-        var codeBg = light ? '#1f2126' : mix(bg, '#000000', 0.28);
-        var codeFg = light ? '#e8e8ea' : fg;
-        var t = {
-            '--bg-base': bg, '--bg-surface': surface, '--bg-elevated': mix(bg, fg, light ? 0.07 : 0.075),
-            '--bg-input': surface, '--bg-code': codeBg,
-            '--border-subtle': mix(bg, fg, 0.09), '--border-default': mix(bg, fg, 0.17), '--border-hover': mix(bg, fg, 0.3),
-            '--text-primary': fg, '--text-secondary': secondary, '--text-muted': muted,
-            '--accent': ac, '--accent-soft': rgba(ac, 0.16),
-            '--ok': ok, '--warn': warn, '--danger': danger, '--danger-soft': rgba(danger, 0.12),
-            '--wire': mix(bg, fg, 0.2), '--wire-done': light ? '#3f8a68' : '#4f8f72',
-            '--grid-dot': mix(bg, fg, light ? 0.18 : 0.12), '--grid-line': mix(bg, fg, 0.07),
-            '--code-fg': codeFg,
-            '--code-secondary': light ? '#a3a5ab' : secondary,
-            '--code-muted': light ? '#80848c' : muted,
-            '--code-border': light ? '#2c2e33' : mix(codeBg, fg, 0.1),
-            '--code-hover': light ? '#2a2c31' : mix(codeBg, fg, 0.09)
-        };
-        return t;
-    }
-
-    function defaults() { var p = PRESETS[0]; return { preset: 'default', custom: { bg: p.bg, fg: p.fg, accent: p.accent } }; }
-
-    function validCustom(c) { return c && HEX.test(c.bg) && HEX.test(c.fg) && HEX.test(c.accent); }
-
-    function get() {
-        try {
-            var s = JSON.parse(localStorage.getItem(KEY));
-            if (s) {
-                var custom = validCustom(s.custom) ? s.custom : defaults().custom;
-                if (s.preset === 'custom' && validCustom(s.custom)) return { preset: 'custom', custom: custom };
-                if (PRESETS.some(function (p) { return p.id === s.preset; })) return { preset: s.preset, custom: custom };
-            }
-        } catch (e) { /* pakai default */ }
-        return defaults();
-    }
-
-    function resolve(theme) {
-        if (theme.preset === 'custom') return theme.custom;
-        var p = PRESETS.filter(function (x) { return x.id === theme.preset; })[0] || PRESETS[0];
-        return { bg: p.bg, fg: p.fg, accent: p.accent };
-    }
-
-    function apply(theme) {
-        var root = document.documentElement;
-        if (theme.preset === 'default') {
-            TOKENS.forEach(function (k) { root.style.removeProperty(k); });
-            root.style.colorScheme = '';
-            return;
-        }
-        var c = resolve(theme), t = derive(c.bg, c.fg, c.accent);
-        Object.keys(t).forEach(function (k) { root.style.setProperty(k, t[k]); });
-        root.style.colorScheme = isLight(c.bg) ? 'light' : 'dark';
-    }
-
-    function set(theme) {
-        try { localStorage.setItem(KEY, JSON.stringify(theme)); } catch (e) { /* penyimpanan dinonaktifkan */ }
-        apply(theme);
-    }
-
-    window.ShiroTheme = { presets: PRESETS, get: get, set: set, apply: apply, resolve: resolve, derive: derive, defaults: defaults, contrast: contrast, isLight: isLight, key: KEY };
-    apply(get());
-})();
-    </script>
-    <style>
-        /* ==========================================================================
-           Peningkatan UI/UX Presisi (Matte, Terstruktur, Bebas Glow & Bebas Emoji)
-           Tetap mempertahankan seluruh variabel dan kontrak class dari style.css
-           ========================================================================== */
-
-        /* Sidebar: Label bagian & perapihan navigasi bawah */
-        .sidebar-section-head {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 12px 14px 4px;
-            font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: var(--text-muted);
-            user-select: none;
-        }
-
-        .sidebar-footer {
-            padding: 10px 8px;
-            gap: 4px;
-            background: var(--bg-surface);
-        }
-
-        .sidebar-footer-stat {
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-sm);
-            padding: 8px 10px;
-            margin-bottom: 4px;
-        }
-
-        .btn-sidebar-footer {
-            justify-content: space-between;
-            font-weight: 500;
-        }
-
-        .btn-sidebar-footer-left {
-            display: inline-flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .btn-sidebar-footer-Left i {
-            font-size: 15px;
-            color: var(--text-muted);
-        }
-
-        .sidebar-item-hint {
-            font-size: 11px;
-            font-family: var(--font-mono);
-            color: var(--text-muted);
-        }
-
-        /* Navbar: Pemisah & tata letak indikator */
-        .brand-sep {
-            width: 1px;
-            height: 14px;
-            background: var(--border-default);
-            flex-shrink: 0;
-        }
-
-        .nav-divider {
-            width: 1px;
-            height: 16px;
-            background: var(--border-subtle);
-            margin: 0 2px;
-        }
-
-        .memory-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            height: 26px;
-            padding: 0 8px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-sm);
-            font-size: 11.5px;
-            color: var(--text-secondary);
-        }
-
-        /* Area Chat & Tombol Gulir ke Bawah */
-        .main-content {
-            position: relative;
-        }
-
-        .scroll-bottom-btn {
-            position: absolute;
-            bottom: 118px;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 30;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            height: 30px;
-            padding: 0 12px;
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-full);
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
-        }
-
-        .scroll-bottom-btn:hover {
-            border-color: var(--border-hover);
-            background: var(--bg-surface);
-        }
-
-        .scroll-bottom-btn.is-streaming {
-            border-color: rgba(99, 102, 241, 0.45);
-            box-shadow: 0 0 12px rgba(99, 102, 241, 0.25);
-        }
-
-        .scroll-bottom-btn.is-streaming i.ph-arrow-down {
-            animation: bounceSoft 1s infinite alternate ease-in-out;
-            color: #6366f1;
-        }
-
-        @keyframes bounceSoft {
-            0% { transform: translateY(-2px); }
-            100% { transform: translateY(2px); }
-        }
-
-        /* Composer & Footer Meta */
-        .composer-bar {
-            padding-top: 4px;
-            border-top: 1px solid var(--border-subtle);
-        }
-
-        .media-btn-label {
-            font-size: 11.5px;
-            font-weight: 500;
-            margin-left: 5px;
-            color: var(--text-secondary);
-        }
-
-        .btn-media-labeled {
-            width: auto;
-            padding: 0 8px;
-            height: 28px;
-        }
-
-        .btn-media-labeled:hover .media-btn-label {
-            color: var(--text-primary);
-        }
-
-        .footer-meta {
-            padding: 2px 4px 0;
-        }
-
-        .footer-status-wrap {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .footer-status-dot {
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: var(--text-muted);
-        }
-
-        .footer-shortcuts {
-            display: inline-flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 11px;
-            color: var(--text-muted);
-        }
-
-        .kbd-inline {
-            font-family: var(--font-mono);
-            font-size: 10.5px;
-            padding: 1px 5px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 4px;
-            color: var(--text-secondary);
-        }
-
-        /* Modal Pengaturan & Dialog */
-        #settings-modal .modal-dialog {
-            max-width: 540px;
-            padding: 0;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }
-
-        .settings-modal-top {
-            padding: 16px 20px 0;
-            background: var(--bg-surface);
-            border-bottom: 1px solid var(--border-subtle);
-            flex-shrink: 0;
-        }
-
-        .settings-modal-top .modal-header {
-            margin-bottom: 12px;
-        }
-
-        .modal-title-group {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-        }
-
-        .modal-subtitle {
-            font-size: 12px;
-            color: var(--text-muted);
-            font-weight: 400;
-        }
-
-        .settings-modal-top .modal-tabs {
-            margin-bottom: 12px;
-        }
-
-        .settings-modal-body {
-            padding: 18px 20px 20px;
-            overflow-y: auto;
-            flex: 1;
-            min-height: 0;
-        }
-
-        .settings-modal-body::-webkit-scrollbar {
-            width: 6px;
-        }
-
-        .settings-modal-body::-webkit-scrollbar-thumb {
-            background: var(--border-default);
-            border-radius: var(--radius-full);
-        }
-
-        .tab-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            padding: 7px 8px;
-        }
-
-        .tab-btn i {
-            font-size: 14px;
-        }
-
-        /* Kartu Identitas Profil (Anda & Shiro) */
-        .profile-identity-card {
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            padding: 12px 14px;
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
-            margin-bottom: 16px;
-        }
-
-        .profile-identity-card .profile-preview-box {
-            margin-bottom: 0;
-            flex-shrink: 0;
-        }
-
-        .profile-identity-card .avatar-preview {
-            width: 60px;
-            height: 60px;
-            font-size: 22px;
-        }
-
-        .profile-upload-meta {
-            flex: 1;
-            min-width: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-        }
-
-        .profile-upload-meta label {
-            font-size: 12.5px;
-            font-weight: 600;
-            color: var(--text-primary);
-            margin: 0;
-        }
-
-        .profile-upload-meta input[type="file"] {
-            font-size: 12px;
-            color: var(--text-muted);
-            width: 100%;
-        }
-
-        .profile-upload-meta input[type="file"]::file-selector-button {
-            font-family: var(--font-ui);
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-primary);
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-default);
-            border-radius: var(--radius-sm);
-            padding: 5px 10px;
-            margin-right: 10px;
-            cursor: pointer;
-            transition: background 0.12s, border-color 0.12s;
-        }
-
-        .profile-upload-meta input[type="file"]::file-selector-button:hover {
-            border-color: var(--border-hover);
-            background: var(--bg-surface);
-        }
-
-        /* Kartu Panel pada Tab Model, Tema, & API */
-        .settings-panel {
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
-
-        .settings-panel + .settings-panel {
-            margin-top: 14px;
-        }
-
-        .settings-panel-head {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            padding-bottom: 10px;
-            border-bottom: 1px solid var(--border-subtle);
-        }
-
-        .settings-panel-title {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 13px;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        .settings-panel-title i {
-            color: var(--text-secondary);
-            font-size: 15px;
-        }
-
-        .settings-panel .form-field {
-            margin-bottom: 0;
-        }
-
-        .settings-panel .info-box {
-            background: var(--bg-surface);
-        }
-
-        .badge-active {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 3px 8px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-sm);
-        }
-
-        .badge-active::before {
-            content: '';
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: var(--ok);
-        }
-
-        /* Endpoint Cards di Tab API */
-        .endpoint-list {
-            gap: 10px;
-            border-top: none;
-            margin-top: 2px;
-        }
-
-        .endpoint-item {
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
-            padding: 12px 14px;
-        }
-
-        .endpoint-route-group {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-width: 0;
-        }
-
-        .endpoint-method-badge {
-            font-family: var(--font-mono);
-            font-size: 10.5px;
-            font-weight: 600;
-            padding: 2px 6px;
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-default);
-            border-radius: 4px;
-            color: var(--text-primary);
-        }
-
-        .endpoint-url {
-            display: inline-block;
-            margin-top: 2px;
-            padding: 3px 7px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 4px;
-        }
-
-        /* Tab Tema: Pemilih Warna Kustom */
-        .theme-section-label {
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-secondary);
-            margin-bottom: 8px;
-        }
-
-        .theme-custom {
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
-            padding: 12px 14px;
-            margin-bottom: 14px;
-        }
-
-        .color-row {
-            padding: 7px 0;
-            border-bottom: 1px solid var(--border-subtle);
-        }
-
-        .color-row:last-of-type {
-            border-bottom: none;
-        }
-
-        .color-hex {
-            width: auto;
-            padding: 2px 7px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 4px;
-            text-align: center;
-        }
-
-        .theme-contrast {
-            padding: 8px 10px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-sm);
-            margin-top: 10px;
-        }
-
-        /* ==========================================================================
-           Fitur Baru: PIN Chat, Pinned Drawer, Language Switcher & Training Toggle
-           ========================================================================== */
-        .message.is-pinned .bubble {
-            border-color: var(--accent) !important;
-            box-shadow: inset 3px 0 0 var(--accent);
-        }
-
-        .msg-pin-indicator {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            font-size: 11px;
-            font-weight: 600;
-            color: var(--accent);
-            margin-bottom: 6px;
-            padding: 2px 7px;
-            border-radius: var(--radius-full);
-            background: var(--accent-soft);
-        }
-
-        .btn-msg-action.pin-btn.pinned {
-            color: var(--accent);
-            background: var(--accent-soft);
-            border-color: var(--accent);
-        }
-
-        /* Gemini-Style 3-Dots Dropdown Menu */
-        .chat-menu-container {
-            position: relative;
-            display: inline-flex;
-            align-items: center;
-        }
-
-        .chat-actions-btn {
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: transparent;
-            border: 1px solid transparent;
-            color: var(--text-secondary);
-            font-size: 20px;
-            cursor: pointer;
-            transition: all 0.15s ease;
-        }
-
-        .chat-actions-btn:hover,
-        .chat-actions-btn.active {
-            background: var(--bg-surface);
-            color: var(--text-primary);
-            border-color: var(--border-default);
-        }
-
-        .chat-actions-dropdown {
-            position: absolute;
-            top: calc(100% + 8px);
-            right: 0;
-            width: 250px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-default);
-            border-radius: 14px;
-            padding: 8px;
-            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
-            z-index: 100;
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-            animation: dropdownFadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            box-sizing: border-box;
-        }
-
-        @keyframes dropdownFadeIn {
-            from {
-                opacity: 0;
-                transform: translateY(-6px) scale(0.97);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-        }
-
-        .chat-dropdown-item {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            width: 100%;
-            padding: 9px 12px;
-            border-radius: 9px;
-            border: none;
-            background: transparent;
-            color: var(--text-primary);
-            font-size: 13.5px;
-            font-weight: 500;
-            text-align: left;
-            cursor: pointer;
-            transition: background 0.12s ease, color 0.12s ease;
-            box-sizing: border-box;
-        }
-
-        .chat-dropdown-item i {
-            font-size: 17px;
-            color: var(--text-secondary);
-            flex-shrink: 0;
-        }
-
-        .chat-dropdown-item:hover {
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-        }
-
-        .chat-dropdown-item:hover i {
-            color: var(--text-primary);
-        }
-
-        .chat-dropdown-item.item-active i {
-            color: var(--accent);
-        }
-
-        .chat-dropdown-item.item-danger {
-            color: var(--danger, #ff6b6b);
-        }
-
-        .chat-dropdown-item.item-danger i {
-            color: var(--danger, #ff6b6b);
-        }
-
-        .chat-dropdown-item.item-danger:hover {
-            background: var(--danger-soft, rgba(255, 107, 107, 0.12));
-        }
-
-        .chat-dropdown-divider {
-            height: 1px;
-            background: var(--border-subtle);
-            margin: 4px 4px;
-        }
-
-        /* Sidebar Session Pinned Badge (Gemini Style) */
-        .session-item.is-pinned {
-            border-left: 2px solid var(--accent);
-        }
-
-        .session-pin-badge {
-            color: var(--accent);
-            font-size: 13px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            margin-left: auto;
-            margin-right: 4px;
-            opacity: 0.9;
-        }
-
-        /* Rename Modal */
-        .rename-dialog {
-            max-width: 440px;
-        }
-        .rename-body {
-            padding: 18px 22px;
-        }
-        .rename-footer {
-            display: flex;
-            align-items: center;
-            justify-content: flex-end;
-            gap: 10px;
-            padding: 14px 22px 18px;
-            border-top: 1px solid var(--border-subtle);
-        }
-
-        /* Pinned Drawer */
-        .pinned-drawer {
-            position: relative;
-            z-index: 25;
-            background: var(--bg-surface);
-            border-bottom: 1px solid var(--border-default);
-            padding: 12px 20px;
-            max-height: 240px;
-            overflow-y: auto;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-            -webkit-overflow-scrolling: touch;
-        }
-
-        .pinned-drawer-head {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 8px;
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-secondary);
-        }
-
-        .pinned-drawer-list {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-        }
-
-        .pinned-drawer-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            padding: 7px 10px;
-            border-radius: var(--radius-sm);
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-subtle);
-            cursor: pointer;
-            transition: border-color 0.15s ease, background 0.15s ease;
-        }
-
-        .pinned-drawer-item:hover {
-            border-color: var(--accent);
-            background: var(--bg-base);
-        }
-
-        .pinned-item-left {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-width: 0;
-            flex: 1;
-        }
-
-        .pinned-role-tag {
-            font-size: 10.5px;
-            font-weight: 700;
-            padding: 2px 6px;
-            border-radius: 4px;
-            background: var(--accent-soft);
-            color: var(--accent);
-            flex-shrink: 0;
-            text-transform: uppercase;
-        }
-
-        .pinned-item-text {
-            font-size: 12.5px;
-            color: var(--text-primary);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .pinned-unpin-btn {
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            cursor: pointer;
-            padding: 4px;
-            border-radius: 4px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .pinned-unpin-btn:hover {
-            color: var(--danger);
-            background: var(--danger-soft);
-        }
-
-        @keyframes pinFlash {
-            0% { box-shadow: 0 0 0 0 var(--accent); }
-            50% { box-shadow: 0 0 0 4px var(--accent-soft); }
-            100% { box-shadow: 0 0 0 0 transparent; }
-        }
-
-        .message.pin-jump-highlight .bubble {
-            animation: pinFlash 1.4s ease;
-        }
-
-        /* Symmetrical Settings Modal Styling (PC, Tablet, Android, iOS) */
-        .modal-dialog {
-            width: 95%;
-            max-width: 680px;
-            max-height: 88vh;
-            background: var(--bg-base);
-            border: 1px solid var(--border-default);
-            border-radius: 18px;
-            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            box-sizing: border-box;
-        }
-
-        .settings-modal-top {
-            flex-shrink: 0;
-            border-bottom: 1px solid var(--border-subtle);
-            background: var(--bg-base);
-        }
-
-        .modal-header {
-            display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            padding: 20px 24px 14px;
-            box-sizing: border-box;
-        }
-
-        .modal-title-group h2,
-        .modal-title-group h3 {
-            margin: 0;
-            font-size: 18px;
-            font-weight: 600;
-            color: var(--text-primary);
-            letter-spacing: -0.01em;
-        }
-
-        .modal-subtitle {
-            display: block;
-            margin-top: 4px;
-            font-size: 12.5px;
-            color: var(--text-muted);
-            line-height: 1.4;
-        }
-
-        .modal-tabs {
-            display: grid;
-            grid-template-columns: repeat(6, 1fr);
-            gap: 4px;
-            padding: 4px;
-            margin: 0 24px 16px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 12px;
-            box-sizing: border-box;
-            width: calc(100% - 48px);
-        }
-
-        .tab-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 5px;
-            height: 36px;
-            width: 100%;
-            min-width: 0;
-            padding: 0 2px;
-            border-radius: 8px;
-            border: 1px solid transparent;
-            background: transparent;
-            color: var(--text-secondary);
-            font-size: 11.5px;
-            font-weight: 500;
-            cursor: pointer;
-            transition: all 0.14s ease;
-            box-sizing: border-box;
-        }
-
-        .tab-btn span {
-            white-space: nowrap;
-        }
-
-        .tab-btn i {
-            font-size: 13.5px;
-            flex-shrink: 0;
-        }
-
-        .tab-btn:hover {
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-        }
-
-        .tab-btn.active {
-            background: var(--bg-base);
-            border-color: var(--border-default);
-            color: var(--text-primary);
-            font-weight: 600;
-            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
-        }
-
-        #doc-modal-tabs {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 4px;
-            padding: 4px;
-            margin: 0 24px 16px;
-            width: calc(100% - 48px);
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 12px;
-            box-sizing: border-box;
-        }
-
-        .settings-modal-body {
-            flex: 1;
-            overflow-y: auto;
-            -webkit-overflow-scrolling: touch;
-            padding: 20px 24px;
-            box-sizing: border-box;
-        }
-
-        /* Symmetrical Panels & Cards inside Settings */
-        .settings-panel {
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 14px;
-            padding: 18px;
-            margin-bottom: 16px;
-            box-sizing: border-box;
-        }
-
-        .settings-panel:last-child {
-            margin-bottom: 0;
-        }
-
-        .settings-panel-head {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 14px;
-        }
-
-        .settings-panel-title {
-            font-size: 14px;
-            font-weight: 600;
-            color: var(--text-primary);
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .settings-panel-title i {
-            font-size: 16px;
-            color: var(--accent);
-        }
-
-        /* Symmetrical Language Buttons Grid */
-        .lang-selector-group {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
-            margin-top: 10px;
-            box-sizing: border-box;
-        }
-
-        .lang-option-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            height: 42px;
-            padding: 0 14px;
-            border-radius: 10px;
-            border: 1px solid var(--border-subtle);
-            background: var(--bg-base);
-            color: var(--text-secondary);
-            font-size: 13px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.15s ease;
-            box-sizing: border-box;
-        }
-
-        .lang-option-btn:hover {
-            border-color: var(--border-hover);
-            color: var(--text-primary);
-        }
-
-        .lang-option-btn.active {
-            border-color: var(--accent);
-            background: var(--accent-soft);
-            color: var(--text-primary);
-        }
-
-        /* Symmetrical Switch Card */
-        .settings-toggle-card {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            padding: 16px;
-            border-radius: 12px;
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            box-sizing: border-box;
-        }
-
-        .settings-toggle-info {
-            flex: 1;
-            min-width: 0;
-        }
-
-        .settings-toggle-title {
-            font-size: 13.5px;
-            font-weight: 600;
-            color: var(--text-primary);
-            margin-bottom: 4px;
-            display: flex;
-            align-items: center;
-            gap: 7px;
-        }
-
-        .settings-toggle-desc {
-            font-size: 12px;
-            color: var(--text-muted);
-            line-height: 1.5;
-        }
-
-        .shiro-switch {
-            position: relative;
-            display: inline-block;
-            width: 44px;
-            height: 24px;
-            flex-shrink: 0;
-            margin-top: 2px;
-        }
-
-        .shiro-switch input {
-            opacity: 0;
-            width: 0;
-            height: 0;
-        }
-
-        .shiro-slider {
-            position: absolute;
-            cursor: pointer;
-            inset: 0;
-            background-color: var(--border-default);
-            transition: 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-            border-radius: 999px;
-        }
-
-        .shiro-slider:before {
-            position: absolute;
-            content: "";
-            height: 18px;
-            width: 18px;
-            left: 3px;
-            bottom: 3px;
-            background-color: var(--text-primary);
-            transition: 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-            border-radius: 50%;
-        }
-
-        .shiro-switch input:checked + .shiro-slider {
-            background-color: var(--ok);
-        }
-
-        .shiro-switch input:checked + .shiro-slider:before {
-            transform: translateX(20px);
-            background-color: #ffffff;
-        }
-
-        /* Symmetrical Training Status Banner */
-        .training-mode-banner {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 12px 14px;
-            border-radius: 10px;
-            font-size: 12.5px;
-            font-weight: 500;
-            margin-top: 12px;
-            border: 1px solid var(--border-subtle);
-            background: var(--bg-base);
-            color: var(--text-secondary);
-            box-sizing: border-box;
-        }
-
-        .training-mode-banner.mode-on {
-            border-color: rgba(95, 191, 143, 0.35);
-            background: rgba(95, 191, 143, 0.08);
-            color: var(--ok);
-        }
-
-        .training-mode-banner.mode-off {
-            border-color: rgba(224, 168, 74, 0.35);
-            background: rgba(224, 168, 74, 0.08);
-            color: var(--warn);
-        }
-
-        /* Mobile & iOS Responsive Precision */
-        @media (max-width: 640px) {
-            .modal-dialog {
-                max-width: 100%;
-                max-height: 92vh;
-                border-radius: 16px;
-            }
-            .modal-header {
-                padding: 16px 16px 12px;
-            }
-            .modal-tabs {
-                grid-template-columns: repeat(3, 1fr);
-                padding: 0 16px 12px;
-                gap: 6px;
-            }
-            .tab-btn {
-                height: 36px;
-                padding: 0 4px;
-                font-size: 11.5px;
-                gap: 5px;
-            }
-            .tab-btn i {
-                font-size: 13.5px;
-                display: inline-block !important;
-            }
-            .tab-btn span {
-                font-size: 11px;
-            }
-            .settings-modal-body {
-                padding: 16px;
-            }
-            .settings-panel {
-                padding: 14px;
-                border-radius: 12px;
-                margin-bottom: 12px;
-            }
-            .lang-selector-group {
-                grid-template-columns: 1fr;
-            }
-            .settings-toggle-card {
-                padding: 14px;
-                align-items: flex-start;
-            }
-            .chat-files-drawer {
-                width: 100% !important;
-                max-width: 100vw !important;
-            }
-        }
-
-        @media (max-width: 768px) {
-            .footer-shortcuts,
-            .media-btn-label {
-                display: none;
-            }
-            .btn-media-labeled {
-                width: 30px;
-                padding: 0;
-            }
-        }
-
-        /* ChatGPT-Style "Files in Chat" Drawer Panel */
-        .chat-files-drawer {
-            position: absolute;
-            top: 56px;
-            right: 0;
-            bottom: 0;
-            width: 340px;
-            max-width: 90vw;
-            background: var(--bg-surface);
-            border-left: 1px solid var(--border-default);
-            box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25);
-            z-index: 45;
-            display: flex;
-            flex-direction: column;
-            animation: drawerSlideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-            box-sizing: border-box;
-        }
-
-        @keyframes drawerSlideInRight {
-            from {
-                transform: translateX(100%);
-                opacity: 0.5;
-            }
-            to {
-                transform: translateX(0);
-                opacity: 1;
-            }
-        }
-
-        .chat-files-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 14px 18px;
-            border-bottom: 1px solid var(--border-subtle);
-            background: var(--bg-base);
-            flex-shrink: 0;
-        }
-
-        .chat-files-title {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 14px;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        .chat-files-title i {
-            font-size: 18px;
-            color: var(--accent);
-        }
-
-        .chat-files-body {
-            flex: 1;
-            overflow-y: auto;
-            -webkit-overflow-scrolling: touch;
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .chat-files-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .chat-file-card {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 10px 12px;
-            border-radius: 12px;
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-subtle);
-            cursor: pointer;
-            transition: all 0.15s ease;
-            box-sizing: border-box;
-        }
-
-        .chat-file-card:hover {
-            border-color: var(--border-hover);
-            background: var(--bg-base);
-        }
-
-        .chat-file-card-icon {
-            width: 36px;
-            height: 36px;
-            border-radius: 9px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 18px;
-            flex-shrink: 0;
-        }
-
-        .chat-file-card-icon.is-doc {
-            background: rgba(59, 130, 246, 0.15);
-            color: #60a5fa;
-            border: 1px solid rgba(59, 130, 246, 0.25);
-        }
-
-        .chat-file-card-icon.is-code {
-            background: rgba(16, 185, 129, 0.15);
-            color: #34d399;
-            border: 1px solid rgba(16, 185, 129, 0.25);
-        }
-
-        .chat-file-card-icon.is-image {
-            background: rgba(236, 72, 153, 0.15);
-            color: #f472b6;
-            border: 1px solid rgba(236, 72, 153, 0.25);
-        }
-
-        .chat-file-thumb-img {
-            width: 36px;
-            height: 36px;
-            border-radius: 9px;
-            object-fit: cover;
-            flex-shrink: 0;
-            border: 1px solid var(--border-subtle);
-        }
-
-        .chat-file-card-info {
-            flex: 1;
-            min-width: 0;
-        }
-
-        .chat-file-card-name {
-            font-size: 13px;
-            font-weight: 600;
-            color: var(--text-primary);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            display: block;
-        }
-
-        .chat-file-card-meta {
-            font-size: 11px;
-            color: var(--text-muted);
-            margin-top: 2px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .file-ext-tag {
-            font-family: var(--font-mono);
-            font-size: 10px;
-            font-weight: 700;
-            text-transform: uppercase;
-            color: var(--text-secondary);
-        }
-
-        .chat-file-card-actions {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            flex-shrink: 0;
-        }
-
-        .btn-file-action {
-            width: 30px;
-            height: 30px;
-            border-radius: 7px;
-            border: 1px solid transparent;
-            background: transparent;
-            color: var(--text-secondary);
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            font-size: 15px;
-            transition: all 0.12s ease;
-        }
-
-        .btn-file-action:hover {
-            background: var(--bg-surface);
-            color: var(--text-primary);
-            border-color: var(--border-subtle);
-        }
-
-        .btn-file-action.attach-btn:hover {
-            color: var(--accent);
-            border-color: var(--accent);
-            background: var(--accent-soft);
-        }
-
-        .chat-files-empty {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            text-align: center;
-            padding: 40px 16px;
-            color: var(--text-muted);
-        }
-
-        .chat-files-empty .empty-icon-wrap {
-            width: 52px;
-            height: 52px;
-            border-radius: 50%;
-            background: var(--bg-base);
-            border: 1px solid var(--border-subtle);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 24px;
-            margin-bottom: 12px;
-            color: var(--text-muted);
-        }
-
-        .chat-files-empty .empty-title {
-            font-size: 13.5px;
-            font-weight: 600;
-            color: var(--text-primary);
-            margin-bottom: 6px;
-        }
-
-        .chat-files-empty .empty-desc {
-            font-size: 12px;
-            line-height: 1.5;
-            margin-bottom: 16px;
-        }
-
-        /* Claude-Style Share Dialog */
-        .share-dialog {
-            max-width: 480px;
-        }
-
-        .share-body {
-            padding: 18px 22px;
-        }
-
-        .share-info-card {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 12px 14px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border-subtle);
-            border-radius: 12px;
-        }
-
-        .share-info-left {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .share-info-left i {
-            font-size: 24px;
-            color: var(--accent);
-        }
-
-        .share-meta-title {
-            display: block;
-            font-size: 13.5px;
-            font-weight: 600;
-            color: var(--text-primary);
-        }
-
-        .share-meta-sub {
-            display: block;
-            font-size: 11.5px;
-            font-family: var(--font-mono);
-            color: var(--text-muted);
-            margin-top: 2px;
-        }
-
-        .share-link-input-group {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-            margin-top: 6px;
-        }
-
-        .share-url-input {
-            flex: 1;
-            font-family: var(--font-mono);
-            font-size: 12px;
-            background: var(--bg-base);
-            color: var(--text-primary);
-            cursor: text;
-        }
-    </style>
+    <script src="/static/theme.js?v=3.2.0"></script>
 </head>
 <body>
     <div class="app-layout">
@@ -1550,9 +64,7 @@
             </div>
         </aside>
 
-        <!-- ChatGPT-style Draggable Sidebar Resizer -->
         <div class="sidebar-resizer" id="sidebar-resizer" title="Geser untuk mengatur lebar sidebar (Klik 2x untuk reset)"></div>
-
         <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
 
         <div class="main-content" id="main-content">
@@ -1566,13 +78,17 @@
                         <div class="brand-text">
                             <span class="brand-title">Shiro</span>
                             <span class="brand-sep" aria-hidden="true"></span>
-                            <span class="model-pill" title="Model aktif saat ini" data-i18n-title="active_model_tooltip">ShiroHaru-0.1-Agent</span>
+                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Klik untuk ganti model aktif" data-i18n-title="active_model_tooltip">Memuat model...</button>
                         </div>
                     </div>
                 </div>
 
                 <div class="nav-actions">
-                    <!-- Gemini-style 3-Dots Dropdown Menu -->
+                    <button id="quick-files-btn" class="nav-quick-files-btn hidden" type="button" onclick="toggleChatFilesDrawer()" title="Unduh cepat file &amp; kode dari AI tanpa scroll" data-i18n-title="quick_files_tooltip" aria-label="Unduh file dari percakapan">
+                        <i class="ph ph-download-simple"></i>
+                        <span class="quick-files-label" data-i18n="quick_files_btn">Unduh File</span>
+                        <span id="quick-files-count" class="quick-files-count">0</span>
+                    </button>
                     <div class="chat-menu-container">
                         <button id="chat-actions-btn" class="chat-actions-btn" type="button" title="Opsi percakapan" data-i18n-title="chat_options" aria-label="Opsi percakapan" aria-haspopup="true" aria-expanded="false">
                             <i class="ph ph-dots-three-vertical"></i>
@@ -1623,7 +139,7 @@
                         </div>
                     </div>
 
-                    <!-- Hidden alias elements for existing script hooks -->
+                    <!-- Hidden alias elements for script.js compatibility -->
                     <select id="session-select" class="hidden" title="Pilih percakapan"></select>
                     <button id="delete-chat-btn" class="hidden" type="button"></button>
                     <button id="reset-btn" class="hidden" type="button"></button>
@@ -1638,7 +154,7 @@
                 </div>
             </header>
 
-            <!-- Laci Pesan Tersemat (Pinned Messages Drawer) -->
+            <!-- Laci Pesan Tersemat -->
             <div id="pinned-drawer" class="pinned-drawer hidden">
                 <div class="pinned-drawer-head">
                     <span><i class="ph-fill ph-push-pin"></i> <span data-i18n="pinned_messages_title">Pesan Tersemat di Sesi Ini</span></span>
@@ -1652,16 +168,21 @@
             <main class="chat-viewport" id="chat-viewport">
                 <div id="chat-messages" class="messages-list" role="log" aria-live="polite" aria-label="Percakapan">
                     <div class="message assistant">
-                        <div class="avatar shiro-avatar"><img src="data:image/jpeg;base64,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" alt="Shiro"></div>
+                        <div class="avatar shiro-avatar">S</div>
                         <div class="bubble" data-i18n="welcome_greeting">Halo Kakak. Ada yang bisa Shiro bantu hari ini?</div>
                     </div>
 
                     <div id="typing-indicator" class="message assistant hidden">
-                        <div class="avatar shiro-avatar"><img src="data:image/jpeg;base64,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" alt="Shiro"></div>
-                        <div class="bubble typing" aria-label="Shiro sedang mengetik">
-                            <div class="dot"></div>
-                            <div class="dot"></div>
-                            <div class="dot"></div>
+                        <div class="avatar shiro-avatar">S</div>
+                        <div class="bubble typing" aria-label="Shiro sedang memproses">
+                            <div class="typing-pill">
+                                <div class="typing-dots">
+                                    <span class="dot"></span>
+                                    <span class="dot"></span>
+                                    <span class="dot"></span>
+                                </div>
+                                <span class="typing-status-text" id="typing-status-text" data-i18n="status_thinking">Shiro sedang berpikir...</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1673,6 +194,8 @@
             </button>
 
             <footer class="input-section">
+                <div id="queued-messages-panel" class="queued-messages-panel hidden" aria-live="polite"></div>
+
                 <div id="document-preview-bar" class="image-preview-bar hidden">
                     <div class="image-preview-card doc-preview-card">
                         <div class="doc-icon-badge"><i class="ph ph-file-text"></i></div>
@@ -1699,11 +222,13 @@
                     </div>
                 </div>
 
-                <div class="input-card">
+                <div id="video-preview-bar" class="image-preview-bar multi-attach-strip hidden"></div>
+
+                <div class="input-card" id="composer-input-card">
                     <textarea
                         id="user-input"
                         class="chat-input"
-                        placeholder="Tulis pesan..."
+                        placeholder="Tulis pesan, atau tarik &amp; lepas banyak file / gambar / video di sini..."
                         data-i18n-placeholder="input_placeholder"
                         aria-label="Pesan untuk Shiro"
                         autocomplete="off"
@@ -1711,12 +236,12 @@
                     ></textarea>
                     <div class="composer-bar">
                         <div class="media-input-buttons">
-                            <button id="upload-doc-btn" class="btn-media btn-media-labeled" title="Lampirkan berkas atau kode (.js, .py, .ts, .cpp, PDF, Word, TXT, CSV, MD, dll.)" data-i18n-title="attach_file_tooltip" aria-label="Lampirkan dokumen" type="button">
+                            <button id="upload-doc-btn" class="btn-media btn-media-labeled" title="Lampirkan banyak berkas sekaligus (kode, video, PDF, DOCX, ZIP, dll.)" data-i18n-title="attach_file_tooltip" aria-label="Lampirkan dokumen" type="button">
                                 <i class="ph ph-paperclip"></i>
                                 <span class="media-btn-label" data-i18n="files_btn">Berkas</span>
                             </button>
-                            <input type="file" id="doc-file-input" accept=".pdf,.docx,.doc,.txt,.md,.markdown,.rtf,.log,.js,.jsx,.mjs,.cjs,.ts,.tsx,.vue,.svelte,.astro,.html,.htm,.css,.scss,.sass,.less,.py,.pyw,.pyi,.ipynb,.java,.c,.cpp,.cc,.cxx,.h,.hpp,.hh,.cs,.go,.rs,.php,.rb,.swift,.kt,.kts,.scala,.dart,.lua,.pl,.pm,.r,.jl,.zig,.nim,.sh,.bash,.zsh,.fish,.ps1,.psm1,.bat,.cmd,.awk,.sed,.dockerfile,.sql,.prisma,.graphql,.gql,.json,.jsonl,.json5,.yaml,.yml,.toml,.xml,.csv,.tsv,.ini,.cfg,.conf,.config,.properties,.env,.gitignore,.proto" class="hidden">
-                            <button id="upload-image-btn" class="btn-media btn-media-labeled" title="Lampirkan gambar" data-i18n-title="attach_img_tooltip" aria-label="Lampirkan gambar" type="button">
+                            <input type="file" id="doc-file-input" multiple class="hidden">
+                            <button id="upload-image-btn" class="btn-media btn-media-labeled" title="Lampirkan banyak gambar sekaligus" data-i18n-title="attach_img_tooltip" aria-label="Lampirkan gambar" type="button">
                                 <i class="ph ph-image"></i>
                                 <span class="media-btn-label" data-i18n="images_btn">Gambar</span>
                             </button>
@@ -1724,9 +249,45 @@
                                 <i class="ph ph-camera"></i>
                                 <span class="media-btn-label" data-i18n="camera_btn">Kamera</span>
                             </button>
-                            <input type="file" id="image-file-input" accept="image/*" class="hidden">
+                            <input type="file" id="image-file-input" accept="image/*" multiple class="hidden">
                         </div>
                         <div class="input-actions">
+                            <div id="lyra-tier-picker" class="lyra-tier-picker hidden">
+                                <button
+                                    type="button"
+                                    id="lyra-tier-btn"
+                                    class="lyra-tier-btn"
+                                    aria-haspopup="listbox"
+                                    aria-expanded="false"
+                                    aria-label="Pilih mode kapasitas konteks ShiroHaru-Lyra-Agent"
+                                    title="Pilih mode kapasitas konteks"
+                                >
+                                    <span class="lyra-tier-label" id="lyra-tier-current-label">ShiroHaru-Lyra High</span>
+                                    <i class="ph ph-caret-up lyra-tier-caret" aria-hidden="true"></i>
+                                </button>
+                                <div id="lyra-tier-menu" class="lyra-tier-menu hidden" role="listbox" aria-label="Mode ShiroHaru-Lyra-Agent">
+                                    <button type="button" class="lyra-tier-option" data-tier="low" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Low</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option" data-tier="medium" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Medium</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option active" data-tier="high" role="option" aria-selected="true">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra High</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option" data-tier="extra_high" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Extra High</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option" data-tier="ultra_high" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Ultra High</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </div>
                             <button id="send-btn" class="btn-send" title="Kirim pesan (Enter)" data-i18n-title="send_msg_tooltip" aria-label="Kirim pesan" type="button">
                                 <i class="ph ph-arrow-up"></i>
                             </button>
@@ -1748,7 +309,7 @@
                 </div>
             </footer>
 
-            <!-- ChatGPT-style "Files in chat" Drawer Panel -->
+            <!-- Files in chat Drawer Panel -->
             <aside id="chat-files-drawer" class="chat-files-drawer hidden" aria-label="File dalam percakapan">
                 <div class="chat-files-header">
                     <div class="chat-files-title">
@@ -1811,7 +372,7 @@
         </div>
     </div>
 
-    <!-- Alur eksekusi: editor kanvas yang sama dengan halaman /pipeline -->
+    <!-- Alur eksekusi -->
     <div id="pipeline-modal" class="modal-backdrop hidden">
         <div class="modal-dialog pipeline-dialog" role="dialog" aria-modal="true" aria-labelledby="pipeline-title">
             <div class="modal-header">
@@ -1840,7 +401,7 @@
                 <div class="modal-header">
                     <div class="modal-title-group">
                         <h2 id="settings-title" data-i18n="settings">Pengaturan</h2>
-                        <span class="modal-subtitle" data-i18n="settings_subtitle">Konfigurasi bahasa, privasi training, profil, model inferensi, API, dan tampilan</span>
+                        <span class="modal-subtitle" data-i18n="settings_subtitle">Konfigurasi profil, bahasa &amp; privasi, persona Shiro, model LLM, Agent PC, API, dan tema</span>
                     </div>
                     <button id="close-settings" class="btn-icon" type="button" title="Tutup (Esc)" aria-label="Tutup pengaturan">
                         <i class="ph ph-x"></i>
@@ -1864,6 +425,10 @@
                         <i class="ph ph-cpu"></i>
                         <span data-i18n="tab_model">Model</span>
                     </button>
+                    <button class="tab-btn" data-tab="agent" type="button">
+                        <i class="ph ph-terminal-window"></i>
+                        <span>Agent PC</span>
+                    </button>
                     <button class="tab-btn" data-tab="api" type="button">
                         <i class="ph ph-key"></i>
                         <span>API</span>
@@ -1876,73 +441,46 @@
             </div>
 
             <div class="settings-modal-body">
+                <!-- Tab Anda (Profil Pengguna) -->
                 <div id="user-tab" class="tab-content active">
-                    <!-- Pintasan Cepat Bahasa & Privasi Data Training di Tab Utama -->
-                    <div class="settings-panel" style="margin-bottom: 14px;">
-                        <div class="settings-panel-head">
-                            <span class="settings-panel-title"><i class="ph ph-sliders-horizontal"></i> <span data-i18n="quick_prefs_title">Preferensi Bahasa &amp; Data Training</span></span>
-                        </div>
-                        <div class="form-field" style="margin-bottom: 10px;">
-                            <label data-i18n="ui_language_label">Bahasa Antarmuka (UI Language)</label>
-                            <div class="lang-selector-group">
-                                <button type="button" class="lang-option-btn lang-btn-id active" onclick="setUILanguage('id')">
-                                    <i class="ph ph-globe"></i> <span>Bahasa Indonesia (ID)</span>
-                                </button>
-                                <button type="button" class="lang-option-btn lang-btn-en" onclick="setUILanguage('en')">
-                                    <i class="ph ph-translate"></i> <span>English (EN)</span>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="settings-toggle-card" style="margin-bottom: 0;">
-                            <div class="settings-toggle-info">
-                                <div class="settings-toggle-title">
-                                    <i class="ph ph-database"></i>
-                                    <span data-i18n="training_toggle_title">Simpan Data untuk Training Model</span>
-                                </div>
-                                <div class="settings-toggle-desc" data-i18n="training_toggle_desc">
-                                    Jika dinonaktifkan (OFF), ingatan hanya berlaku selama 1 sesi aktif dan tidak akan direkam ke dataset training model.
-                                </div>
-                            </div>
-                            <label class="shiro-switch" title="On/Off Simpan Data Training">
-                                <input type="checkbox" id="training-logging-toggle-quick" checked onchange="toggleTrainingLogging(this.checked)">
-                                <span class="shiro-slider"></span>
-                            </label>
-                        </div>
-                    </div>
-
                     <form id="user-form" enctype="multipart/form-data">
-                        <div class="profile-identity-card">
-                            <div class="profile-preview-box">
-                                <div id="user-preview" class="avatar-preview"><i class="ph ph-user"></i></div>
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-user-circle"></i> <span data-i18n="tab_user">Profil Anda</span></span>
                             </div>
-                            <div class="profile-upload-meta">
-                                <label for="user-image" data-i18n="user_photo_label">Foto profil Anda</label>
-                                <div class="custom-file-upload">
-                                    <label for="user-image" class="btn-file-select">
-                                        <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
-                                    </label>
-                                    <span class="file-chosen-text" id="user-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+                            <div class="profile-identity-card">
+                                <div class="profile-preview-box">
+                                    <div id="user-preview" class="avatar-preview"><i class="ph ph-user"></i></div>
                                 </div>
-                                <input type="file" id="user-image" accept="image/*" style="display: none;">
-                                <span class="field-help" data-i18n="user_photo_help">Format gambar persegi (JPG, PNG, WEBP) disarankan.</span>
+                                <div class="profile-upload-meta">
+                                    <label for="user-image" data-i18n="user_photo_label">Foto profil Anda</label>
+                                    <div class="custom-file-upload">
+                                        <label for="user-image" class="btn-file-select">
+                                            <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
+                                        </label>
+                                        <span class="file-chosen-text" id="user-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+                                    </div>
+                                    <input type="file" id="user-image" accept="image/*" class="hidden">
+                                    <span class="field-help" data-i18n="user_photo_help">Format gambar persegi (JPG, PNG, WEBP) disarankan.</span>
+                                </div>
                             </div>
+                            <div class="form-field">
+                                <label for="user-name" data-i18n="user_name_label">Nama panggilan</label>
+                                <input type="text" id="user-name" placeholder="Nama Anda" data-i18n-placeholder="user_name_placeholder" value="Kakak">
+                                <span class="field-help" data-i18n="user_name_help">Digunakan Shiro saat menyapa Anda dalam percakapan.</span>
+                            </div>
+                            <div class="form-field">
+                                <label for="user-desc" data-i18n="user_desc_label">Catatan konteks tentang Anda</label>
+                                <textarea id="user-desc" placeholder="Misalnya bidang pekerjaan, bahasa pemrograman favorit, atau gaya penjelasan yang disukai" data-i18n-placeholder="user_desc_placeholder"></textarea>
+                            </div>
+                            <button type="button" onclick="saveProfile('user')" class="btn-primary">
+                                <i class="ph ph-floppy-disk"></i> <span data-i18n="save_user_profile">Simpan profil Anda</span>
+                            </button>
                         </div>
-                        <div class="form-field">
-                            <label for="user-name" data-i18n="user_name_label">Nama panggilan</label>
-                            <input type="text" id="user-name" placeholder="Nama Anda" data-i18n-placeholder="user_name_placeholder" value="Kakak">
-                            <span class="field-help" data-i18n="user_name_help">Digunakan Shiro saat menyapa Anda dalam percakapan.</span>
-                        </div>
-                        <div class="form-field">
-                            <label for="user-desc" data-i18n="user_desc_label">Catatan konteks tentang Anda</label>
-                            <textarea id="user-desc" placeholder="Misalnya bidang pekerjaan, bahasa pemrograman favorit, atau gaya penjelasan yang disukai" data-i18n-placeholder="user_desc_placeholder"></textarea>
-                        </div>
-                        <button type="button" onclick="saveProfile('user')" class="btn-primary">
-                            <i class="ph ph-floppy-disk"></i> <span data-i18n="save_user_profile">Simpan profil Anda</span>
-                        </button>
                     </form>
                 </div>
 
-                <!-- Tab Khusus Privasi & Bahasa -->
+                <!-- Tab Privasi & Bahasa -->
                 <div id="privacy-tab" class="tab-content">
                     <div class="model-card">
                         <div class="settings-panel">
@@ -1969,6 +507,7 @@
                             <div class="settings-toggle-card">
                                 <div class="settings-toggle-info">
                                     <div class="settings-toggle-title">
+                                        <i class="ph ph-database"></i>
                                         <span data-i18n="training_toggle_title">Simpan Data untuk Training Model</span>
                                     </div>
                                     <div class="settings-toggle-desc" data-i18n="training_toggle_desc">
@@ -1985,41 +524,93 @@
                                 <span id="training-mode-status-text" data-i18n="training_status_on">Status: AKTIF — Percakapan direkam untuk meningkatkan kecerdasan model.</span>
                             </div>
                         </div>
+
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-bell"></i> <span data-i18n="notifications_panel_title">Notifikasi Sesi</span></span>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-bell-ringing"></i>
+                                        <span data-i18n="notifications_toggle_title">Aktifkan Notifikasi Selesai</span>
+                                    </div>
+                                    <div class="settings-toggle-desc" data-i18n="notifications_toggle_desc">
+                                        Jika dinonaktifkan (OFF), popup notifikasi pojok kanan bawah saat sesi selesai tidak akan muncul, namun indikator di sidebar tetap aktif.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="On/Off Notifikasi Sesi">
+                                    <input type="checkbox" id="notifications-enabled-toggle" checked onchange="toggleNotificationsEnabled(this.checked)">
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div id="notifications-mode-banner" class="training-mode-banner mode-on">
+                                <i id="notifications-mode-icon" class="ph ph-bell-ringing"></i>
+                                <span id="notifications-mode-status-text" data-i18n="notifications_status_on">Status: AKTIF — Notifikasi muncul saat sesi selesai diproses.</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
+                <!-- Tab Shiro (Persona Asisten) -->
                 <div id="ai-tab" class="tab-content">
+                    <div class="settings-panel">
+                        <div class="settings-panel-head">
+                            <span class="settings-panel-title"><i class="ph ph-masks-theater"></i> <span data-i18n="roleplay_panel_title">Mode Roleplay Karakter</span></span>
+                        </div>
+                        <div class="privacy-toggle-row">
+                            <div class="privacy-info">
+                                <strong data-i18n="roleplay_toggle_title">Aktifkan Roleplay Bawaan (Shiro)</strong>
+                                <span class="field-help" data-i18n="roleplay_toggle_desc">Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru tanpa roleplay atau panggilan Kakak.</span>
+                            </div>
+                            <label class="shiro-switch" title="On/Off Mode Roleplay">
+                                <input type="checkbox" id="roleplay-enabled-toggle" checked onchange="toggleRoleplayMode(this.checked)">
+                                <span class="shiro-slider"></span>
+                            </label>
+                        </div>
+                        <div id="roleplay-mode-banner" class="training-mode-banner mode-on roleplay-mode-banner">
+                            <i id="roleplay-mode-icon" class="ph ph-sparkle"></i>
+                            <span id="roleplay-mode-status-text" data-i18n="roleplay_status_on">Mode Roleplay AKTIF — Asisten merespons dengan persona hangat khas Shiro.</span>
+                        </div>
+                    </div>
                     <form id="ai-form" enctype="multipart/form-data">
-                        <div class="profile-identity-card">
-                            <div class="profile-preview-box">
-                                <div id="ai-preview" class="avatar-preview ai"><img src="data:image/jpeg;base64,/9j/2wDFAAQFBQkGCQkJCQkKCAkICgsLCgoLCwwKCwoLCgwMDAwNDQwMDAwMDw4PDAwNDw8PDw0OERERDhEQEBETERMREQ0BBAYGCgkKCwoKCwsMDAwLDxASEhAPEhAREREQEh4iHBERHCIeF2oaExpqFxofDw8fGioRHxEqPC4uPA8PDw8PdAIEBAQIBggHCAgHCAYIBggICAcHCAgJBwcHBwcJCgkICAgICQoJCAgGCAgJCQkKCgkJCggJCAoKCgoKDhAODg53/8IAEQgA7ADsAwEiAAIRAQMRAv/EAKMAAAEFAQEBAQAAAAAAAAAAAAUCAwQGBwEIAAkQAAEEAgMBAQEAAwAAAAAAAAMBAgQFAAYHERITEBQVIDARAAECAgUJBQgABQIHAAAAAAEAAhEhAxASMXEgIkFRYYGRscEycqHR8AQTIzBSYuHxQoKSssIzUxQkUGNzotISAAEDAQcEAwEBAAAAAAAAAAEAESExEEFRYXGBkaGxwfAg0eHxMP/aAAgBAQAAAACianWvf0ZHIjyI5BfWOMPIj/SeNNjqz4mh6nmGoan6bhuipjUcsobNHuQZaeRjLIt0a7+fYrVss1L0/qcJ0OYhLeSHIQmXxBn5uc8wG6vw1StUy7TvZ5+Aw3Mjobig5sIfOFlphGU59Xjg3ytjmo0q6+123AUqGLgR4EKYIn8gTCJHlgKVU5zDvOhDY5HpWK9TosQRJ7yAUgInDpfSoUjIH2UtS8gd3WJYh4aC4xAm9TBKDmCw+UgwHXKFM2DuePbaOBRPmJI+vWuOMj2CLElQp/xCEyUgjZc2nNbrEz6RMiSh9Fv8Gvy7BGTErF8FqmCLAmJ9acyRuzeWyC0TlbrlnihrOxx4li+njJUtmzNLil6mN3iDQElR0ioIKBRtjgQhtwA2eFMGPWJuaJkHpNlE0Al0ZOye4Fq5IvVaqhgaecTmILXbGmXCl3y0BAtBn9Fu+UIeb2c/7o0CrR3LB4pAYhsxT0JIlIh6SWjVMQhMYLC9S/nvri/X0hHOu5p5+masxk1hKRmdGFWWnQIzLVa1bcRYyPaW086p8LCsvnPBN3bjdNyLhTAkN+HSH/YrMCXJd++4mI2nvlgNqkTjH1qWTzmCZg1EJ6us/wAuRIXDlNMI+XlWXvmOMANAjkacLNAH6H66unynVq58lCPlYjRRxFfK2cNKrcMpWTdL1D0/3rn3PvvvkcqmPgcv0L5wLB0Uhl3C65FN3nQbdxamESvk8r+WU6vviOFxBcmYx4r6rVUvNO4WK03J5Xe8Tyj5ocyVN4ewfQKuzq9ezr0vsVPmeJ9wtXE3C4vc+z/JnrOnELcdt3cmoX2u0aR7DkVe0eDNeuPBArzh6as2LtXayut+dtrZt5q6+TKDvOf3j0ZJrVq8bWq4/B5mBgZt60Q0lsRhHosFZjunNYhTa9pW9QgVv8qO3TgJ+uU/Q7U4hEaNg/oEFdNMJtfeRwe47YLq918pSLlGFipDlkm9aaFlvPm+xNxncSO8cGtg2gXWIGFnrGGGR7VFnkUNwn3sB9jCb5xpkp4ZI7VtkKmVvDt2r9fgfW8e2fRFdsFx8he36RdGnpDniaDue4IyqF5g9z0GmIrR9wwxJst4L98Ge6ana35HznikFtvoNGSDvJ/6RV7FB/Jhl0Juhj5CfBXrhFwK845//9oACAECAAAAAMc0WaNZIojMx30jxUH7T/oEbo+Oy7NlCYwWFf4wkcwhbXX5jaw6pzTXPu9ShxLDgs419yXHcizGVqhODLILe+PJlwOvKghpN9smTxTt+AWGKtEat1XutP5iLM6SOJKS03Ra43sS8lRM0x5xxDfaVVo10O56vmzxO9+S/n8Sul7/AFG/UbZ4IJCRt/zS/wCQ1/UXydY0YlVKS/pBXO7bEzwkRniLuWZEl3O02dF7TjZAHdjnWVci0aXLRWiZyiXu3NdgBo9aNP8A3//aAAgBAwAAAADMb+WkOR+urW0uRUKJ3SpT7vZbzseK1KgZjoROYSKyFIfajDlMXGpvkXHvuIV2OqaMKVGy8dW4lTfOtuQ5tQt7MxHWZSGGn0sUUTqDzFGLACkbj1qJKyv7RpzWYSWu/K7pnz2UK1PsrLWGEde5dTi65XNMZkY5xvvOqvhAnFzjQMw0XH5JLrlio2j59qlsxxIS5UMber2xlQPRqejTQYwadrQeWYrye3cEz2/1sXa6cNbdZV29BYf14CAdPy0U83KldvVRi9//2gAIAQEAAQIA1FzXcVUjxmRoXNCitdgY3zUTWK3yrkb5PHA7z5XHMjptsDdso3BTUlG/g6sXCYrZKo1UeJGI2WUbJrhuscA9fzr5EFJbh0KLfx0eAXUnAzi6EuDUixnLjlGv3WQ8v2lvimJlWf16MjDfRyRXS2MfzBHoUFmqDj5rQUfFfZnio8yv9uK+ZFsG2hbaFaJcw7FtyKwGdHo71KL9Imc3w6FB5r8KM0WHMPLI0cthOfbOtJMpxYjxPRz1wK9wjTpQbyHZfS+fEMFeW4SVYwjpGVXuU8kgkp0qWX2iq7uErMiKB+D/AD1bpkUrpdrPp5bSbsD/AByVv8MiLInus5UmORikcNe+/cHGZBwhO2YuFW5XHLLw6RSCsL2RjcTJiTZQHmyNg8A5sx+fSIfXio6NhxwpI5AFOS2OqziyVckHJTyDdifh0CRqlyMonQlq3+3PjErCdo+MRzpslMsnkM52xSwmKsVD5CF677XIamebIziOr5FeSusTWop73wZs830kjmTXbBOsozxxjDj5McNr1q5M0f5KK3JDVfFJ3SyXshLaSpVbOoAMBNfMIcUU8wzZZUsaUcd8/EwDo8Y9I3S/VooZDchLHcj6yXWzgV+w6+JXRFixYRKenHIG6vnbHZbZI3AWwkWQpyMHUmRzDNZeOANixF+gybXt8KfTzLrW6C10efKpg0j6iNSE13lTVtQ4YhwtA4zl8YSCI6Wrs9TmwzDdsLtkzsLvEUlLx2utcYUOw6ZqWjxIqr+IqLyVq4uL6/h/h3WN9qZ1tUBKoSHayQKUmR37CvZnTH2JdCslPOq3k1zXHF9q7379skT8NTvPvdx9YohrGx608k45EjVRTyjPNbLe5aa+ZJcX4te13f52qqRHezzLSoqYf2hrHa/IR25tUuC2K2G+S4LpkSCmuQfn8kExiN8CL4Vii+KAfE3rK4OzG9xXkc8gj2jtjkPlw8muCaQ6yTSrtWeEYjEb1114VnnpE2SXHbuhJD6l73WToGwao9mX0gZLMkQk1J7eLwq3E/5X9lsRouXcohdcKZ0rJEhRjffuC+5fX6zaUr8rpFPa52n4b/TvLm5hv2QxD39HHzVJU1XvrthhrPNNNVhpNV3ReSIH01smV90I3aL3332q2e045+xyIzI7binrHXKuL6jjtZUlNH1xrdtzcIslNTdnpZrNrAb86u96lbIBjGd35K0QCepGuTq8j0VqW+QayfnexYYVwHTXd5IdsI9UnUvLVjyndbhX1sSIMfojpcqBF6RaktvR7VqLZRCRh8WgnquXzkXkWJpbvSOY5rr2g9RxVlXGq3Y7FydkpwmynMysD2VtpxJOPTF4XYYcQuwr3y47TF7TIL5Ek0N+qQNaGzO3KUsIcRGvmvhRYMLtytdbyImcP4uR024iH5gdpuK+RIi46TSBlZCXFxzsfjF11GYGDEh9qq4lhfGv28PouHXbm6nP5ldqEZ+Wj7IsxDxCgHir7XJBgj61ltfQuF32UrYzUa3ai8PKuSxbJK40JymbVKsuXBUjPI9xFNNeuHPHjRKmHQQ3LkT8KUQcblBm2v4aev5sj+KzbRPoYl9BMzoIUlNrv5oT1dX6zFqEb62h4z0GFJHF+NzUm7a/hRyt87+pcgY5tzFOhFrWxsRGp7rarz589b+7QpOjOioqfjc//9oACAECAAECAJWQAuE5vhIqMVOlQQyDIitk5KwCuKIv1dOSY6Y6UySM7j+1yUrzNknlOmukuIq/g3EK2Ww5yLJUaG99vxMdiL03Dfi4r8XO/SZJGwchi5HYEUhr2rjU6dD6djBmBHiSY7IowRYL62e3qI2FTWT548pWSnR7V0f+NkSdIqrC/cqR3yCzcs3JkJziR4vv0riKHJLsdlY4xCqmRyCajUb0rVZ42AatflJYGabBA+X8Cf6Lkdmw5aQitgMkiDAUFyGKp4D245/9EKGAI49xWIlzlcwmXooGIl2JssEKFAyjHDyeOVRkdX4bLdtankox1yN6ygaI7lyDkDHstCVT3YuORMVSHqyx8VVUba5QLYOiP/Fw8gknK50f9//aAAgBAwABAgCXlQ1CI/tTq5FxMe9j2O2iNIyVkcIxEH82w1gMgNryQiBQSstIVjX2XHzQRYv+MZXMjqxWpkoceMSrNBrkcJhWwfkrc89PY3H5BaiNwkbG4ITUaJ2LnzYPp+Rh+GZMa1wjtweBz0R4Tq96mO2wb+WKzbyjFXkblvJiyChZZJfybqI+5zWSOw44YKpKljcsIzYhAfHx82w3xa4WDzYRijxWjb8pBVO4yFQqHcXWJIUFmyUwyRAkkRDyrVfxG4mHXWm0kwTbZ0Ek65bL0qTZpHnovkMcVJdWcw0mZRXqC1FNhNFzR5N4xuaXIJq86zubxqbge0yEan3WIPYsiZqC7BnYCStkc/O91JPE38sh7JkV+tRr9RJjUXERB7aKavSY8uzNczWxS8TFVHjAjHZswJ/51//aAAgBAQEDPwJXr3vtA1MzuF3j8jTw2fJjlaNStM7s1PJlSP2w61Tq0VxyZGrTqyIHGvTqqn4KKg7Js0LfuJPjVfVGeVE4VSKiFFSy9GpSUVClPHjk2aNg+0VSUBl9o7eVV2KgKoWsfzVE5MHDbVLBZzTrHJQqLRVADYpGqY48KoCo1y3nnVLgVM4851TPrRVMYqBqjVzUQplWrG+p2uqFUlBRJw51XcVnbueRKqQwXL+2XlVM7quY5rO3VQ4jyUFEbqs7cotGORJQUeIqvx5AVTO4euKm7dkSqkoH1gelUzuqks7dVI1yCsww6q0zeMiRUVdiKpcedV+JUfebD0rzn7IclFg386r8VEK0FN+yHJSC6c1nw+0eJNUGuOw1yGCuw6r4bsmSuxFUhhVIL/U2z51TX+ofWlWGnZ5CqeI5VWDsdzUBSnd0quxHhNRpaTZZHOqDHbZKIB2VSGCnu81Fp25MhgunOrNGAqdAXXbUQBITYdP4WaM03YoA6sZIEPmLjp2uQido9c1ENKgWHbDioFAiBuUBZMYkxxu803bwPko3NdLZC87U4kmQtAHXeSo3klA6Lo+XmpDAKRwqmdy/v6KBONcAapFRUhhVEDBZjcOYgvPirJCEI2R/GPH8JggbIv5qAG1oPmrbYG9pn63ox3+OlRGMuKtT1vzf5VZE1If9x3h+goE7AOqgNqzI7OX5ipDBSq8UXSF8QfA+S947EL7qs0qNrYapD1cs2qy5o1/vqg9mk3iQRg3RAQKc4Xx3eSzC03z0HXJWm4hGwPqaOV4VouFxIiOvRWo6LQBwcE6cps5qzAAdkIkT03k+X5VE0xdSMENoVC8n47RnCGm6GxUU4Uwug2XEkwTCzNMc3QDV2ceSgCoKD27fXVQd6ud+a5b1DeAeM6r8ec1AHYfXOqw8ACbDDh+F7ZSA+7Dw2ZkIeK9o9pcGNpHuc64WivaqB1l1IQ7vle2WrLXF5hGEQZb06kbCka5jtreTrlaG1TgiiVAazwVJ7t1I54AbcwRN5hMnyTKb2Z1O9xaW2paM3WqI6+KovaGOMXgteRIi6RGhf8O+jIfaa54Go6+lUTgFdtP5qgWnU4eMl5cfyoiqJA9Z0lN2AqniOX7U3DX+l6wQNMKf7iHg6IiTh62pu1O9npTLPonuaY+tIT/aqe2/QIQ2Kz7U0aqJ5O8gBWBDK997PSMaM4iIxaY9E6kZZObbAMEygYbUNe5e6oJiHvHF8DoBu8Am2mH6Yy3XqzE6rsV6w/MVPAc/0oiq0MU/QMcarVLh/jLms/8Ap86rjt5yUCN469FA97mPws4j6hyqjagBF3MJ/wBPJe6tOJtPpLzsFwGwfInG1AoP7ZtDVoONUHH7RDqUXluMvNQV+PJS486pYIm51lWQTqV53dSo0hxPgIKZ2LNPq9Wmx38FFg2TGGngvdPEdHoqPzbIJOhOpJulE8YnkovjqjDf+FAR1BSGClvPOqDsaoMx/a90yegRON5XLmV4krN3jzV438fyoAjUYhWyyMtB2jXuTqMWTMC7LiSNWVG9QHE9AoKFG7bJQG5S3mqBO5w3KM9a95StbobM+uHFXN+rkFJx9SCkFJuKzvCrMOwr31G06bjiPnRBP1EcP1V8Md7/ABKluWbw5VXHVyQo5ER1K1bpPqMsB68F7wx+q7uj14rN7x5mHKrs4Hov7hzqk/BUlCc5tlj9evQYfNhm6XeAXZ9er6iWuJlGlPCwIeCiNyiMWDwrs4XjA+oKw0M2Tw08VZBOnlqCm0fT0FU8GjqqQNDi2yAQZ46l7oAXyB4/mq01p1gcl/CdxyToRyRRjboCjFxvdyWcO7zP4UGuwXvi4AwgYj+kIhsDeBArs4kKFTaMQduwVo+tw3LxPKaiY6yfD9ouIAmSmszjN3LBfDKk07vXjV8NuFUL5jxUbvkAdme3QveGc9e3ZVnnALNPdPl5rPPrQFbu7XNFhcLi0xh6wXjXDcr9g5/pdnux/qJK93R2z23iWwFQWbi4K1Ru2T4KBXw27+ZrLLpEoDt5u3QozExkMovvOoeafTXybqCtS8dShV8R3rQF8N+HILP3dKhTjU8XHZqOxFrYOECyWREQ+p0Oi97T2dFqG5onyUt451Sb32qMRrVly+GN/M15w2CPTzVpjsI8Jp9A+ksuIBgRqnGMrl/uNjtb5Jg7ILjwCpKa8y1CQWtWtg1+ShXae463LMxHNQpBh0dVAptKJ8U6gvm36vVyIUBHUovaPpET63q1SvdqB/8AYqVXY77arNK7jxmvh7zzrm7hw/dXujsN3lVFbytc9mjItZuu/D83LPd3nc14L4jfWh1UTVGRmE1xi19gaoRUsSp0jt3BZrz3VFRAUm99tXxB3OpXw95rljE8SoTXvG5zoRJ0ykSoTJi3W2/1xTW7d/6yYLTpPhqCjSfz/wCVWez1ocrSs5HgIqFEdoJ4rMf3+gqhEbeagz+YVfFZ3fNZm81QBUhgFGeht3mpbfwoRhpHjGClD6Yjh+Mm0djb8dVUaQYnrVapWDZ0crOQNpwBKkfuNkesVCjIwHiF8N3f6CqBG2XrxXwnK2Y62RXxW7Gt5lfCadZdzqzThzX8OvkpHhxkt2Cu2uHhPooOO2fQ9MjQLz4bVCqNOwfc/qg29fHGxnrnXBRv4aKovYNUzz5qQ73mvhu7/QVRCjRn7grUTqEPEq1TO2WRy81/y7MCeJNUG7xzUQfqM+FwUYbS3nVnN3n1xUxsM9gNfEqCLkBfNWPahspT4uhVGmfsaBVxUK4vedQhx/S7OJXw39/oK4GG8b/zFdtu38dFbpKQ63nwKsUbG6mjkoGsyImC6MNSMYWeJ8oqMyY7BIIXaFEbbjiFoEzUBXZp6TY4nxirQjrmoupT90OCgoY5Ga7vdAptwPRSpcW8q+z3XdF7qnzf9rk0/wDyFEt2kVRFea3ALOOA/wAq4Ph9VnxiOiay7Jh7RSetStUNGTq5SUaOOtxUzslk/wD/2gAIAQIBAz8CmpfMnVNSH/V5ZB1ZERkSyZppv1rNKnVNBoQc6GRZ0K0Tes6VUCoGOtTAWcaoGoDJgtNdpoV51fLhDCuyoy3muBUBlRKi+ChxqGlWWnWVEwUApqQwyY3KCjTb1G0DrVk1RgNqvxrzRhVpqc5BtWc4rtY1alF+AUqs1ZowrA0ZHa7y7WNcnuUhVmrNGXfir8a4UakKtG3JhXMqVf8A/9oACAEDAQM/AlL5lx3VT+Qcm0JIi8EL6TxyBkyQIU1JTCjVJXfIkp1adtcvkyrlUPlDXXmnYnCECs4erlECqyIo0h1Kw2Mc7FG9FEq3GLgCpCEI7ES2JqiCrQhqUA87IcVmjCq00jh8iDQK7DztXZb9UzkTOXFpxrtw1jkoRdrzWqSAvMFaCtOOjKgIqFHHEq1jURAjBW6RuoXYBWWx13KLpqLcCs52JyIqzNytHYLlZoRtA8UWlpH0hB+NULbvpC7I+loU1nEa+iz3YmoHNOITUyi8kaTyqgyiC7PdUF9XFWaL/wAjlnuU1njes92JqgnkdrpkdjuBdju1wdQs1QWe7FTC+JhFZ7sTlzZ3ArsK4+0YdFnuxqm532j14KOXFlGdinX/AP/aAAgBAQIDPyFRoKkioXpiFjDO7VNGCZPJvpkLGTl9eh9m/wCUtla1uDgcU4zEHX4s/oLk8byGy/pbiyuiZlJEdpdxY4DCfebHIxV0H3a4C6v1awipgalQm0LG1H2v6J97WDoOt30nTJvSL7GA4y8e5phBoQx3T4NRB2siyui9xEh2Fkltx/bHHFA0HpTD4sjA/MDzY+gUwckxsU+YRxa4PTUUWyexnx22qOkbJyxqNRITAcQ61vYfvZCvU7LLuoHscDjPMpxq0GpTRhHHxAvQfEZw/UChuAbGEwPYhZIFqdf0gmGoQeY/U/weYG8jzZRiI4MdE/oSP2rxsYEMpTDAB0TEyKZhgnFg/pqQoTpBmg1MWFenNnLulKYTgOBiocD4g72co7PqxtF1BHlPsiKhDXYwBwA9W8pgqHMHkfiYeY9iigoSZOezkQOSEEd4AORPgIp26l2HcpyyHqP18Ib9zY+cHZSNh1J3Sx7s7GY4E6F0ehNkDh1D9kSqifEEnClmPQlaXxKCCCALSzEN/REkqDx7R3ex8ocAdPZh+2zoo79zZHJxwWTBuJB5/TtZx+VklH3WzgfiVJ1Tg6FcA7Jx1c+gIPC7ufDgKi10bpihKjmT5Kx3Y95vC24cA/V7JT5rtlOM+4bKcC6z5WeRT63EJg7HULbeRVKsOyYb9hTweg0sy7tKbON2Ujn6gtieCD8HB0Kcd+5XoxClcax86eVGWepXXQm3jwzwmFzTsXPKlMepybyFUZrXm0/azZg4RlAY9d9FpHEC7lSEAnDsY/tzqadw7KDoVwOy4j1KNsBHIT/Az1Y+pkpg+B7CqvWuCNzPmtNdCNVBVke5Eu0Ds0hBvfohXNFw9yaDPSA+zhAIkAY+BIPRM9E9lgji0H7AW6ipCEqRYHMSxmSAzvPNY+WhrDL6oAKhmmJmjk5Xapx5BhwGUIFsEXemy9S5NruyZsk+24D+VR8g3imeBdZ82uMAUwGgT6BUDiO643azZPpSYMOnkEJnGmwX7ugWaQOS3lNkSoWlyRF2ZNUbDF0O7JlcO1AA8DunCQBoMPxyQE/4ABnLkbqMYQ6EAljMARLjhtFJvbwnxgN1DuLJpgaQWuBrAVQu7HyDy5uuB2TmMWHJAsdziJ5MdE7Ezaj6CkBZk8QfC9Czcjkt5T9COB5ezbDdnhQyccEjxZhIFufDoTYMGoYkadVWOCzLtRrqvyoWh9voq6KZIgZEna+9N4VsD+FFHAjEg25IUARblJgHwQtkaspz3GsqI1Da4GwBJTjxEMFpjwc5RTAIXhndmQB/SEYkxfGprhG6cQnGXAq2FuSniYZhgHFATMVPhpBYHIo1W7pgnZq4E92TjAFMAwDcL1KJlAG0gCMQ4DnwFzPUftZRgXpuVlS8Ev2Toqj4ic0S98KJwyQEIAawLhcUSRN+mmy0s9B6Ir1OdgWLazRC4dNAnKnpBVxBEuQgeKK5TrA3YBHUf1RVNTsSQeuTAIDYIRDAe483KdmodOKsCyASmZlGOBGp32JBDEqBAOZyS3gqAwOBLtYzRL0J3dOxpe0o4YmjffqIPWxpwbch4JmMMdrG9kvroQcUEHkEuyNDWh1h1qghiAAHi8yD+kQIJJw1cUxAGgVqOCJlgQQeBdupdAQ4GUepC/CqH+TVlitUARvDdEO1KhixYiJFDgmMQckTcAmdkHoXglmBL5R3THUjAUBLDwIA3Ta7YY3BymD4w+NB5c3TiMzcm7EmDr3TgtW7UU6oZY9CgvuwIPZ97NIieHkTkMSPH0FjZAcSd0+uYnrUmzcD+mPYhqDf8nom0xQAokSaPQOoFCiivEkBy57J7+hdAUPmakkkp/kEIBEGY08JiEluxecZUxTiIzQAFBbj9gQCjxYmD6wdMAFwZOSxYNId3XV3LJDGRsZHfoiOR1RiceGQIXCeJVfLd9h6LSdD7ynwSA6Oe6fNDcgFmI3VDuExJgATJG76K7iT63DxI1CAAguDIOSdD0n7/wAOtopISTsrmUsUx0S2OlWTcgCI3kzPQN0DFQxOwdb4HmV6cVkFwtuJHR7IsYGwl0DbpnFeovVSa97x6gqCcR1bsFDPpfhNqM0/AohsT1kjqRooGrKLR2h3qCE87zvGRuIwOzWR8dAdfkBYHGBpCaABJAKWeWuKXp2jBbZyr0Clw7AnM+xY+bCyryIHsOU0BQHG6vcPm8IJAak59Ly3VDBAgDMPPySmBkE2oPAI8qrF/IdR1Toi4vBBZ2PQoXaHRDzXf/bKMNBjofdMUADdyKersnLfyP1YxHfL5kJ7IDiTswM93TjQ6PRoE4XJfbpRRxhkwsM3O5KOBn2KYlqXJwZj0+wj3mVwEbgxodv9YjQL5NTvQa5KjMngMjlBw0E+pBS4+CZH9FvNkRWo1EhCMuAvcLjsQdoEoweSNyje4O2D0fMp7qx9xus7WbeoKEoXKSYUq5ZEwaBtfo4J3zDJwl1yCoXIl+Rzwx1+OBusnxxRf0OAxKNb7ammigwQEsVcBv8AjlF1hXKFhscNUDACA1BAkL06uR2CcRY8mYmh5T3cIuHFzqP0HNQBg+my2Q4fbhBAkQBeiAYOBNR6XreITDCgJ7Bx2sPsuCR4sMNZc1x76oC5AjEf4QtPg+9uUTEiF83vU5RfY+UPufKfJL0Z0Tec9BNeHQGB8G5EYId6seuVLigPYDUApgFyM7+6mbgJa9hITwIQ2Ybl3OyYwgCAnEYHkr1cp6OnBgU9tpDcAZF8RfDrDHAzzR7x2zQEEBKEFwd/g8AeF3oHU5Kv4o6mp7ZIwQL/AEqgAAoLH1QOFSYmOU9yVHPyfVl2H1+odxdm8hThlcdGabDqiU9e4obuQFfAWm8g3XpwWehemkoBHMJwX36iD1XLbnBibjBCGKhjePBHj+EDuDFkjTgXV4OyBvqLz0UBR/WXncoljAYI0eV6vpqgLAMLGkwBVRBDjA1Z2HQOoDGfmfK2MWDKZQNwVH2MijODlApvi9BUKeK4Tws2NandLxcvw9Ap5MeC9kWLUFnDuJUPWVrmzHA/crJaxH1dmLst7CbBAGmULtTQblZcjux7fCGrkGvpin9qSYAYG4XBYEFgAgBIIMghHkE0uhJBbJU4A2qegKyrgNjnwuF6E+UwjEEcp1kH1v6qXDvWR4geAKHvNsTj5Ajomu4FSbhug+8YQAMAwNYR21AeBLNodCFeJmauAjBgABgI+AAkwBJ0CgkPC8F+ZK3i62hNCAZ/Bjr7jA8p9/Wt0Zey6y0Ttpd3UmBUCSL0216l4XvxscYAngJh4A6J+e1m/wABub1fkWByDC3V904bm4zCB3nhbjlR2fGK8fNUNlTtZu/h3ew0yrZIFh8LmoA5AIRIRUGxHkgIy+Dtat1h5CQj5LHqEXVxyIXsJD5RH8CsbrOzyqCWNZwvblmG+CYQvDPTNB3DlSTPqgAAxjuScxGGEBqPgD6QYvGJ3TWFPZ1sOMA6CsQUPbqbWo3AVKPhd2PbKxz+1PgUWIdAXhc+zcatRqJCg3rcJmEciDoy9eYF3SK/qR2NgkgeGiVeDQewodSmmKdsPhOoPYBkAIJrBSAXPBbJTYzAB6A8nAD8EqV5NTj+YCw9ALLBbfasd/tMbGgSVB50Womp9ut0Ubk3ucBvKhw7rZ7PsIAYwAjMT2hymmXA0+gLIueC0inrNDuKWEyoEwqNHYF4NaowBhYmCAG7kIlchFwFs3NLzsmQZjMMCiB6H4A/aJLHYGZ9lGpvqTU/mAVy6ax/eEUABQAGhlZn0rJmJNBiVekqn274SXmW32L2L09q9axK/suCigPqENjcDuQ9gK91jA6FN6UBevfagwCdkXBGwIDBvUk4k/Hd+ENWR5EOgUipJ5TnN4BkGBPL/H//2gAIAQICAz8hTl8ZUqWsdNZFTYYGShRbnaDa6opTmyGsNtbJRBUKVFpdVUfOVFhplbPwLG10SVKYPhjWuCiggJwoTFimm9El2TNY4g3lOMkMTZkcpjGdgJg4J9dohBl8kEEEBBBNkhAYMUCzBYwcCsoCfNPwn1DYwcE6K8k5/BwxQoDKSVofXJjhmCrbA0+bgxcoClSeh7qF0fwV+JJRNAiwbk00j5QKFkEdIYpRONS945TVwBAoGCZ+IXEV4TVsZEmRud6eyI8IDQPRyrHY/YqsSUKAcCuFYaMEUVAzsfPeV65IGCpV0qioKkuFY8GiNR8KsUY+tE9j4x1xJwRknDNlsgfIBQGddT4PEpUDMTN8RNjDz+D/2gAIAQMCAz8hlMOc/OHsa2dclNhgMgptyRwRoylGiIutZs0Wgcu4R+UCl3cvxZKnUoLkBZIOTWOSAcJyARGkplCoA6ooSvUJI+EaWQoLosAzfa2OipZKpZVMoULetQM04SJUWdbHUpi/rKclsEyjkJ1VMTA/CuAREJ8ue5OsQ9nq9CMD0EgPVOUjRIJ1x53s5WioQIZxBCAeg+o+wgZTPAVEwxBWAJ9P6slZ1/KbRWYgQ+qrLZExTQJrdlugAlhOtpYQJDf9RIHf2ruihV1TjAoyBi5fX56Bmqd7KH6P1YQwcqOEwZABBgc7ZlABFCFMAJ2jLz8nOGZ/E2V6AGaWyKkqsTUMq+E0v4YIF/JluM10ZERJy6cGNwZTe1KuKewkwDoA6wF36sqAMloyEKjEIZuvD6sZ6JU/qCHKgmwR0b1psMaryUMMQjLyMgYQGgHBU+5okwBS5/bNEB4AXS7lGQLEUKDNWLl+oxTGIBsFsFuAoLi7F619lQLEUOClFhFXCe2nDqJxodyms3S1J/FzkxMCO6YsiuTHvWMnsZOpE04D1nza1mbhZnWo5iJSWpNj2PboIHhTyYcC3//aAAgBAQIDPxCToU4FOJDX+wyT3J9hKNSB1KAgBAMNkJFmCIG+uHBuanVrrABJYABycAFE0MBFX02C6RgEBggxhBPcmfFSIOYMjqE9gcQa3gKBmCqwDjOAeDUZFBDBB2h6sgXBALrWWGZBz4jUFMggGiOs+yinAUFJ0XXQIyWyHucVmpD2gdXbJpWtztn5EDR7TdGWZFGjydAgyARNgNQYfZyCZpmK4sngggyNQEHBTWVF2uoUGG4LcE4SS4fghKxSq58z8K7J5uXtwz1uEE6K0AY90aiTqExUBRUnROdROLyOwdCx8IQOxz16FCzPyYHJdvaAIWZoHr4FhhldCsyBOFQCNimwcVrA9QbWwrXkdQCLC9hgmMo6LZDMx0UC1oHoF4QA0EGhDqkhobBdydkwBFkYtSDM0vUBdSnWoech0IRvSOgDqUBFwRwJ7QL1dE+GgOgPJIzB0RAUP5l+wT4HaPTRD+lg0Y2At4FAUqjocOiOIvHww8h6j7EcDJN+Bk8CZqt7+ACDAAFQjHROzEEIXDwgBTVGtWjqmYADhZmJoEIC8moc2UVnDvsiBAkXmwGtAT3pyL1XQ8JgOCN7jPbgmxBGx0rMObyCxMwvZvBFwYgAnQ07FRAPQpsOARLDFg/ZA3r0qd6GswCb+Ig7oyihJ1HisBYEI3EQMkWSH4SUhLKR80HRRQ8L05vcyRwHM+lsJs5uuy97gncqR1JzP2b4PoPiz1ECJtfo9bHCiVo86KcxCT3X8cQ47IMks0jQrdPpzQcSJN1YFgWBEWoR4DoCCzuozP3eE5E1T4zCAlAj+yUYmnqNoEgDLHyei5emyYJ/beC9wD2L3wn4OVybLHw6geC5iZ4i6FEnx64IlKP6M0XePSA8pkLPSuKAaloA+16KpTnqpPcfRlK1F4MegLZ72qLEBqskN1Hfoiekl3fzrGzENBHeSeYSmY1B3J3Og6ufsOa7oDOvWhvEo5sfquD5D5QOMxRsgUod1J9Sg6Fe7cWg9xoidF7jD4M8ewU5vJM8Xhev2lMm+fkP5UhOMHUJ8okmB8P0mA1cA8qOrutd0q4YpdwC7kxBNsPc86KnC7kHKaIanu/ZXE7VFIADAAL3YO1d/ox1VBqmzjAQPJcxoQDAA1wXFDymNh2E3uwUPWV4XpgBMByFrrNxc/QKrqjgindYsA7w3SVBpq5CKDimB3UnBICLKTFCXl32AgdUaz+kME4ICY7uA+oCD44CCd5EpGYUiwTsfpG1jCrkNOtzVBuqg/mZXxg3wj2BnMAdshGy0Gy9wonvOHYfUEeXS3hrl0EiRE4yG7FDe1FOMO6TAwAcQnGHRe40wdp1z1Ffz4TOgWnEBwHTDAHACZ49osmAujwdD36E61PQ/CbCeoT9FEzT9CnDREhwYdskxUQqG8hZLI0Wr8UHd7VIc5HrPdBFr4Tgbj/QI35zHsBJ2RcBovu5Xgg9Mwg4uRVlc8r1gB+gD6WqF0AaT+UN6iqTc8OUQXIozJQK/qCzD75cU51KZ9Dl8CKe4jGvrsHHsFe5Yo3BwlMrtanLbw2QMLaT1ltMw8xub6FBWlmbY5mEIbsVShl6ARmSpvKSNVdqhyVAX9EX3hAH0wV50FPqQVYowwCnEOJgoQDcyNyXmJGO0CSYMtDGb3AwIVxOlwCScWgD9RAR4gTRxLbxWhcwL7ngcaIJnu3+APJKK9TA8AzwUIYsgTVWGpNjJhtCdiiWnZSNtThq0dUB9BcDLfO4DuXoP0gmCEKjuiS9UQDTvhLEfngHdwKSHddE/ZzZMNTcJkacgvQCZA6hlkPVDF2oIvRA/YBeTQBMsg0cF3gpPprMwFqCVizcxWGlAAoExzZHXEnhVycjyj3BiYCDwlxB3QBiWLALk9zP9ID+05fEQfUqq1kPyuYkXUUfWS7UFeElNE5ximIvdcFyCtKfUu67CfCo8KD3cpVU+FV6JKJTEMpmeBsNRRaE6Erv2Zw2xwf3UPWGFtTrk/NDsbcm46pQ2y0t5HbE7Ia5Vacz9BDlZehQ/wB1eopILtdujAAIASZz0sGCGCFjeQH6s80GS5duAWXSUi+myJ8hcgiCCHekucDVJtkZloMJOJd6rJPlJLqAmYMXgnoqnmCewh4RCuH5HQC1V2fDocTzfAzXcUmX8mMFeggnYPztucDTsnOCIYQxDdcBuh7ylcWwxqJPkUZmLszVv+0KbKgQci6AZAuT4zjxB6BIDIgblolCBFXFEwdHyoKMWIUrTJIqcw8mlEUwsmTGE3gRmnAKcBFw1DS5N4wbhWvSiJRBewHW3GYhTwg2hZubD2i3Ucuglk71z7h3MQ8cYwHYDdANlQo7tPgi1+4XhkB1yGREuBq3sEyoRCcD5FEYXWM7rMkZjAbi3ToM6NAPLcmp5oQyZgChKQeEQIcsYMlZyMyDgsTRgnRR+DskkYLuygzSoH6q4UbVyPwKDAFoJLjDBRCxCyMXZSYhqDupTaAdfzYROlH7/wCNgKUbo5ypBCvngvwI5+JTE/0AcHQT5P5JdhD6P6VHruS4gQsTIAYz+TkDENUxGSBfkBsQMHIGaoysYDK2AbWkO2uNvRSTi3RVzL9kYAYgsORJw4vYgFNEnylk6jdE5k4Ay9XBv1AWMmb0wUU3g2LBXMxHRK3JmgDhftChvTTuK2BPRIDFin/fmXKODPatPVM7ymlwuEXcDsSBwuKAAllIxRDqIvL+zyhv9Rlf2xb1FQ5mU4A/BeuQUy5t9sfudhqADYToIzARIu41Ipqfmy/skJ0CWfqnXGYYIQbAQ3ZilOwPYMk4vQQEQLpC8I4oBq5DDC5+xxcmAvUH+oA2cZqLURrCjZ+zWNglhecBejjCBXHQ1M3AnlNAerztsJK49AxARxcMgwHCNaYquKvD5UC4MdkHtmEzGTUQB2RAYBv9AI5iSGeRZkjVIi8FknyqsV6DPLyHQaQqmw3WucvhBmeXQD7CfdF7ufPj4uDnhnzLnwCU8iS7mGoQLl+ANet8aOJJY6yM8cBfYRy/g2IDmnGaCe5iF1v0KpyQmyRvumg9pM66G7wLdo/zxxeO6JzpsYj3EgPuFcX4JJoBJXZBxdy/OchCo/0v4XqCD9HUsnuCpXGQqtdV90OYQIYqEcf3L5sgGowam+/KGKAkj0RgbAICDpn/AC08ruZPqlDmDk8BCKEGc0Xv1QhN7Rjfgb16BtIAcXsnIZh0BpaDMmpJN5JknFPxucz66l9XhW+z2Rbxwamj1FC5AAmIBgAGA4RDTDagQxrA5OyWZA4K0LOLNkQZ5d1pMcxiCmomAqcNmJxdA5q4YTEA4PwiZvAQPvBAsGbj2mUGomkGAz3C6pucJtGPvMkyTeUyLnDaIt9QkGjzebDeZBvON/cLzm8EnRwwwLEoggqUQcBiARR0QNCGp5RQYPfTXIGBos9x494hXCdB+yJOgt6Cgp8gdvgRv1aLhQBDK7NprKpBg5gakzITqYd4S5tgNyLqnF2dWGSCAxSj0Lknax9K51ABhXDOpJMkm8mTYAJAASRgACSSiwHfgWoGXOnx/wDUuVv6PpTp3m3MJnsgi/foYN5U8ZhzpF/IMG8Tgaq6B3Y/hE+tVdjUh+7TF/kvCxszvGxu0bYKFs98826e9HSjZ9iiAKnADomq/MhBTQclSiw9+YNoyQBBif2YOmMhqnOGCZrP6Su42glciwvY9ckBsAHA3i3bFioQ4CQAIVBBghYNqAO/QQTti1HDXeZcBKoIZG7yyq+Xr/Hg3lE3U7QG7ibGFZQF+IJOCsOV/C3YBBsJalRQDMo60T/mTbhjeIal3i6IjD34t3wQkRpAGICILCHcFAQjoABwI+BDYkmEhPCJYzbg3PYElIz/ADkRIfEp1BgA/EEBN4/AAIj0nyU465QOmsDsSD13g2TP5glBhhJGDrU9ZbFRl/Z4KP5eAFP7AA9N8lBnNcK+BsH35JrQVdQuxAuxUD8kOO8+OTmAPwu2xUjVbn7e2CcK8I54ENDU3n4YR6UzQ2IAZ9MTwCnxOwwAhbvTZwtJ4nuhRdgQBi4oO5R27WNnioF6cgGdVcEt0lEbJQQ3AglBCmAtc4i5Da8icEiRemhYF7pKfCBGUGodY6FzIo4AFI9ZJJLkjeRJJOJUhBrA855yADD4RM3nZtAKEn0jySwF6laeJqv6tgvJg2CN/B0LqCt0bNgESi2r9QhjkUL13Eu7r6D+zqasPeUU1AWjJwdTO7yWYYmEaRznaQczeh+4DDaBQoT5LgVmSNWZBYk3jQpWcQ3qTdHkIBZnfHeA2Bu5qEDE0TZkQMY9UF1n6hPzWPAOhBUsAvOwlBxJvR2GGAeZtfrvU+lQ2JwlL3gPr0tN2Eus8ByCBtvGE2cgqTJnBSt0rqYOdU+RiDdAQAAAgcPI5agyF1VapkOGLATYSJvh0k5YkBN4TBkU5RVI+EQWKkuUdaITQAADFhROFy6ge3I2FTEtFyb24YCtzEVs9uIuDY6nHMTKFAsuHVQMKRyxiEB0Ky2H3YhUA8YcEl2WJNwlECSFDX5DALhvUn4Pe27ZdyJHmpJFgT10taKgv7jFYzAyguJoTzCAJR8HaSExITsVBBqAUAQufK6tsaoQryboPgyoblyUhUiSTih8GAz8n8qfGdnSAnuo4laHOI3ZlLQfH//aAAgBAgIDPxCSjYmLlhYCzAIQKk69XIwFyNQV6Y2IsSQyCmIoAiUxdMKobkKuhBdQOrwU9ZQcMFJYGzJiuyFT0KCwoEd6JU2Kpg1UAogCb1zTOToKBFJJk75Jip1VRh9qRrYhqo+A6kzqN0R0TjTumO6oV2oGDVMuoKhOdApVUIrBTFVRYXMVwEYnNLBVGaUPcTB1VFdpjlCF06pZgEZVYvC+IQIA52ANcd2VGLYJ2uT1Uf76zt7RHKnZ8WWfp0QAgyCFyAJ7QYTg5kILKY8SVBOJUlRA07hA2geWKhslM4qkj/NBvkqSGAOhElQdAnIWTIklV2PkwG6etMBduhYoCMMToZsLCXzewnJhyRJgY2CRICZbkoZpHpkIAocl4zHYxYx0sOkny5yn9+LG3YYUMK8NiaJkN1mrByk6vYoQEESCjKjDBYB17NtJPqBe9dYIjlZRqRbGMLMfQnT8AuRlSScJgvSNyn4XqLdFWNo7mE6jCmQn4GA/wBoHFzzb/9oACAEDAgM/EGNPL/yHSyJtib1Do2HJA2Rq8Co8qSckzwBwE4BFwBcnDJ6EivsL+6YakFspCAATljqH4UNyQGNyxTURcaj+qLMAAOS1W2TVwo4HQEadyKQHljA9EwZEuaKZOVBzkZVKuCAAEwObrVF5DsbGuXVFwEtW+FQDMQDmgnE9A+FgJ7hkIRGAFEWJRR4uqAA1CDwFsA2M0Vs7m4TsRRS0K6/cqR0J0IUB0o99kFg84Cx9FOqovCZg7ypTcmyAr8X8WMG7ynILgPKIAMSYBxLqHuVgdiKCN4UoMvYYUlCTu3pQ6jNAUC8jMLIQAdf2lcEyETVqlEDmA7IQAxk8gH0XrAkog8qA8G68s4Dy4kM+KoBeGi58UyOCVfc+3rGSiKAq7J1AYEZ38qgW4eRqyIQAOgG4R5zHaUrqlWEHpgbrksk3ITz3euKo2R9qAtJpY6DsmPuz+VJ9ou9AZDV9o1Es8kCQCpDD6z8DFwegjqnZyTEAXbALFJxR9eC+6nRQpeLFeJnhyq52S7IASrlLtBAUlh2QU41CD7ggglqKSm2vTK0lHQw8jxReHZVyJRAhkYsHNUbACoFHem9syafYX91NCISASUAF5RDeEc8905eIhQTHstzHM2vsCmcwxFRVATbryyFkAD3ziaKDQ8oYNSBVA7Fm6bwzK4kTqqJu0ANAAjMvpuyGAyWKgdB1dNcO/TgA3v4THEij3PhrY+Rm4B/4NUQPOL+HvHIVxVKMzoPsVHLHWBOeihv06O4OIQLmNbPJ2QNUDeEDnTvCrqFv7mQuYr+ji+itz8mmBLyE0JJrUP1RE7KADlPuNimpoICCbP7S+dGYZ5o8EsMVcrt743lRnVyyYAsQdVc1AT+JmEJl1oSAcQoMLgBb5RGklPcvKDmjXmCCpZKM3kGgGcEZEkk3kubIZpUtu89bWC2UsyEWkP3LbUD0B1ox01/K7Dl1gTA7kDU7Yo5H7KA1TKohHItQDgJvTutJMwsnfK3ncgJjLHP8/IFCRmp5BdUXFbMqn21TZ2ZFpTSOyg/lhb//2Q==" alt="Shiro"></div>
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-robot"></i> <span>Identitas &amp; Persona Asisten</span></span>
                             </div>
-                            <div class="profile-upload-meta">
-                                <label for="ai-image" data-i18n="ai_photo_label">Foto avatar asisten</label>
-                                <div class="custom-file-upload">
-                                    <label for="ai-image" class="btn-file-select">
-                                        <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
-                                    </label>
-                                    <span class="file-chosen-text" id="ai-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+                            <div class="profile-identity-card">
+                                <div class="profile-preview-box">
+                                    <div id="ai-preview" class="avatar-preview ai"><i class="ph ph-robot"></i></div>
                                 </div>
-                                <input type="file" id="ai-image" accept="image/*" style="display: none;">
-                                <span class="field-help" data-i18n="ai_photo_help">Ditampilkan pada setiap pesan balasan asisten.</span>
+                                <div class="profile-upload-meta">
+                                    <label for="ai-image" data-i18n="ai_photo_label">Foto avatar asisten</label>
+                                    <div class="custom-file-upload">
+                                        <label for="ai-image" class="btn-file-select">
+                                            <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
+                                        </label>
+                                        <span class="file-chosen-text" id="ai-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+                                    </div>
+                                    <input type="file" id="ai-image" accept="image/*" class="hidden">
+                                    <span class="field-help" data-i18n="ai_photo_help">Ditampilkan pada setiap pesan balasan asisten.</span>
+                                </div>
                             </div>
+                            <div class="form-field">
+                                <label for="ai-name" data-i18n="ai_name_label">Nama asisten</label>
+                                <input type="text" id="ai-name" placeholder="Nama AI" value="Shiro">
+                            </div>
+                            <div class="form-field">
+                                <label for="ai-desc" data-i18n="ai_desc_label">Karakter dan instruksi gaya bicara</label>
+                                <textarea id="ai-desc" placeholder="Tentukan karakter, nada bicara, dan batasan perilaku asisten" data-i18n-placeholder="ai_desc_placeholder"></textarea>
+                                <span class="field-help" data-i18n="ai_desc_help">Kosongkan untuk kembali ke karakter bawaan Shiro. Jika diisi, peran bawaan digantikan sesuai karakter yang Anda tentukan secara dinamis.</span>
+                            </div>
+                            <button type="button" onclick="saveProfile('ai')" class="btn-primary">
+                                <i class="ph ph-floppy-disk"></i> <span data-i18n="save_ai_profile">Simpan profil asisten</span>
+                            </button>
                         </div>
-                        <div class="form-field">
-                            <label for="ai-name" data-i18n="ai_name_label">Nama asisten</label>
-                            <input type="text" id="ai-name" placeholder="Nama AI" value="Shiro">
-                        </div>
-                        <div class="form-field">
-                            <label for="ai-desc" data-i18n="ai_desc_label">Karakter dan instruksi gaya bicara</label>
-                            <textarea id="ai-desc" placeholder="Tentukan karakter, nada bicara, dan batasan perilaku asisten" data-i18n-placeholder="ai_desc_placeholder"></textarea>
-                        </div>
-                        <button type="button" onclick="saveProfile('ai')" class="btn-primary">
-                            <i class="ph ph-floppy-disk"></i> <span data-i18n="save_ai_profile">Simpan profil asisten</span>
-                        </button>
                     </form>
                 </div>
 
+                <!-- Tab Model -->
                 <div id="model-tab" class="tab-content">
                     <div class="model-card">
                         <div class="settings-panel">
@@ -2028,17 +619,17 @@
                                 <span id="current-model-badge" class="badge-active">Memuat...</span>
                             </div>
                             <div class="form-field">
-                                <label for="model-select" data-i18n="select_gguf_label">Model AI Aktif</label>
+                                <label for="model-select" data-i18n="select_gguf_label">Pilih berkas model (.gguf)</label>
                                 <select id="model-select" class="form-select">
                                     <option disabled selected>Memuat daftar model...</option>
                                 </select>
-                                <span class="field-help" data-i18n="select_gguf_help">Model AI terhubung langsung dengan engine server (Local & API cloud).</span>
+                                <span class="field-help" data-i18n="select_gguf_help">Berkas <code>.gguf</code> di dalam direktori <code>model/</code> dipindai secara otomatis.</span>
                             </div>
                             <div id="model-info" class="info-box">
                                 <p id="model-desc-text">Memuat detail model...</p>
                             </div>
                             <div class="model-hint-box">
-                                <span class="model-hint-text"><i class="ph ph-info"></i> <span data-i18n="model_folder_hint">Konfigurasi model AI dikelola langsung oleh server.</span></span>
+                                <span class="model-hint-text"><i class="ph ph-info"></i> <span data-i18n="model_folder_hint">Salin berkas .gguf baru ke folder model/ lalu buka kembali jendela ini untuk memuatnya.</span></span>
                             </div>
                             <button type="button" onclick="switchModel()" class="btn-primary">
                                 <i class="ph ph-check"></i> <span data-i18n="apply_model_btn">Terapkan model</span>
@@ -2069,35 +660,72 @@
                     </div>
                 </div>
 
-                <div id="theme-tab" class="tab-content">
-                    <div class="theme-section-label" data-i18n="theme_presets_label">Preset skema warna</div>
-                    <div class="theme-grid" id="theme-grid"></div>
-
-                    <div class="theme-custom">
-                        <div class="theme-custom-title" data-i18n="theme_custom_title">Penyesuaian warna kustom</div>
-                        <div class="color-row">
-                            <label for="theme-bg" data-i18n="theme_bg_label">Permukaan latar</label>
-                            <span class="color-hex" id="theme-bg-hex"></span>
-                            <input type="color" id="theme-bg">
+                <!-- Tab Agent PC Lokal -->
+                <div id="agent-tab" class="tab-content">
+                    <div class="model-card">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-terminal-window"></i> <span>AI Agent Otonom PC Lokal</span></span>
+                            </div>
+                            <div id="agent-env-banner" class="agent-env-banner">
+                                <i class="ph ph-desktop"></i>
+                                <span id="agent-env-status-text">Memeriksa lingkungan server (PC Lokal vs Colab)...</span>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-robot"></i>
+                                        <span>Aktifkan Mode Agent PC Lokal</span>
+                                    </div>
+                                    <div class="settings-toggle-desc">
+                                        Otomatis aktif hanya di PC lokal (nonaktif di Google Colab). Shiro menyusun planning terstruktur, mengedit file workspace, dan menjalankan perintah shell/admin.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="Aktifkan/Nonaktifkan Agent PC">
+                                    <input type="checkbox" id="agent-enabled-toggle" checked>
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div class="form-field">
+                                <label for="agent-approval-mode">Kebijakan Persetujuan</label>
+                                <select id="agent-approval-mode" class="form-select">
+                                    <option value="ask">Minta Persetujuan (Konfirmasi sebelum ubah file / jalankan perintah)</option>
+                                    <option value="auto_safe">Otomatis File &amp; Perintah Aman (Tetap konfirmasi Hapus &amp; Admin UAC)</option>
+                                    <option value="auto_all">Otonom Penuh (Jalankan seluruh rencana otomatis tanpa jeda)</option>
+                                </select>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-shield-warning"></i>
+                                        <span>Pre-Otorisasi Administrator (Windows UAC / RunAs)</span>
+                                    </div>
+                                    <div class="settings-toggle-desc">
+                                        Jika digabung dengan mode <strong>Otonom Penuh</strong>, perintah Administrator dieksekusi tanpa konfirmasi per langkah. Perintah destruktif katastropik tetap diblokir.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="Pre-Otorisasi Akses Administrator">
+                                    <input type="checkbox" id="agent-allow-admin-toggle">
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div class="form-field">
+                                <label for="agent-workspace-input">Folder Workspace Utama</label>
+                                <input type="text" id="agent-workspace-input" placeholder="Kosongkan untuk folder kerja server saat ini">
+                                <span class="field-help">Membatasi akses baca/tulis berkas di dalam direktori workspace ini.</span>
+                            </div>
+                            <div class="form-field">
+                                <label for="agent-max-steps-input">Maksimal Langkah per Tugas (1 - 25)</label>
+                                <input type="number" id="agent-max-steps-input" min="1" max="25" value="12">
+                            </div>
+                            <button type="button" onclick="saveAgentSettings()" class="btn-primary">
+                                <i class="ph ph-floppy-disk"></i> <span>Simpan Pengaturan Agent</span>
+                            </button>
                         </div>
-                        <div class="color-row">
-                            <label for="theme-fg" data-i18n="theme_fg_label">Teks utama</label>
-                            <span class="color-hex" id="theme-fg-hex"></span>
-                            <input type="color" id="theme-fg">
-                        </div>
-                        <div class="color-row">
-                            <label for="theme-accent" data-i18n="theme_accent_label">Aksen fokus &amp; tautan</label>
-                            <span class="color-hex" id="theme-accent-hex"></span>
-                            <input type="color" id="theme-accent">
-                        </div>
-                        <div class="theme-contrast" id="theme-contrast"></div>
                     </div>
-
-                    <button type="button" id="theme-reset" class="btn-secondary btn-block">
-                        <i class="ph ph-arrow-counter-clockwise"></i> <span data-i18n="theme_reset_btn">Kembalikan ke tema bawaan</span>
-                    </button>
                 </div>
 
+                <!-- Tab API -->
                 <div id="api-tab" class="tab-content">
                     <div class="model-card">
                         <div class="settings-panel">
@@ -2163,11 +791,41 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Tab Tema -->
+                <div id="theme-tab" class="tab-content">
+                    <div class="theme-section-label" data-i18n="theme_presets_label">Preset skema warna</div>
+                    <div class="theme-grid" id="theme-grid"></div>
+
+                    <div class="theme-custom">
+                        <div class="theme-custom-title" data-i18n="theme_custom_title">Penyesuaian warna kustom</div>
+                        <div class="color-row">
+                            <label for="theme-bg" data-i18n="theme_bg_label">Permukaan latar</label>
+                            <span class="color-hex" id="theme-bg-hex"></span>
+                            <input type="color" id="theme-bg">
+                        </div>
+                        <div class="color-row">
+                            <label for="theme-fg" data-i18n="theme_fg_label">Teks utama</label>
+                            <span class="color-hex" id="theme-fg-hex"></span>
+                            <input type="color" id="theme-fg">
+                        </div>
+                        <div class="color-row">
+                            <label for="theme-accent" data-i18n="theme_accent_label">Aksen fokus &amp; tautan</label>
+                            <span class="color-hex" id="theme-accent-hex"></span>
+                            <input type="color" id="theme-accent">
+                        </div>
+                        <div class="theme-contrast" id="theme-contrast"></div>
+                    </div>
+
+                    <button type="button" id="theme-reset" class="btn-secondary btn-block">
+                        <i class="ph ph-arrow-counter-clockwise"></i> <span data-i18n="theme_reset_btn">Kembalikan ke tema bawaan</span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- Modal Ganti Nama Percakapan (Rename Session) -->
+    <!-- Modal Ganti Nama Percakapan -->
     <div id="rename-modal" class="modal-backdrop hidden" onclick="handleRenameBackdropClick(event)">
         <div class="modal-dialog rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-title" onclick="event.stopPropagation()">
             <div class="modal-header">
@@ -2180,21 +838,21 @@
                 </button>
             </div>
             <div class="modal-body rename-body">
-                <div class="form-field" style="margin-bottom: 0;">
+                <div class="form-field">
                     <label for="rename-input" data-i18n="rename_input_label">Judul percakapan baru</label>
                     <input type="text" id="rename-input" class="form-input" placeholder="Misal: Diskusi Proyek Web, Cerita Shiro..." maxlength="80">
                 </div>
             </div>
             <div class="modal-footer rename-footer">
                 <button type="button" id="btn-cancel-rename" class="btn-secondary" data-i18n="cancel">Batal</button>
-                <button type="button" id="btn-save-rename" class="btn-primary" data-i18n="save">
+                <button type="button" id="btn-save-rename" class="btn-primary">
                     <i class="ph ph-check"></i> <span data-i18n="save">Simpan</span>
                 </button>
             </div>
         </div>
     </div>
 
-    <!-- Modal Bagikan Percakapan (Share Conversation Claude Style) -->
+    <!-- Modal Bagikan Percakapan -->
     <div id="share-modal" class="modal-backdrop hidden" onclick="handleShareBackdropClick(event)">
         <div class="modal-dialog share-dialog" role="dialog" aria-modal="true" aria-labelledby="share-title" onclick="event.stopPropagation()">
             <div class="modal-header">
@@ -2216,7 +874,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="form-field" style="margin-top: 14px; margin-bottom: 0;">
+                <div class="form-field share-field-wrap">
                     <label data-i18n="share_link_label">Tautan Sesi Percakapan</label>
                     <div class="share-box-container">
                         <div class="share-input-wrapper">
@@ -2233,7 +891,7 @@
         </div>
     </div>
 
-    <!-- In-App Confirmation Modal (Replaces browser-native confirm/prompt) -->
+    <!-- Modal Konfirmasi -->
     <div id="confirm-modal" class="modal-backdrop hidden" onclick="handleConfirmBackdropClick(event)">
         <div class="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" onclick="event.stopPropagation()">
             <div class="confirm-header">
@@ -2278,6 +936,7 @@
             </div>
             <div class="lightbox-content-box">
                 <img id="lightbox-img" src="" alt="Pratinjau gambar">
+                <video id="lightbox-video" class="lightbox-video hidden" controls playsinline></video>
             </div>
         </div>
     </div>
@@ -2330,7 +989,8 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
-    <script src="/static/script.js?v=2.5"></script>
+    <script src="/static/script.js?v=3.15.0"></script>
 </body>
 </html>

@@ -1,14 +1,16 @@
 {
-  "current_model": "ShiroHaru-0.1-Agent",
+  "current_model": "deepseek/deepseek-v4.1-flash:free",
+  "current_model_display_name": "DeepSeek-v4-Flash (API3)",
   "available_models": [
-    "ShiroHaru-0.1-Agent"
+    "deepseek/deepseek-v4.1-flash:free"
   ],
   "model_info": {
-    "ShiroHaru-0.1-Agent": {
-      "name": "ShiroHaru-0.1-Agent",
-      "display_name": "ShiroHaru-0.1-Agent",
-      "description": "ShiroHaru-0.1-Agent (Cognitive Reasoning & Companion Engine)",
-      "family": "ShiroHaru Cognitive Agent",
+    "deepseek/deepseek-v4.1-flash:free": {
+      "name": "deepseek/deepseek-v4.1-flash:free",
+      "display_name": "DeepSeek-v4-Flash (API3)",
+      "badge_label": "DeepSeek-v4-Flash",
+      "description": "DeepSeek-v4-Flash (Cognitive Reasoning & AI Agent Engine)",
+      "family": "DeepSeek Cognitive Reasoning",
       "locked": true
     }
   }
