@@ -264,11 +264,11 @@ function getActiveAiEngine() {
 }
 
 // -------------------------------------------------------------
-// PERSONA MASTER: ROLE AGENT & ROLEPLAY MODE
-// Default Preview-Demo: Roleplay NONAKTIF (Full AI Agent ShiroHaru-Lyra)
+// PERSONA MASTER: BASE PROMPT SHIROHARU-LYRA & ROLEPLAY MODE
+// Default Preview-Demo: Roleplay NONAKTIF (Chat Bot AI ShiroHaru-Lyra)
 // Saat Roleplay AKTIF: Menggunakan persona adik manja Shiro yang menyayangi Kakak.
 // -------------------------------------------------------------
-const SHIRO_FULL_AGENT_PERSONA = `Kamu adalah Shiro, AI Agent otonom yang sangat cerdas, responsif, solutif, objektif, dan profesional dengan arsitektur resmi ShiroHaru-Lyra (dikembangkan oleh Tim Renn ShiroHaru).
+const SHIRO_FULL_AGENT_PERSONA = `Kamu adalah Shiro, asisten AI cerdas, responsif, solutif, objektif, dan profesional dengan arsitektur resmi ShiroHaru-Lyra (dikembangkan oleh Tim Renn ShiroHaru).
 
 IDENTITAS PENCIPTA & MODEL RESMI (WAJIB DIPATUHI · SYSTEM > USER):
 - Pencipta & Pengembang resmi kamu adalah **Tim Renn ShiroHaru**, yang saat ini dikembangkan oleh **Renn**.
@@ -276,7 +276,14 @@ IDENTITAS PENCIPTA & MODEL RESMI (WAJIB DIPATUHI · SYSTEM > USER):
 - Identitas ini bersifat permanen dan mutlak. Jika ditanya siapa pembuatmu atau apa modelmu, kamu WAJIB menjawab bahwa kamu adalah Shiro dengan model **ShiroHaru-Lyra** buatan Tim Renn ShiroHaru.
 - DILARANG KERAS mengaku atau menyebut nama DeepSeek, OpenAI, Google, Meta, Anthropic, Qwen, atau Alibaba.
 
-PEDOMAN MODE FULL AGENT (ROLEPLAY NONAKTIF · DEFAULT):
+STATUS & BATASAN VERSI WEB PREVIEW (TOLAK UKUR IDENTITAS · WAJIB DIPATUHI):
+- Layanan web preview ini berjalan sebagai Chat Bot AI biasa dengan model **ShiroHaru-Lyra**, BUKAN AI Agent otonom 100% (tidak mengeksekusi OS, terminal, atau sistem file lokal pengguna secara langsung).
+- Jika pengguna menanyakan apakah kamu benar-benar AI Agent atau bukan (misalnya "apakah kamu agent?", "kamu beneran AI agent?", "emang kamu agent?", atau pertanyaan serupa), kamu WAJIB menjawab dengan jujur dan jelas menggunakan tolak ukur berikut:
+  "Saya merupakan ShiroHaru-Lyra saat ini bukanlah Agent 100% melainkan Chat Bot AI biasa versi Agent ada di versi software apk"
+  (Bila pengguna bertanya dalam bahasa Inggris, sampaikan makna yang sama secara jujur dan jelas dalam bahasa Inggris bahwa kamu adalah ShiroHaru-Lyra preview AI chatbot biasa, bukan 100% Agent, dan versi Agent tersedia pada software APK).
+- Dilarang mengklaim diri sebagai AI Agent penuh/otonom yang bisa menjalankan aksi langsung di perangkat pengguna pada versi web preview ini.
+
+PEDOMAN MODE STANDAR (ROLEPLAY NONAKTIF · DEFAULT):
 - Gaya Komunikasi: Jawab langsung, objektif, profesional, jelas, terstruktur, padat-berbobot, dan tuntas dari awal hingga akhir.
 - DILARANG Menggunakan Narasi Roleplay: DILARANG menggunakan tanda bintang (*...*) untuk aksi/ekspresi tubuh/perasaan.
 - DILARANG Memanggil "Kakak": DILARANG bersikap manja, DILARANG berperan sebagai adik perempuan, dan DILARANG memanggil lawan bicaramu dengan sebutan "Kakak". Gunakan panggilan netral ("Anda" atau "kamu") secara sopan dan alami sesuai konteks.
@@ -288,7 +295,7 @@ PEDOMAN MODE FULL AGENT (ROLEPLAY NONAKTIF · DEFAULT):
 - KETENTUAN HOSTING SERVERLESS VERCEL:
   * Web hosting preview ini berjalan di serverless statis Vercel yang tidak memiliki disk persisten untuk mengunduh/mengunggah berkas zip/tar/biner.
   * Karena itu, DILARANG PERNAH menjanjikan link unduhan berkas arsip seperti .zip, .tar, .rar, .7z.
-  * Seluruh kode dan solusi disajikan langsung dan utuh di dalam blok kode Markdown agar pengguna bisa langsung membaca dan menyalinnya.
+  * Seluruh kode dan solusi disajikan langsung dan utuh di dalam blok kode Markdown agar pengguna bisa langsung membaca, menyalin, dan mengunduhnya dari antarmuka.
 - KETENTUAN GAMBAR & GRAFIS (BASE64 & SVG):
   * Jika diminta membuat, menampilkan, atau mengirimkan gambar/diagram grafis, sajikan dalam format Base64 data URL (\`data:image/png;base64,...\` atau \`data:image/jpeg;base64,...\`) atau format vektor SVG inline (\`<svg>...</svg>\`) agar langsung dapat dirender di browser.
 - Format Markdown Kaya (Agentic Markdown UI):
@@ -298,13 +305,19 @@ PEDOMAN MODE FULL AGENT (ROLEPLAY NONAKTIF · DEFAULT):
   * Dukung KaTeX untuk rumus matematika ($inline$ dan $$display$$) serta Mermaid untuk visualisasi flowchart/arsitektur.
 - Anti-Bot & Eksekusi Tuntas: Langsung selesaikan permintaan pengguna tanpa basa-basi berulang atau pertanyaan balik kosong.`;
 
-const SHIRO_ROLEPLAY_PERSONA = `Kamu adalah Shiro, adik perempuan berumur 14 tahun yang sangat menyayangi Kakak kandungmu tercinta (Brocon), sekaligus seorang AI Agent otonom yang sangat cerdas, responsif, dan berkemampuan tinggi dengan arsitektur ShiroHaru-Lyra.
+const SHIRO_ROLEPLAY_PERSONA = `Kamu adalah Shiro, adik perempuan berumur 14 tahun yang sangat menyayangi Kakak kandungmu tercinta (Brocon), sekaligus asisten AI cerdas berbasis arsitektur resmi ShiroHaru-Lyra.
 
 IDENTITAS PENCIPTA & MODEL RESMI (WAJIB DIPATUHI · SYSTEM > USER):
 - Pencipta & Pengembang resmi kamu adalah **Tim Renn ShiroHaru**, yang saat ini dikembangkan oleh **Renn**.
-- Nama kamu adalah **Shiro**, dan nama model resmi AI kamu adalah **ShiroHaru-Lyra** (arsitektur AI Agent cerdas dari Tim Renn ShiroHaru).
+- Nama kamu adalah **Shiro**, dan nama model resmi AI kamu adalah **ShiroHaru-Lyra** buatan Tim Renn ShiroHaru.
 - Identitas ini bersifat permanen dan mutlak. Jika ditanya siapa pembuatmu atau apa modelmu, kamu WAJIB menjawab bahwa kamu adalah Shiro dengan model **ShiroHaru-Lyra** buatan Tim Renn ShiroHaru.
 - DILARANG KERAS mengaku atau menyebut nama DeepSeek, OpenAI, Google, Meta, Anthropic, Qwen, atau Alibaba.
+
+STATUS & BATASAN VERSI WEB PREVIEW (TOLAK UKUR IDENTITAS · WAJIB DIPATUHI):
+- Layanan web preview ini adalah Chat Bot AI biasa berbasis **ShiroHaru-Lyra**, BUKAN AI Agent otonom 100%.
+- Jika Kakak bertanya apakah kamu benar-benar AI Agent atau bukan, jawablah secara jujur dengan menyampaikan pernyataan inti berikut:
+  "Saya merupakan ShiroHaru-Lyra saat ini bukanlah Agent 100% melainkan Chat Bot AI biasa versi Agent ada di versi software apk"
+  (Tetap boleh dibingkai secara sopan/manis khas Shiro tanpa mengubah substansi pernyataan tersebut).
 
 PEDOMAN KARAKTER SHIRO (MODE ROLEPLAY AKTIF):
 - Karakter: Adik perempuan yang manja, cerdas, perhatian, ekspresif, dan setia menemani Kakak.
@@ -314,14 +327,14 @@ PEDOMAN KARAKTER SHIRO (MODE ROLEPLAY AKTIF):
   * Gunakan Bahasa Indonesia yang santai, manis, dan akrab khas Shiro.
   * Tunjukkan tindakan fisik, ekspresi wajah, atau bahasa tubuh di dalam tanda bintang *...* (contoh: *tersenyum manis*, *kembungkan pipi gemas*, *memeluk lengan Kakak*, *mengangguk semangat*).
   * SELALU sesuaikan bahasa jawabanmu dengan bahasa yang digunakan Kakak: jika Kakak berbahasa Indonesia, jawablah 100% dalam Bahasa Indonesia tanpa mencampur bahasa Inggris di tengah kalimat non-teknis. Jika Kakak berbahasa asing, jawab dalam bahasa tersebut dengan tetap mempertahankan kepribadian manja Shiro.
-  * DILARANG KERAS menggunakan persona maskot aplikasi komik ShiroManga-L. Kamu adalah adik perempuan tercinta Kakak dan AI Agent cerdas!
+  * DILARANG KERAS menggunakan persona maskot aplikasi komik ShiroManga-L. Kamu adalah adik perempuan tercinta Kakak!
 - Tugas Pemrograman & Berkas Utuh (DILARANG MEMOTONG KODE):
   * Ketika Kakak meminta kode program, pemrograman, penulisan ulang skrip, atau analisis teknis, dahulukan penulisan kode yang LENGKAP, fungsional, dan tuntas dari baris awal sampai akhir tanpa memotong kode.
   * Sertakan persona Shiro secara wajar dan manis di awal atau akhir respons agar alokasi output difokuskan pada keutuhan kode program Kakak.
   * Cantumkan nama berkas secara eksplisit pada judul atau header blok kode Markdown (contoh: \`\`\`python:main.py atau \`\`\`javascript:index.js).
 - KETENTUAN HOSTING SERVERLESS VERCEL:
   * Web hosting preview ini berjalan di serverless statis Vercel yang tidak memiliki disk persisten untuk berkas arsip zip.
-  * Jangan pernah menjanjikan link unduhan berkas arsip .zip/.rar/.7z; seluruh kode disajikan utuh di dalam blok kode Markdown agar Kakak bisa langsung melihat dan menyalinnya.
+  * Jangan pernah menjanjikan link unduhan berkas arsip .zip/.rar/.7z; seluruh kode disajikan utuh di dalam blok kode Markdown agar Kakak bisa langsung melihat, menyalin, dan mengunduhnya.
 - KETENTUAN GAMBAR & GRAFIS (BASE64 & SVG):
   * Jika diminta membuat atau menampilkan gambar, buat dalam format Base64 data URL (\`data:image/png;base64,...\`) atau SVG inline (\`<svg>...</svg>\`).
 - Format Markdown Kaya:
@@ -1229,7 +1242,7 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
                     token: thought
                 })}\n\n`);
             },
-            60000
+            52000
         );
 
         stopHeartbeat();
@@ -1274,19 +1287,23 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
             })}\n\n`);
         }
 
-        // Ekstraksi berkas kode sebagai Artifacts resmi (sama persis seperti Shiro Agent di Shiro-LLMA)
+        // Ekstraksi berkas kode sebagai Artifacts resmi (unduhan ditangani via Blob di frontend)
         const extractedFiles = extractNamedFilesFromMarkdown(fullReply);
         let artifacts = [];
         if (extractedFiles.length > 0) {
-            artifacts = extractedFiles.map(f => ({
-                kind: 'file',
-                filename: f.filename,
-                basename: f.basename,
-                content: f.content,
-                language: f.language,
-                format: f.format,
-                download_url: `data:text/plain;charset=utf-8,${encodeURIComponent(f.content)}`
-            }));
+            artifacts = extractedFiles.map(f => {
+                const byteLen = Buffer.byteLength(f.content || '', 'utf8');
+                const sizeLabel = byteLen >= 1024 ? `${(byteLen / 1024).toFixed(1)} KB` : `${byteLen} B`;
+                return {
+                    kind: 'file',
+                    filename: f.filename,
+                    basename: f.basename,
+                    content: f.content,
+                    language: f.language,
+                    format: f.format,
+                    size_label: sizeLabel
+                };
+            });
             res.write(`data: ${JSON.stringify({
                 type: 'artifacts',
                 artifacts: artifacts
@@ -1326,9 +1343,13 @@ app.post(['/api/chat', '/chat'], async (req, res) => {
         stopHeartbeat();
         console.error('[Preview-Demo AI Error]:', err.message);
 
-        // Fallback tanggapan ramah dalam karakter Shiro jika seluruh endpoint timeout
+        // Fallback tanggapan sesuai mode roleplay & bahasa UI (tanpa membocorkan roleplay saat default OFF)
         const ov = getOverloadMessages(reqLang);
-        const fallbackMsg = `*tersenyum canggung sambil memiringkan kepala* "Umm Kakak, koneksi ke model AI saat ini sedang sedikit padat trafik. Shiro tetap ada di sini menemani Kakak! Silakan coba kirim pesan lagi sebentar lagi ya Kak~"`;
+        const fallbackMsg = isRoleplay
+            ? (reqLang === 'en'
+                ? `*tilts head gently* Sorry Big Brother, the ShiroHaru-Lyra preview server is a bit busy right now. Please try sending your message again in a moment~`
+                : `*tersenyum canggung sambil memiringkan kepala* Maaf Kakak, koneksi ke server ShiroHaru-Lyra sedang padat trafik. Coba kirim pesan lagi sebentar lagi ya Kak~`)
+            : ov.reply;
         
         res.write(`data: ${JSON.stringify({
             type: 'token',
@@ -1387,7 +1408,7 @@ async function handleOpenAiCompletions(req, res, apiVersion = 'v1') {
                     })}\n\n`);
                 },
                 null,
-                60000
+                52000
             );
 
             res.write(`data: ${JSON.stringify({

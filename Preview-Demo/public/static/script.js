@@ -1264,6 +1264,34 @@ function applyMermaidTheme() {
 }
 
 let mermaidCounter = 0;
+let codeBlockSeq = 0;
+let artifactSeq = 0;
+const codeBlockRegistry = new Map();
+const artifactRegistry = new Map();
+
+function registerCodeBlockRaw(rawCode, lang = '', filename = '') {
+    const id = `cb_${++codeBlockSeq}`;
+    codeBlockRegistry.set(id, {
+        rawCode: String(rawCode ?? ''),
+        lang: String(lang || ''),
+        filename: String(filename || '')
+    });
+    if (codeBlockRegistry.size > 600) {
+        const oldestKey = codeBlockRegistry.keys().next().value;
+        codeBlockRegistry.delete(oldestKey);
+    }
+    return id;
+}
+
+function registerArtifactItem(art) {
+    const id = `art_${++artifactSeq}`;
+    artifactRegistry.set(id, art);
+    if (artifactRegistry.size > 300) {
+        const oldestKey = artifactRegistry.keys().next().value;
+        artifactRegistry.delete(oldestKey);
+    }
+    return id;
+}
 
 async function copyTextToClipboard(text) {
     if (text === null || text === undefined) return false;
@@ -1298,29 +1326,64 @@ async function copyTextToClipboard(text) {
 }
 
 function downloadFileContent(content, filename, mimeType = 'text/plain;charset=utf-8') {
-    if (!content && content !== '') return false;
+    if (content === null || content === undefined) return false;
     const safeName = (typeof sanitizeDownloadFilename === 'function' ? sanitizeDownloadFilename(filename) : String(filename || '')) || 'download.txt';
     try {
-        const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+        const blob = content instanceof Blob ? content : new Blob([String(content)], { type: mimeType });
         const blobUrl = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = blobUrl;
         link.download = safeName;
-        link.setAttribute('target', '_blank');
+        link.rel = 'noopener';
         link.style.display = 'none';
         document.body.appendChild(link);
         link.click();
         setTimeout(() => {
             try {
-                document.body.removeChild(link);
+                if (link.parentNode) link.parentNode.removeChild(link);
                 URL.revokeObjectURL(blobUrl);
             } catch (_) {}
-        }, 1500);
+        }, 5000);
         return true;
     } catch (err) {
         console.error('[Download trigger failed]', err);
         return false;
     }
+}
+
+// Event delegation di #chat-messages agar tombol Copy/Unduh di Markdown & Artifact tetap bekerja 100% pasca-DOMPurify & streaming
+if (chatMessages && !chatMessages.dataset.markdownDelegated) {
+    chatMessages.dataset.markdownDelegated = 'true';
+    chatMessages.addEventListener('click', (ev) => {
+        const copyCodeBtn = ev.target.closest('.btn-copy-code');
+        if (copyCodeBtn) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            copyCodeSnippet(copyCodeBtn);
+            return;
+        }
+        const dlCodeBtn = ev.target.closest('.btn-download-code');
+        if (dlCodeBtn) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            downloadCodeSnippet(dlCodeBtn);
+            return;
+        }
+        const artDlBtn = ev.target.closest('.ag-artifact-dl-btn[data-artifact-id]');
+        if (artDlBtn) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            downloadArtifactById(artDlBtn.dataset.artifactId, artDlBtn);
+            return;
+        }
+        const inlinePill = ev.target.closest('.md-file-pill[data-copy]');
+        if (inlinePill) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            copyInlineSymbol(inlinePill);
+            return;
+        }
+    });
 }
 
 function looksLikeCodeFilename(cand) {
@@ -1431,15 +1494,6 @@ function isDownloadableCodeBlock(cleanLang, detectedFilename, rawCode) {
     if (detectedFilename) return true;
     const trimmed = String(rawCode || '').trim();
     if (!trimmed) return false;
-    const nonEmptyLines = trimmed.split(/\r?\n/).filter(ln => ln.trim().length > 0);
-    const langLow = String(cleanLang || '').toLowerCase();
-    // Jangan tampilkan tombol Unduh untuk perintah terminal 1 baris tanpa nama berkas eksplisit (mis. "shutdown /a")
-    if (nonEmptyLines.length <= 1 && (!langLow || ['bash', 'sh', 'shell', 'zsh', 'bat', 'cmd', 'ps1', 'powershell', 'text', 'plaintext'].includes(langLow))) {
-        return false;
-    }
-    if (nonEmptyLines.length <= 1 && trimmed.length < 72) {
-        return false;
-    }
     return true;
 }
 
@@ -1479,6 +1533,13 @@ function isSafeMarkdownUrl(rawUrl) {
     return /^(?:https?:\/\/|\/|#)/i.test(u);
 }
 
+function isSafeMarkdownImageUrl(rawUrl) {
+    const u = String(rawUrl || '').trim();
+    if (!u) return false;
+    if (/^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i.test(u)) return true;
+    return isSafeMarkdownUrl(u);
+}
+
 function resolveDisplayImageUrl(rawUrl) {
     const u = String(rawUrl || '').trim();
     if (!u) return '';
@@ -1491,16 +1552,13 @@ function resolveDisplayImageUrl(rawUrl) {
     return u;
 }
 
-function copyInlineSymbol(el) {
+async function copyInlineSymbol(el) {
     if (!el) return;
     const txt = el.getAttribute('data-copy') || el.textContent || '';
     if (!txt) return;
-    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(txt).then(() => {
-            if (typeof showToast === 'function') {
-                showToast((currentLang === 'en' ? 'Copied: ' : 'Disalin: ') + txt);
-            }
-        }).catch(() => {});
+    const ok = await copyTextToClipboard(txt);
+    if (ok && typeof showToast === 'function') {
+        showToast((currentLang === 'en' ? 'Copied: ' : 'Disalin: ') + txt);
     }
 }
 
@@ -1536,7 +1594,7 @@ function renderInlineMarkdown(rawText) {
     txt = txt.replace(/`([^`\n]+)`/g, (_, innerEscaped) => {
         const looksLikePathOrFile = /^(?:[A-Za-z0-9_.\-\/\\]+\.[A-Za-z0-9]{1,10}(?::\d+)?|(?:src|app|shiro|static|templates)\/[^\s]+)$/.test(innerEscaped);
         if (looksLikePathOrFile) {
-            return stashSlot(`<button type="button" class="md-file-pill" data-copy="${innerEscaped}" onclick="copyInlineSymbol(this)" title="Salin ${innerEscaped}"><i class="ph ph-file-code"></i><span>${innerEscaped}</span></button>`);
+            return stashSlot(`<button type="button" class="md-file-pill" data-copy="${innerEscaped}" title="Salin ${innerEscaped}"><i class="ph ph-file-code"></i><span>${innerEscaped}</span></button>`);
         }
         return stashSlot(`<code>${innerEscaped}</code>`);
     });
@@ -1547,10 +1605,10 @@ function renderInlineMarkdown(rawText) {
         return stashSlot(renderKatexMath(rawTex, false));
     });
 
-    // 2. Gambar ![alt](url) (hanya skema aman, lewat proxy Mozilla untuk URL eksternal anti-hotlink)
+    // 2. Gambar ![alt](url) (hanya skema aman + Base64 data:image/*, lewat proxy untuk URL eksternal anti-hotlink)
     txt = txt.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (m, alt, rawUrl) => {
         const cleanUrl = rawUrl.replace(/[.,;!?)]+$/, '');
-        if (!isSafeMarkdownUrl(cleanUrl)) return escapeHtml(alt || '');
+        if (!isSafeMarkdownImageUrl(cleanUrl)) return escapeHtml(alt || '');
         const displayUrl = resolveDisplayImageUrl(cleanUrl);
         const safeDisplayUrl = escapeHtml(displayUrl);
         const safeRawUrl = escapeHtml(cleanUrl);
@@ -1585,7 +1643,7 @@ function renderInlineMarkdown(rawText) {
     txt = txt.replace(/(^|[^\w])\*([^*\n]+?)\*(?!\w)/g, '$1<em>$2</em>');
 
     for (let i = 0; i < inlineSlots.length; i++) {
-        txt = txt.replace(`\u0001SHIROINL${i}\u0002`, inlineSlots[i]);
+        txt = txt.replace(`\u0001SHIROINL${i}\u0002`, () => inlineSlots[i]);
     }
     return txt;
 }
@@ -1740,16 +1798,68 @@ function renderListBlockHTML(listLines) {
     return out;
 }
 
+// Ekstraktor blok kode berbasis baris (mendukung ``` / ```` / ~~~, nested fence, & streaming unclosed fence)
+function extractFencedCodeBlocksFromMarkdown(normalizedText, onCodeBlock) {
+    const rawLines = String(normalizedText || '').split('\n');
+    const outLines = [];
+    let i = 0;
+
+    while (i < rawLines.length) {
+        const line = rawLines[i];
+        // Cek blok 1 baris seperti ```js alert(1)```
+        const inlineFence = line.match(/^\s*(`{3,})([^\n`]*?)\s+([^\n`]+?)\1\s*$/);
+        if (inlineFence) {
+            const precedingSlice = outLines.slice(-6).join('\n');
+            const placeholder = onCodeBlock(inlineFence[2].trim(), inlineFence[3].trim(), precedingSlice);
+            outLines.push(placeholder);
+            i++;
+            continue;
+        }
+
+        const openMatch = line.match(/^\s*(`{3,}|~{3,})([^\n]*)$/);
+        if (openMatch) {
+            const fenceToken = openMatch[1];
+            const fenceChar = fenceToken[0];
+            const fenceLen = fenceToken.length;
+            const fenceInfo = (openMatch[2] || '').trim();
+            // Hindari inline backtick triple tanpa penutup di tengah teks non-fence
+            if (fenceChar === '`' && fenceInfo.includes('`')) {
+                outLines.push(line);
+                i++;
+                continue;
+            }
+            const precedingSlice = outLines.slice(-6).join('\n');
+            const codeLines = [];
+            i++;
+            const closeRe = new RegExp(`^\\s*${fenceChar === '`' ? '`' : '~'}{${fenceLen},}\\s*$`);
+            while (i < rawLines.length) {
+                if (closeRe.test(rawLines[i])) {
+                    i++;
+                    break;
+                }
+                codeLines.push(rawLines[i]);
+                i++;
+            }
+            const rawCode = codeLines.join('\n').replace(/^\n+|\n+$/g, '');
+            const placeholder = onCodeBlock(fenceInfo, rawCode, precedingSlice);
+            outLines.push('');
+            outLines.push(placeholder);
+            outLines.push('');
+            continue;
+        }
+
+        outLines.push(line);
+        i++;
+    }
+
+    return outLines.join('\n');
+}
+
 // Parse message formatting: GFM + KaTeX + Callouts + Diff + Mermaid + XSS Sanitization (Antigravity-Style)
 function parseMessageContent(text) {
     if (!text) return '';
 
-    // Auto-heal unclosed code fence / display math agar streaming tidak merusak layout
     let normalizedText = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const fenceMatches = normalizedText.match(/```/g);
-    if (fenceMatches && fenceMatches.length % 2 === 1) {
-        normalizedText += '\n```';
-    }
     const mathFenceMatches = normalizedText.match(/\$\$/g);
     if (mathFenceMatches && mathFenceMatches.length % 2 === 1) {
         normalizedText += '\n$$';
@@ -1757,11 +1867,8 @@ function parseMessageContent(text) {
 
     const codeBlocks = [];
 
-    // 1. Ekstrak Fenced Code Blocks (Mermaid, Diff, dan Code Block dengan Download Kondisional)
-    let content = normalizedText.replace(/```([^\n`]*)\n([\s\S]*?)```|```([a-zA-Z0-9_\-\.:\/]*)\s*([\s\S]*?)```/g, function(match, info1, code1, info2, code2, offset) {
-        const fenceInfo = (info1 !== undefined ? info1 : (info2 || '')).trim();
-        const rawCode = (info1 !== undefined ? (code1 || '') : (code2 || '')).trim();
-        const precedingSlice = normalizedText.slice(Math.max(0, (offset || 0) - 420), offset || 0);
+    // 1. Ekstrak Fenced Code Blocks (line-based: tahan nested ```` & karakter $&)
+    let content = extractFencedCodeBlocksFromMarkdown(normalizedText, (fenceInfo, rawCode, precedingSlice) => {
         const extractedMeta = extractFilenameForCodeBlock(fenceInfo, precedingSlice, rawCode);
         const cleanLang = extractedMeta.lang || '';
         const detectedFilename = extractedMeta.filename || '';
@@ -1786,24 +1893,25 @@ function parseMessageContent(text) {
             `);
         } else {
             const canDownload = isDownloadableCodeBlock(cleanLang, detectedFilename, rawCode);
+            const codeId = registerCodeBlockRaw(rawCode, cleanLang || 'txt', detectedFilename);
             const displayLang = cleanLang || (detectedFilename.includes('.') ? detectedFilename.split('.').pop().toLowerCase() : 'kode');
             const langClass = cleanLang ? `language-${cleanLang}` : 'nohighlight';
             const headerLabelHTML = detectedFilename
                 ? `<span class="code-filename-badge" title="${escapeHtml(detectedFilename)}">${escapeHtml(detectedFilename)}</span>${cleanLang && cleanLang !== detectedFilename.toLowerCase() ? `<span class="code-lang-sub">${escapeHtml(cleanLang)}</span>` : ''}`
                 : `${escapeHtml(displayLang)}`;
             const dlBtnHTML = canDownload
-                ? `<button type="button" class="btn-code-action btn-download-code" onclick="downloadCodeSnippet(this)" title="${t('download_code_tooltip')}" aria-label="Unduh Berkas Kode"><i class="ph ph-download-simple"></i> <span>${t('download_code')}</span></button>`
+                ? `<button type="button" class="btn-code-action btn-download-code" title="${t('download_code_tooltip')}" aria-label="Unduh Berkas Kode"><i class="ph ph-download-simple"></i> <span>${t('download_code')}</span></button>`
                 : '';
             const codeInnerHTML = (cleanLang === 'diff')
                 ? renderDiffCodeHTML(rawCode)
                 : `<pre><code class="${langClass}">${escapeHtml(rawCode)}</code></pre>`;
             codeBlocks.push(`
-                <div class="code-block-wrapper" data-lang="${escapeHtml(cleanLang || 'txt')}" data-filename="${escapeHtml(detectedFilename)}" data-downloadable="${canDownload ? 'true' : 'false'}" data-raw-code="${escapeHtml(rawCode)}">
+                <div class="code-block-wrapper" data-code-id="${codeId}" data-lang="${escapeHtml(cleanLang || 'txt')}" data-filename="${escapeHtml(detectedFilename)}" data-downloadable="${canDownload ? 'true' : 'false'}">
                     <div class="code-block-header">
                         <span class="code-lang-label">${headerLabelHTML}</span>
                         <div class="code-block-actions">
                             ${dlBtnHTML}
-                            <button type="button" class="btn-code-action btn-copy-code" onclick="copyCodeSnippet(this)" title="${t('copy_code_tooltip')}" aria-label="Salin Kode">
+                            <button type="button" class="btn-code-action btn-copy-code" title="${t('copy_code_tooltip')}" aria-label="Salin Kode">
                                 <i class="ph ph-copy"></i> <span>${t('copy_code')}</span>
                             </button>
                         </div>
@@ -1812,7 +1920,7 @@ function parseMessageContent(text) {
                 </div>
             `);
         }
-        return `\n${placeholder}\n`;
+        return placeholder;
     });
 
     // 1b. Ekstrak Display Math Blocks $$...$$
@@ -1912,18 +2020,18 @@ function parseMessageContent(text) {
 
     let rendered = htmlBlocks.join('\n');
 
-    // 3. Pulihkan blok kode, math, & diagram mermaid
+    // 3. Pulihkan blok kode, math, & diagram mermaid (callback agar simbol $& / $` / $' di kode tidak korup)
     codeBlocks.forEach((blockHtml, idx) => {
-        rendered = rendered.replace(`\u0001SHIROBLK${idx}\u0002`, blockHtml);
+        rendered = rendered.replace(`\u0001SHIROBLK${idx}\u0002`, () => blockHtml);
     });
 
-    // 4. Sanitasi Anti-XSS Ketat via DOMPurify
+    // 4. Sanitasi Anti-XSS Ketat via DOMPurify (izinkan data:image/*;base64 & data-code-id)
     if (typeof DOMPurify !== 'undefined') {
         try {
             rendered = DOMPurify.sanitize(rendered, {
                 ADD_TAGS: ['svg', 'path', 'marker', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan', 'style', 'defs', 'details', 'summary', 'hr', 'input', 'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'mtable', 'mtr', 'mtd', 'annotation'],
-                ADD_ATTR: ['target', 'rel', 'onclick', 'data-*', 'data-filename', 'data-lang', 'data-downloadable', 'data-copy', 'download', 'class', 'id', 'd', 'fill', 'stroke', 'viewBox', 'width', 'height', 'style', 'title', 'type', 'disabled', 'checked', 'aria-hidden'],
-                ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|\/|#)/i,
+                ADD_ATTR: ['target', 'rel', 'onclick', 'data-code-id', 'data-artifact-id', 'data-filename', 'data-lang', 'data-downloadable', 'data-copy', 'data-raw-src', 'download', 'class', 'id', 'd', 'fill', 'stroke', 'viewBox', 'width', 'height', 'style', 'title', 'type', 'disabled', 'checked', 'aria-hidden', 'aria-label'],
+                ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|\/|#|data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,)/i,
             });
         } catch (pErr) {
             console.warn('[DOMPurify Warning]:', pErr);
@@ -2023,21 +2131,36 @@ const CODE_LANG_EXT_MAP = {
     'text': 'txt'
 };
 
+function extractRawCodeFromWrapper(wrapper) {
+    if (!wrapper) return '';
+    const codeId = wrapper.dataset.codeId;
+    if (codeId && codeBlockRegistry.has(codeId)) {
+        return codeBlockRegistry.get(codeId).rawCode || '';
+    }
+    const codeEl = wrapper.querySelector('code');
+    if (codeEl) {
+        return codeEl.textContent || codeEl.innerText || '';
+    }
+    const diffLines = wrapper.querySelectorAll('.diff-line');
+    if (diffLines.length) {
+        return Array.from(diffLines).map(row => {
+            const spans = row.querySelectorAll('span');
+            return spans.length ? spans[spans.length - 1].textContent : row.textContent;
+        }).join('\n');
+    }
+    return '';
+}
+
 function resolveCodeBlockMeta(wrapper) {
     if (!wrapper) return null;
-    let text = '';
-    if (wrapper.dataset.rawCode) {
-        text = decodeHtmlEntities(wrapper.dataset.rawCode);
-    } else {
-        const codeEl = wrapper.querySelector('code');
-        text = (codeEl ? codeEl.textContent : '') || wrapper.innerText || '';
-    }
+    const text = extractRawCodeFromWrapper(wrapper);
     if (!text) return null;
 
-    const rawLang = (wrapper.dataset.lang || '').trim().toLowerCase();
+    const reg = wrapper.dataset.codeId ? codeBlockRegistry.get(wrapper.dataset.codeId) : null;
+    const rawLang = ((reg && reg.lang) || wrapper.dataset.lang || '').trim().toLowerCase();
     const ext = CODE_LANG_EXT_MAP[rawLang] || (rawLang && /^[a-z0-9]+$/.test(rawLang) ? rawLang : 'txt');
 
-    let filename = sanitizeDownloadFilename(wrapper.dataset.filename || '');
+    let filename = sanitizeDownloadFilename((reg && reg.filename) || wrapper.dataset.filename || '');
     if (!filename) {
         const firstLines = text.split('\n').slice(0, 5).join('\n');
         const fnMatch = firstLines.match(/(?:SHIRO_FILE|filename|file|nama\s+berkas|name)\s*[:=]\s*([a-zA-Z0-9_\-\.\/\\]+\.[a-zA-Z0-9]+)/i)
@@ -2207,13 +2330,7 @@ function syncQuickCodeDownloadsInMsg(msgEl) {
 async function copyCodeSnippet(btn) {
     const wrapper = btn ? btn.closest('.code-block-wrapper') : null;
     if (!wrapper) return;
-    let text = '';
-    if (wrapper.dataset.rawCode) {
-        text = decodeHtmlEntities(wrapper.dataset.rawCode);
-    } else {
-        const codeEl = wrapper.querySelector('code');
-        text = (codeEl ? codeEl.textContent : '') || wrapper.innerText || '';
-    }
+    const text = extractRawCodeFromWrapper(wrapper);
     if (!text) return;
 
     const ok = await copyTextToClipboard(text);
@@ -2244,8 +2361,7 @@ async function copyMessageText(btn) {
     if (!msgEl) return;
     const bubble = msgEl.querySelector('.bubble');
     if (!bubble) return;
-    const rawAttr = bubble.getAttribute('data-original-text');
-    let text = rawAttr ? decodeHtmlEntities(rawAttr) : '';
+    let text = bubble.getAttribute('data-original-text') || '';
     if (!text) {
         const textEl = bubble.querySelector('.msg-text');
         text = textEl ? textEl.innerText.trim() : bubble.innerText.trim();
@@ -2272,8 +2388,7 @@ function downloadMessageText(btn) {
     if (!msgEl) return;
     const bubble = msgEl.querySelector('.bubble');
     if (!bubble) return;
-    const rawAttr = bubble.getAttribute('data-original-text');
-    let text = rawAttr ? decodeHtmlEntities(rawAttr) : '';
+    let text = bubble.getAttribute('data-original-text') || '';
     if (!text) {
         const textEl = bubble.querySelector('.msg-text');
         text = textEl ? textEl.innerText.trim() : bubble.innerText.trim();
@@ -2285,19 +2400,9 @@ function downloadMessageText(btn) {
         return;
     }
 
-    let filename = '';
-    const codeWrapper = msgEl.querySelector('.code-block-wrapper');
-    if (codeWrapper) {
-        const meta = resolveCodeBlockMeta(codeWrapper);
-        if (meta && meta.filename) {
-            filename = meta.filename;
-        }
-    }
-    if (!filename) {
-        const now = new Date();
-        const stamp = now.toISOString().slice(0, 10).replace(/-/g, '') + '_' + now.toTimeString().slice(0, 8).replace(/:/g, '');
-        filename = `shiro_pesan_${stamp}.md`;
-    }
+    const now = new Date();
+    const stamp = now.toISOString().slice(0, 10).replace(/-/g, '') + '_' + now.toTimeString().slice(0, 8).replace(/:/g, '');
+    const filename = `shiro_pesan_${stamp}.md`;
 
     const ok = downloadFileContent(text, filename, 'text/markdown;charset=utf-8');
     if (ok) {
@@ -2513,18 +2618,79 @@ function syncAgThoughtInMsg(msgEl, meta) {
     if (rBox) rBox.scrollTop = rBox.scrollHeight;
 }
 
+function downloadArtifactById(artifactId, feedbackBtn = null) {
+    const art = artifactRegistry.get(artifactId);
+    if (!art) return false;
+    const filename = sanitizeDownloadFilename(art.filename || art.basename || 'file.txt') || 'file.txt';
+    let content = typeof art.content === 'string' ? art.content : null;
+
+    if (content === null && art.download_url && art.download_url.startsWith('data:')) {
+        try {
+            const commaIdx = art.download_url.indexOf(',');
+            if (commaIdx >= 0) {
+                const header = art.download_url.slice(0, commaIdx);
+                const payload = art.download_url.slice(commaIdx + 1);
+                content = header.includes(';base64') ? atob(payload) : decodeURIComponent(payload);
+            }
+        } catch (err) {
+            console.warn('[Artifact decode warning]:', err);
+        }
+    }
+
+    if (content !== null) {
+        const ext = (filename.split('.').pop() || '').toLowerCase();
+        const mimeMap = {
+            html: 'text/html;charset=utf-8',
+            css: 'text/css;charset=utf-8',
+            js: 'text/javascript;charset=utf-8',
+            ts: 'text/typescript;charset=utf-8',
+            py: 'text/x-python;charset=utf-8',
+            json: 'application/json;charset=utf-8',
+            md: 'text/markdown;charset=utf-8'
+        };
+        const ok = downloadFileContent(content, filename, mimeMap[ext] || 'text/plain;charset=utf-8');
+        if (ok) {
+            if (feedbackBtn) {
+                const icon = feedbackBtn.querySelector('i');
+                const oldCls = icon ? icon.className : 'ph ph-download-simple';
+                if (icon) icon.className = 'ph ph-check';
+                setTimeout(() => { if (icon) icon.className = oldCls; }, 1800);
+            }
+            if (typeof showToast === 'function') {
+                showToast(currentLang === 'en' ? `File "${filename}" downloaded` : `Berkas "${filename}" berhasil diunduh`);
+            }
+        }
+        return ok;
+    }
+
+    if (art.download_url) {
+        const a = document.createElement('a');
+        a.href = art.download_url;
+        a.download = filename;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { if (a.parentNode) a.parentNode.removeChild(a); }, 1500);
+        return true;
+    }
+    return false;
+}
+
 function renderArtifactsHTML(artifacts) {
     if (!Array.isArray(artifacts) || !artifacts.length) return '';
     const cards = artifacts.map(art => {
-        if (!art || !art.filename || !art.download_url) return '';
+        if (!art || !art.filename || (!art.download_url && typeof art.content !== 'string')) return '';
         const isArch = art.kind === 'archive';
         const isVideo = art.kind === 'video';
         const iconCls = isArch ? 'ph-file-zip' : (isVideo ? 'ph-film-strip' : 'ph-file-code');
         const fmtBadge = (art.format || 'file').toUpperCase();
+        const byteSize = typeof art.content === 'string' ? new Blob([art.content]).size : 0;
+        const autoSize = byteSize > 1024 ? `${(byteSize / 1024).toFixed(1)} KB` : (byteSize > 0 ? `${byteSize} B` : '');
+        const sizeLabel = art.size_label || autoSize;
         const countStr = isArch && art.file_count ? ` · ${art.file_count} berkas` : (isVideo && art.duration_sec ? ` · ${art.duration_sec}s · ${art.resolution || ''}` : '');
-        const metaLine = `${fmtBadge} · ${art.size_label || ''}${countStr}`;
+        const metaLine = `${fmtBadge}${sizeLabel ? ` · ${sizeLabel}` : ''}${countStr}`;
         const safeName = escapeHtml(art.filename);
-        const safeUrl = escapeHtml(art.download_url);
         const videoPlayerHTML = isVideo ? `
             <video class="ag-artifact-video-player" controls playsinline preload="metadata" src="${escapeHtml(art.video_url || (art.download_url + '?inline=1'))}"></video>
         ` : '';
@@ -2546,6 +2712,12 @@ function renderArtifactsHTML(artifacts) {
         }
         const noteHTML = art.note ? `<div class="ag-artifact-note"><i class="ph ph-info"></i> ${escapeHtml(art.note)}</div>` : '';
 
+        const useBlobAction = (typeof art.content === 'string') || (art.download_url && art.download_url.startsWith('data:'));
+        const artId = useBlobAction ? registerArtifactItem(art) : '';
+        const dlActionHTML = useBlobAction
+            ? `<button type="button" class="ag-artifact-dl-btn" data-artifact-id="${artId}" data-filename="${safeName}"><i class="ph ph-download-simple"></i><span>Unduh ${safeName}</span></button>`
+            : `<a class="ag-artifact-dl-btn" href="${escapeHtml(art.download_url)}" download="${safeName}"><i class="ph ph-download-simple"></i><span>Unduh ${safeName}</span></a>`;
+
         return `
             <div class="ag-artifact-card">
                 ${videoPlayerHTML}
@@ -2557,10 +2729,7 @@ function renderArtifactsHTML(artifacts) {
                             <div class="ag-artifact-sub">${escapeHtml(metaLine)}</div>
                         </div>
                     </div>
-                    <a class="ag-artifact-dl-btn" href="${safeUrl}" download="${safeName}">
-                        <i class="ph ph-download-simple"></i>
-                        <span>Unduh ${safeName}</span>
-                    </a>
+                    ${dlActionHTML}
                 </div>
                 ${subFilesHTML}
                 ${noteHTML}
@@ -5124,16 +5293,18 @@ function collectSessionDownloadableFiles() {
             const dlLink = card.querySelector('.ag-artifact-dl-btn');
             const nameEl = card.querySelector('.ag-artifact-name');
             const subEl = card.querySelector('.ag-artifact-sub');
-            const fname = (nameEl && nameEl.textContent ? nameEl.textContent.trim() : '') || (dlLink ? dlLink.getAttribute('download') : '');
-            const url = dlLink ? dlLink.getAttribute('href') : '';
-            if (!fname || !url) return;
-            const key = `art_${fname}_${url}`;
+            const fname = (nameEl && nameEl.textContent ? nameEl.textContent.trim() : '') || (dlLink ? (dlLink.getAttribute('download') || dlLink.dataset.filename || '') : '');
+            const url = dlLink ? (dlLink.getAttribute('href') || '') : '';
+            const artifactId = dlLink ? (dlLink.dataset.artifactId || '') : '';
+            if (!fname || (!url && !artifactId)) return;
+            const key = `file_${fname.toLowerCase()}`;
             if (!seen.has(key)) {
                 seen.add(key);
                 files.push({
                     type: 'artifact',
                     filename: fname,
                     url: url,
+                    artifactId: artifactId,
                     metaText: subEl ? subEl.textContent.trim() : '',
                     sourceLabel: t('ai_generated_tag'),
                     targetEl: card,
@@ -5147,7 +5318,9 @@ function collectSessionDownloadableFiles() {
         wrappers.forEach((wr, idx) => {
             const meta = resolveCodeBlockMeta(wr);
             if (!meta) return;
-            const key = `code_${meta.filename}_${meta.text.length}_${idx}`;
+            const key = `file_${meta.filename.toLowerCase()}`;
+            if (seen.has(key)) return;
+            seen.add(key);
             files.push({
                 type: 'ai_code',
                 filename: meta.filename,
@@ -5302,10 +5475,13 @@ function renderChatFilesList() {
                     e.stopPropagation();
                     if (f.type === 'ai_code' && f.wrapperEl) {
                         downloadCodeFromWrapper(f.wrapperEl, dlBtn, false);
+                    } else if (f.artifactId) {
+                        downloadArtifactById(f.artifactId, dlBtn);
                     } else if (f.url) {
                         const a = document.createElement('a');
                         a.href = f.url;
                         a.download = f.filename;
+                        a.rel = 'noopener';
                         document.body.appendChild(a);
                         a.click();
                         document.body.removeChild(a);
