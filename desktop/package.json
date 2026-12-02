@@ -1,0 +1,75 @@
+{
+  "name": "shiroharu-agent",
+  "version": "1.0.0",
+  "description": "ShiroHaru Autonomous AI Agent Desktop Application",
+  "main": "main.js",
+  "author": "Tim Renn ShiroHaru",
+  "license": "Proprietary",
+  "scripts": {
+    "start": "electron .",
+    "build-icon": "node build/makeIcon.cjs",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.shiroharu.agent",
+    "productName": "ShiroHaru",
+    "copyright": "Copyright (c) 2026 Tim Renn ShiroHaru",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "server/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../templates",
+        "to": "templates"
+      },
+      {
+        "from": "../static",
+        "to": "static"
+      },
+      {
+        "from": "../profile",
+        "to": "profile"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "ShiroHaru",
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "allowElevation": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ShiroHaru",
+      "license": "build/LICENSE.txt",
+      "include": "build/installer.nsh",
+      "artifactName": "ShiroHaru-Setup-${version}.${ext}"
+    }
+  }
+}

@@ -3,13 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Shiro</title>
-    <meta name="theme-color" content="#121315">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2125'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' text-anchor='middle' fill='%23ececef'%3ES%3C/text%3E%3C/svg%3E">
+    <title>ShiroHaru AI Agent</title>
+    <meta name="theme-color" content="#0f1012">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23181a1f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' text-anchor='middle' fill='%23ececef'%3ES%3C/text%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=3.15.0">
+    <link rel="stylesheet" href="/static/style.css?v=4.0.0">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
@@ -29,8 +29,16 @@
                 </button>
             </div>
 
+            <div class="sidebar-section-head sidebar-projects-head">
+                <span>Projects</span>
+                <button type="button" class="btn-icon-xs" id="sidebar-add-project-btn" onclick="promptAddProject()" title="Buka / Tambah Folder Project">
+                    <i class="ph ph-folder-plus"></i>
+                </button>
+            </div>
+            <div class="sidebar-projects-list" id="sidebar-projects-list"></div>
+
             <div class="sidebar-section-head">
-                <span data-i18n="chat_history">Riwayat percakapan</span>
+                <span data-i18n="chat_history">Conversations</span>
             </div>
 
             <div class="sidebar-session-list" id="sidebar-session-list">
@@ -38,7 +46,7 @@
             </div>
 
             <div class="sidebar-footer">
-                <div class="sidebar-footer-stat" title="Jumlah fakta yang diingat Shiro" data-i18n-title="memory_facts_tooltip">
+                <div class="sidebar-footer-stat hidden" data-feature-flag="showMemoryBase" title="Jumlah fakta yang diingat" data-i18n-title="memory_facts_tooltip">
                     <div class="stat-icon"><i class="ph ph-brain"></i></div>
                     <div class="stat-info">
                         <span class="stat-label" data-i18n="memory_base">Basis ingatan</span>
@@ -46,7 +54,7 @@
                     </div>
                 </div>
                 <div class="sidebar-footer-actions">
-                    <button id="sidebar-pipeline-btn" class="btn-sidebar-footer" type="button">
+                    <button id="sidebar-pipeline-btn" class="btn-sidebar-footer hidden" data-feature-flag="showPipelineInspector" type="button">
                         <span class="btn-sidebar-footer-left">
                             <i class="ph ph-tree-structure"></i>
                             <span data-i18n="pipeline_title">Alur eksekusi</span>
@@ -56,11 +64,18 @@
                     <button id="sidebar-settings-btn" class="btn-sidebar-footer" type="button">
                         <span class="btn-sidebar-footer-left">
                             <i class="ph ph-gear"></i>
-                            <span data-i18n="settings">Pengaturan</span>
+                            <span data-i18n="settings">Settings</span>
                         </span>
                         <span class="sidebar-item-hint" data-i18n="configuration">Konfigurasi</span>
                     </button>
                 </div>
+                <button type="button" class="sidebar-account-card" id="sidebar-account-card" onclick="openSettings('account')" title="Akun Google &amp; Sinkronisasi Project">
+                    <div class="account-avatar-badge" id="sidebar-account-avatar">G</div>
+                    <div class="account-meta">
+                        <span class="account-name" id="sidebar-account-name">Sign in with Google</span>
+                        <span class="account-email" id="sidebar-account-email">Sinkronkan sesi &amp; project</span>
+                    </div>
+                </button>
             </div>
         </aside>
 
@@ -76,9 +91,13 @@
                     <div class="brand">
                         <span class="status-dot" title="Terhubung" data-i18n-title="connected" role="img" aria-label="Terhubung"></span>
                         <div class="brand-text">
-                            <span class="brand-title">Shiro</span>
+                            <span class="brand-title">ShiroHaru</span>
                             <span class="brand-sep" aria-hidden="true"></span>
-                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Klik untuk ganti model aktif" data-i18n-title="active_model_tooltip">Memuat model...</button>
+                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Pilih Model &amp; API Key" data-i18n-title="active_model_tooltip">ShiroHaru-Lyra-Agent</button>
+                            <button type="button" class="project-nav-pill" id="active-project-pill" onclick="promptAddProject()" title="Ganti / Tambah Project Aktif">
+                                <i class="ph ph-folder-simple"></i>
+                                <span id="active-project-name">Workspace</span>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -127,7 +146,7 @@
                                 <i class="ph ph-translate"></i>
                                 <span data-i18n="menu_lang_switch">Ganti Bahasa (ID / EN)</span>
                             </button>
-                            <button type="button" class="chat-dropdown-item" id="action-pipeline-chat" role="menuitem">
+                            <button type="button" class="chat-dropdown-item hidden" id="action-pipeline-chat" data-feature-flag="showPipelineInspector" role="menuitem">
                                 <i class="ph ph-tree-structure"></i>
                                 <span data-i18n="pipeline_title">Alur eksekusi</span>
                             </button>
@@ -225,33 +244,45 @@
                 <div id="video-preview-bar" class="image-preview-bar multi-attach-strip hidden"></div>
 
                 <div class="input-card" id="composer-input-card">
+                    <div id="composer-autocomplete-menu" class="composer-autocomplete-menu hidden" role="listbox"></div>
+                    <div id="composer-context-chips" class="composer-context-chips hidden"></div>
                     <textarea
                         id="user-input"
                         class="chat-input"
-                        placeholder="Tulis pesan, atau tarik &amp; lepas banyak file / gambar / video di sini..."
+                        placeholder="Tulis perintah Agent, ketik @ untuk tag file/project, atau / untuk skills..."
                         data-i18n-placeholder="input_placeholder"
-                        aria-label="Pesan untuk Shiro"
+                        aria-label="Pesan untuk ShiroHaru"
                         autocomplete="off"
                         rows="1"
                     ></textarea>
                     <div class="composer-bar">
                         <div class="media-input-buttons">
-                            <button id="upload-doc-btn" class="btn-media btn-media-labeled" title="Lampirkan banyak berkas sekaligus (kode, video, PDF, DOCX, ZIP, dll.)" data-i18n-title="attach_file_tooltip" aria-label="Lampirkan dokumen" type="button">
+                            <button id="upload-doc-btn" class="btn-media btn-media-labeled" title="Lampirkan berkas" data-i18n-title="attach_file_tooltip" aria-label="Lampirkan dokumen" type="button">
                                 <i class="ph ph-paperclip"></i>
-                                <span class="media-btn-label" data-i18n="files_btn">Berkas</span>
+                                <span class="media-btn-label" data-i18n="files_btn">Files</span>
                             </button>
                             <input type="file" id="doc-file-input" multiple class="hidden">
-                            <button id="upload-image-btn" class="btn-media btn-media-labeled" title="Lampirkan banyak gambar sekaligus" data-i18n-title="attach_img_tooltip" aria-label="Lampirkan gambar" type="button">
+                            <button id="upload-image-btn" class="btn-media btn-media-labeled" title="Lampirkan gambar" data-i18n-title="attach_img_tooltip" aria-label="Lampirkan gambar" type="button">
                                 <i class="ph ph-image"></i>
-                                <span class="media-btn-label" data-i18n="images_btn">Gambar</span>
+                                <span class="media-btn-label" data-i18n="images_btn">Images</span>
                             </button>
-                            <button id="open-camera-btn" class="btn-media btn-media-labeled" title="Ambil foto dengan kamera" data-i18n-title="open_cam_tooltip" aria-label="Buka kamera" type="button">
+                            <button id="open-camera-btn" class="btn-media btn-media-labeled hidden" data-feature-flag="showCameraButton" title="Ambil foto dengan kamera" data-i18n-title="open_cam_tooltip" aria-label="Buka kamera" type="button">
                                 <i class="ph ph-camera"></i>
-                                <span class="media-btn-label" data-i18n="camera_btn">Kamera</span>
+                                <span class="media-btn-label" data-i18n="camera_btn">Camera</span>
                             </button>
                             <input type="file" id="image-file-input" accept="image/*" multiple class="hidden">
+                            <button type="button" id="composer-at-trigger" class="btn-media btn-media-labeled" onclick="insertTriggerChar('@')" title="Tag file atau folder project (@)" aria-label="Tag file">
+                                <i class="ph ph-at"></i>
+                            </button>
+                            <button type="button" id="composer-slash-trigger" class="btn-media btn-media-labeled" onclick="insertTriggerChar('/')" title="Panggil Skill Global Agent (/)" aria-label="Skills">
+                                <i class="ph ph-terminal"></i>
+                            </button>
                         </div>
                         <div class="input-actions">
+                            <button type="button" id="composer-security-pill" class="security-mode-pill" onclick="toggleQuickSecurityMode()" title="Mode Keamanan Agent: Default (Konfirmasi) atau Turbo (Otonom)">
+                                <i class="ph ph-shield-check" id="composer-security-icon"></i>
+                                <span id="composer-security-label">Default</span>
+                            </button>
                             <div id="lyra-tier-picker" class="lyra-tier-picker hidden">
                                 <button
                                     type="button"
@@ -394,432 +425,556 @@
         </div>
     </div>
 
-    <!-- Pengaturan -->
+    <!-- Pengaturan Antigravity 2-Kolom -->
     <div id="settings-modal" class="modal-backdrop hidden">
-        <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-            <div class="settings-modal-top">
-                <div class="modal-header">
-                    <div class="modal-title-group">
-                        <h2 id="settings-title" data-i18n="settings">Pengaturan</h2>
-                        <span class="modal-subtitle" data-i18n="settings_subtitle">Konfigurasi profil, bahasa &amp; privasi, persona Shiro, model LLM, Agent PC, API, dan tema</span>
+        <div class="modal-dialog ag-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <aside class="ag-settings-sidebar">
+                <div class="ag-settings-search-wrap">
+                    <i class="ph ph-magnifying-glass"></i>
+                    <input type="text" id="settings-search-input" placeholder="Search settings" oninput="filterSettingsSearch(this.value)" autocomplete="off">
+                </div>
+
+                <div class="ag-settings-nav-scroll" id="settings-modal-tabs" role="tablist" aria-label="Settings Navigation">
+                    <div class="ag-settings-group-label">Settings</div>
+                    <button class="tab-btn active" data-tab="general" type="button">
+                        <i class="ph ph-sliders"></i>
+                        <span>General</span>
+                    </button>
+                    <button class="tab-btn" data-tab="application" type="button">
+                        <i class="ph ph-app-window"></i>
+                        <span>Application</span>
+                    </button>
+                    <button class="tab-btn" data-tab="theme" type="button">
+                        <i class="ph ph-palette"></i>
+                        <span>Appearance</span>
+                    </button>
+                    <button class="tab-btn" data-tab="model" type="button">
+                        <i class="ph ph-cpu"></i>
+                        <span>Models &amp; API Keys</span>
+                    </button>
+                    <button class="tab-btn" data-tab="skills" type="button">
+                        <i class="ph ph-terminal"></i>
+                        <span>Skills &amp; Rules</span>
+                    </button>
+                    <button class="tab-btn" data-tab="account" type="button">
+                        <i class="ph ph-user-circle"></i>
+                        <span>Account &amp; Sync</span>
+                    </button>
+                    <button class="tab-btn hidden" data-feature-flag="showLegacyBotEndpoints" data-tab="api" type="button">
+                        <i class="ph ph-plugs"></i>
+                        <span>Server Endpoints</span>
+                    </button>
+
+                    <div class="ag-settings-group-label ag-settings-projects-hdr">
+                        <span>Projects</span>
+                        <button type="button" class="btn-icon-xs" onclick="promptAddProject()" title="Add Project Folder">
+                            <i class="ph ph-plus"></i>
+                        </button>
+                    </div>
+                    <div id="settings-projects-nav" class="ag-settings-projects-list"></div>
+                </div>
+
+                <div class="ag-settings-account-footer" onclick="switchSettingsTab('account')" title="Google Account &amp; Profile">
+                    <div class="account-avatar-badge" id="settings-footer-avatar">G</div>
+                    <div class="account-meta">
+                        <span class="account-name" id="settings-footer-name">Sign in with Google</span>
+                        <span class="account-email" id="settings-footer-email">Local Profile</span>
+                    </div>
+                </div>
+            </aside>
+
+            <div class="ag-settings-main">
+                <div class="ag-settings-main-header">
+                    <div>
+                        <h2 id="settings-title">General</h2>
+                        <span class="modal-subtitle" id="settings-pane-subtitle">Configure agent execution, permissions, and input behavior.</span>
                     </div>
                     <button id="close-settings" class="btn-icon" type="button" title="Tutup (Esc)" aria-label="Tutup pengaturan">
                         <i class="ph ph-x"></i>
                     </button>
                 </div>
 
-                <div class="modal-tabs" id="settings-modal-tabs" role="tablist" aria-label="Bagian pengaturan">
-                    <button class="tab-btn active" data-tab="user" type="button">
-                        <i class="ph ph-user"></i>
-                        <span data-i18n="tab_user">Anda</span>
-                    </button>
-                    <button class="tab-btn" data-tab="privacy" type="button">
-                        <i class="ph ph-shield-check"></i>
-                        <span data-i18n="tab_privacy">Privasi</span>
-                    </button>
-                    <button class="tab-btn" data-tab="ai" type="button">
-                        <i class="ph ph-robot"></i>
-                        <span>Shiro</span>
-                    </button>
-                    <button class="tab-btn" data-tab="model" type="button">
-                        <i class="ph ph-cpu"></i>
-                        <span data-i18n="tab_model">Model</span>
-                    </button>
-                    <button class="tab-btn" data-tab="agent" type="button">
-                        <i class="ph ph-terminal-window"></i>
-                        <span>Agent PC</span>
-                    </button>
-                    <button class="tab-btn" data-tab="api" type="button">
-                        <i class="ph ph-key"></i>
-                        <span>API</span>
-                    </button>
-                    <button class="tab-btn" data-tab="theme" type="button">
-                        <i class="ph ph-palette"></i>
-                        <span data-i18n="tab_theme">Tema</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="settings-modal-body">
-                <!-- Tab Anda (Profil Pengguna) -->
-                <div id="user-tab" class="tab-content active">
-                    <form id="user-form" enctype="multipart/form-data">
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-user-circle"></i> <span data-i18n="tab_user">Profil Anda</span></span>
-                            </div>
-                            <div class="profile-identity-card">
-                                <div class="profile-preview-box">
-                                    <div id="user-preview" class="avatar-preview"><i class="ph ph-user"></i></div>
-                                </div>
-                                <div class="profile-upload-meta">
-                                    <label for="user-image" data-i18n="user_photo_label">Foto profil Anda</label>
-                                    <div class="custom-file-upload">
-                                        <label for="user-image" class="btn-file-select">
-                                            <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
-                                        </label>
-                                        <span class="file-chosen-text" id="user-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
-                                    </div>
-                                    <input type="file" id="user-image" accept="image/*" class="hidden">
-                                    <span class="field-help" data-i18n="user_photo_help">Format gambar persegi (JPG, PNG, WEBP) disarankan.</span>
-                                </div>
-                            </div>
-                            <div class="form-field">
-                                <label for="user-name" data-i18n="user_name_label">Nama panggilan</label>
-                                <input type="text" id="user-name" placeholder="Nama Anda" data-i18n-placeholder="user_name_placeholder" value="Kakak">
-                                <span class="field-help" data-i18n="user_name_help">Digunakan Shiro saat menyapa Anda dalam percakapan.</span>
-                            </div>
-                            <div class="form-field">
-                                <label for="user-desc" data-i18n="user_desc_label">Catatan konteks tentang Anda</label>
-                                <textarea id="user-desc" placeholder="Misalnya bidang pekerjaan, bahasa pemrograman favorit, atau gaya penjelasan yang disukai" data-i18n-placeholder="user_desc_placeholder"></textarea>
-                            </div>
-                            <button type="button" onclick="saveProfile('user')" class="btn-primary">
-                                <i class="ph ph-floppy-disk"></i> <span data-i18n="save_user_profile">Simpan profil Anda</span>
-                            </button>
-                        </div>
-                    </form>
-                </div>
-
-                <!-- Tab Privasi & Bahasa -->
-                <div id="privacy-tab" class="tab-content">
-                    <div class="model-card">
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-translate"></i> <span data-i18n="ui_language_label">Bahasa Antarmuka (UI Language)</span></span>
-                            </div>
-                            <div class="form-field">
-                                <span class="field-help" data-i18n="ui_language_help">Pilih bahasa tampilan aplikasi Web UI. Perubahan diterapkan seketika tanpa memuat ulang halaman.</span>
-                                <div class="lang-selector-group">
-                                    <button type="button" class="lang-option-btn lang-btn-id active" onclick="setUILanguage('id')">
-                                        <i class="ph ph-globe"></i> <span>Bahasa Indonesia (ID)</span>
-                                    </button>
-                                    <button type="button" class="lang-option-btn lang-btn-en" onclick="setUILanguage('en')">
-                                        <i class="ph ph-translate"></i> <span>English (EN)</span>
-                                    </button>
-                                </div>
+                <div class="settings-modal-body">
+                    <!-- 1. GENERAL (Interface Layout + Permissions + Input Box) -->
+                    <div id="general-tab" class="tab-content active">
+                        <div class="ag-section-block" data-search-terms="layout interface knowledge software engineering">
+                            <div class="ag-section-title">Interface Layout</div>
+                            <div class="ag-layout-cards">
+                                <button type="button" class="ag-layout-card" data-layout="knowledge" onclick="setInterfaceLayout('knowledge')">
+                                    <i class="ph ph-briefcase"></i>
+                                    <div class="ag-layout-card-title">Knowledge Work</div>
+                                    <div class="ag-layout-card-desc">Simplified interface for research, writing, and everyday tasks.</div>
+                                </button>
+                                <button type="button" class="ag-layout-card active" data-layout="engineering" onclick="setInterfaceLayout('engineering')">
+                                    <i class="ph ph-wrench"></i>
+                                    <div class="ag-layout-card-title">Software Engineering</div>
+                                    <div class="ag-layout-card-desc">Full interface for coding, PowerShell execution, and managing agents.</div>
+                                </button>
                             </div>
                         </div>
 
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-shield-check"></i> <span data-i18n="privacy_training_header">Privasi Memori &amp; Dataset Training</span></span>
-                            </div>
-                            <div class="settings-toggle-card">
-                                <div class="settings-toggle-info">
-                                    <div class="settings-toggle-title">
-                                        <i class="ph ph-database"></i>
-                                        <span data-i18n="training_toggle_title">Simpan Data untuk Training Model</span>
+                        <div class="ag-section-block" data-search-terms="permissions computer default turbo admin uac powershell workspace steps">
+                            <div class="ag-section-title">Permissions</div>
+                            <div class="ag-section-sub">Configure what the autonomous agent can execute in local workspaces.</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">This computer</div>
+                                        <div class="ag-row-desc">Default requires confirmation before editing files or running PowerShell. Turbo executes autonomously until verified.</div>
                                     </div>
-                                    <div class="settings-toggle-desc" data-i18n="training_toggle_desc">
-                                        Jika dinonaktifkan (OFF), ingatan hanya berlaku selama 1 sesi aktif dan tidak akan direkam ke dataset training model.
-                                    </div>
+                                    <select id="agent-approval-mode" class="form-select ag-compact-select" onchange="saveAgentSettings()">
+                                        <option value="ask">Default (Confirmation)</option>
+                                        <option value="auto_safe">Balanced (Confirm Destructive &amp; Admin)</option>
+                                        <option value="auto_all">Turbo (Autonomous)</option>
+                                    </select>
                                 </div>
-                                <label class="shiro-switch" title="On/Off Simpan Data Training">
-                                    <input type="checkbox" id="training-logging-toggle" checked onchange="toggleTrainingLogging(this.checked)">
-                                    <span class="shiro-slider"></span>
-                                </label>
-                            </div>
-                            <div id="training-mode-banner" class="training-mode-banner mode-on">
-                                <i id="training-mode-icon" class="ph ph-check-circle"></i>
-                                <span id="training-mode-status-text" data-i18n="training_status_on">Status: AKTIF — Percakapan direkam untuk meningkatkan kecerdasan model.</span>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Autonomous PC Agent</div>
+                                        <div class="ag-row-desc">Enable self-planning, workspace file editing, and continuous fix-verify loops.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="agent-enabled-toggle" checked onchange="saveAgentSettings()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Administrator PowerShell (UAC)</div>
+                                        <div class="ag-row-desc">Allow elevated PowerShell execution via Windows UAC when required by a task.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="agent-allow-admin-toggle" onchange="saveAgentSettings()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <details class="ag-advanced-details">
+                                    <summary>Advanced</summary>
+                                    <div class="ag-advanced-body">
+                                        <div id="agent-env-banner" class="agent-env-banner">
+                                            <i class="ph ph-desktop"></i>
+                                            <span id="agent-env-status-text">Checking local execution environment...</span>
+                                        </div>
+                                        <div class="form-field">
+                                            <label for="agent-workspace-input">Active Project Workspace Directory</label>
+                                            <div class="key-row">
+                                                <input type="text" id="agent-workspace-input" placeholder="Leave empty for active project root">
+                                                <button type="button" class="btn-secondary btn-sm" onclick="browseAgentWorkspace()">Browse</button>
+                                            </div>
+                                        </div>
+                                        <div class="form-field">
+                                            <label for="agent-max-steps-input">Max Autonomous Steps per Task (1 - 50)</label>
+                                            <input type="number" id="agent-max-steps-input" min="1" max="50" value="30">
+                                        </div>
+                                        <button type="button" onclick="saveAgentSettings()" class="btn-primary btn-sm">Save Agent Settings</button>
+                                    </div>
+                                </details>
                             </div>
                         </div>
 
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-bell"></i> <span data-i18n="notifications_panel_title">Notifikasi Sesi</span></span>
-                            </div>
-                            <div class="settings-toggle-card">
-                                <div class="settings-toggle-info">
-                                    <div class="settings-toggle-title">
-                                        <i class="ph ph-bell-ringing"></i>
-                                        <span data-i18n="notifications_toggle_title">Aktifkan Notifikasi Selesai</span>
+                        <div class="ag-section-block" data-search-terms="input box queued messages send message enter ctrl+enter">
+                            <div class="ag-section-title">Input Box</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Queued messages</div>
+                                        <div class="ag-row-desc">Configure when follow-up messages are delivered while agent is busy.</div>
                                     </div>
-                                    <div class="settings-toggle-desc" data-i18n="notifications_toggle_desc">
-                                        Jika dinonaktifkan (OFF), popup notifikasi pojok kanan bawah saat sesi selesai tidak akan muncul, namun indikator di sidebar tetap aktif.
+                                    <div class="ag-segmented-ctrl" id="queued-mode-ctrl">
+                                        <button type="button" class="ag-seg-btn active" data-val="queue" onclick="setQueuedBehavior('queue')">Queue</button>
+                                        <button type="button" class="ag-seg-btn" data-val="immediate" onclick="setQueuedBehavior('immediate')">Send Immediately</button>
                                     </div>
                                 </div>
-                                <label class="shiro-switch" title="On/Off Notifikasi Sesi">
-                                    <input type="checkbox" id="notifications-enabled-toggle" checked onchange="toggleNotificationsEnabled(this.checked)">
-                                    <span class="shiro-slider"></span>
-                                </label>
-                            </div>
-                            <div id="notifications-mode-banner" class="training-mode-banner mode-on">
-                                <i id="notifications-mode-icon" class="ph ph-bell-ringing"></i>
-                                <span id="notifications-mode-status-text" data-i18n="notifications_status_on">Status: AKTIF — Notifikasi muncul saat sesi selesai diproses.</span>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Send message</div>
+                                        <div class="ag-row-desc">Choose which key sends a message in the chat composer.</div>
+                                    </div>
+                                    <div class="ag-segmented-ctrl" id="send-key-ctrl">
+                                        <button type="button" class="ag-seg-btn active" data-val="enter" onclick="setSendKeyBehavior('enter')">Enter</button>
+                                        <button type="button" class="ag-seg-btn" data-val="ctrl_enter" onclick="setSendKeyBehavior('ctrl_enter')">Ctrl+Enter</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
-                </div>
 
-                <!-- Tab Shiro (Persona Asisten) -->
-                <div id="ai-tab" class="tab-content">
-                    <div class="settings-panel">
-                        <div class="settings-panel-head">
-                            <span class="settings-panel-title"><i class="ph ph-masks-theater"></i> <span data-i18n="roleplay_panel_title">Mode Roleplay Karakter</span></span>
-                        </div>
-                        <div class="privacy-toggle-row">
-                            <div class="privacy-info">
-                                <strong data-i18n="roleplay_toggle_title">Aktifkan Roleplay Bawaan (Shiro)</strong>
-                                <span class="field-help" data-i18n="roleplay_toggle_desc">Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru tanpa roleplay atau panggilan Kakak.</span>
+                    <!-- 2. APPLICATION (Optional Clutter Toggles + Language + Notifications) -->
+                    <div id="application-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="optional features memory base pipeline camera roleplay training dataset legacy">
+                            <div class="ag-section-title">Optional Features</div>
+                            <div class="ag-section-sub">Non-essential features are disabled by default for a clean desktop workspace. Enable any feature below when needed.</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Memory Base (Basis Ingatan)</div>
+                                        <div class="ag-row-desc">Show long-term learned facts counter in the left sidebar.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="flag-show-memory-base" onchange="toggleOptionalFeature('showMemoryBase', this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Pipeline Inspector (Alur Eksekusi)</div>
+                                        <div class="ag-row-desc">Show execution node graph inspector button in sidebar and menu.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="flag-show-pipeline" onchange="toggleOptionalFeature('showPipelineInspector', this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Camera Capture Button</div>
+                                        <div class="ag-row-desc">Show webcam photo capture shortcut in the chat composer.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="flag-show-camera" onchange="toggleOptionalFeature('showCameraButton', this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="roleplay_toggle_title">Character Roleplay Mode (Shiro)</div>
+                                        <div class="ag-row-desc" data-i18n="roleplay_toggle_desc">When off (default), operates strictly as a direct technical AI Agent without persona expressions.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="roleplay-enabled-toggle" onchange="toggleRoleplayMode(this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="training_toggle_title">Save Conversation for Model Training</div>
+                                        <div class="ag-row-desc" data-i18n="training_toggle_desc">Record chat turns locally into training dataset files.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="training-logging-toggle" onchange="toggleTrainingLogging(this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Local Server Endpoints (V1 / V2 / V3)</div>
+                                        <div class="ag-row-desc">Expose legacy OpenAI-compatible local gateway tabs in Settings.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="flag-show-legacy-api" onchange="toggleOptionalFeature('showLegacyBotEndpoints', this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
                             </div>
-                            <label class="shiro-switch" title="On/Off Mode Roleplay">
-                                <input type="checkbox" id="roleplay-enabled-toggle" checked onchange="toggleRoleplayMode(this.checked)">
-                                <span class="shiro-slider"></span>
-                            </label>
                         </div>
-                        <div id="roleplay-mode-banner" class="training-mode-banner mode-on roleplay-mode-banner">
-                            <i id="roleplay-mode-icon" class="ph ph-sparkle"></i>
-                            <span id="roleplay-mode-status-text" data-i18n="roleplay_status_on">Mode Roleplay AKTIF — Asisten merespons dengan persona hangat khas Shiro.</span>
+
+                        <div class="ag-section-block" data-search-terms="language bahasa indonesia english notifications desktop">
+                            <div class="ag-section-title">Language &amp; Notifications</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="ui_language_label">Interface Language</div>
+                                    </div>
+                                    <div class="lang-selector-group">
+                                        <button type="button" class="lang-option-btn lang-btn-id active" onclick="setUILanguage('id')">ID</button>
+                                        <button type="button" class="lang-option-btn lang-btn-en" onclick="setUILanguage('en')">EN</button>
+                                    </div>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="notifications_toggle_title">Session Completion Notifications</div>
+                                        <div class="ag-row-desc" data-i18n="notifications_toggle_desc">Notify when background agent tasks complete.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="notifications-enabled-toggle" checked onchange="toggleNotificationsEnabled(this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="hidden" id="training-mode-banner"><i id="training-mode-icon" class="ph ph-check-circle"></i><span id="training-mode-status-text"></span></div>
+                        <div class="hidden" id="notifications-mode-banner"><i id="notifications-mode-icon" class="ph ph-bell"></i><span id="notifications-mode-status-text"></span></div>
+                        <div class="hidden" id="roleplay-mode-banner"><i id="roleplay-mode-icon" class="ph ph-sparkle"></i><span id="roleplay-mode-status-text"></span></div>
+                    </div>
+
+                    <!-- 3. MODELS & API KEYS (Sandbase AI -> Google AI Studio -> ShiroHaru-KEY Primary) -->
+                    <div id="model-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="active provider model sandbase google studio gemini shiroharu key">
+                            <div class="ag-section-title">Active AI Engine</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Selected Execution Provider</div>
+                                        <div class="ag-row-desc">All chat &amp; autonomous agent turns route through the active provider below.</div>
+                                    </div>
+                                    <select id="active-provider-select" class="form-select ag-compact-select" onchange="saveProviderSettings()">
+                                        <option value="shiroharu_key">ShiroHaru-KEY (Primary Cloud)</option>
+                                        <option value="google_studio">Google AI Studio (Gemini)</option>
+                                        <option value="sandbase">Sandbase AI</option>
+                                        <option value="local">Local Runtime (.gguf)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Provider 1: Sandbase AI -->
+                        <div class="ag-section-block" data-search-terms="sandbase ai api key base url model">
+                            <div class="ag-provider-card">
+                                <div class="ag-provider-head">
+                                    <div>
+                                        <div class="ag-provider-title">Sandbase AI</div>
+                                        <div class="ag-provider-sub">High-speed inference gateway via Sandbase API Key</div>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="testProvider('sandbase', this)">Test</button>
+                                </div>
+                                <div class="form-field">
+                                    <label for="prov-sandbase-key">API Key</label>
+                                    <input type="password" id="prov-sandbase-key" placeholder="sk-..." autocomplete="off">
+                                </div>
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="prov-sandbase-url">Base URL</label>
+                                        <input type="text" id="prov-sandbase-url" value="https://api.sandbase.ai/v1">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="prov-sandbase-model">Model Identifier</label>
+                                        <input type="text" id="prov-sandbase-model" value="sandbase-pro" placeholder="sandbase-pro">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Provider 2: Google AI Studio (Supports ALL Gemini versions) -->
+                        <div class="ag-section-block" data-search-terms="google ai studio gemini version pro flash api key">
+                            <div class="ag-provider-card">
+                                <div class="ag-provider-head">
+                                    <div>
+                                        <div class="ag-provider-title">Google AI Studio (Gemini)</div>
+                                        <div class="ag-provider-sub">Supports any Gemini version dynamically (2.5 Pro, 2.5 Flash, 2.0, custom IDs)</div>
+                                    </div>
+                                    <div class="ag-btn-row">
+                                        <button type="button" class="btn-secondary btn-sm" onclick="fetchGeminiModels()">Fetch Models</button>
+                                        <button type="button" class="btn-secondary btn-sm" onclick="testProvider('google_studio', this)">Test</button>
+                                    </div>
+                                </div>
+                                <div class="form-field">
+                                    <label for="prov-google-key">Google AI Studio API Key</label>
+                                    <input type="password" id="prov-google-key" placeholder="AIza..." autocomplete="off">
+                                </div>
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="prov-google-model">Gemini Version Preset</label>
+                                        <select id="prov-google-model" class="form-select">
+                                            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                                            <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
+                                            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+                                            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="prov-google-custom-model">Custom Gemini Model ID (Optional)</label>
+                                        <input type="text" id="prov-google-custom-model" placeholder="e.g. gemini-3-pro or any version">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Provider 3 (Last / Primary): ShiroHaru-KEY -->
+                        <div class="ag-section-block" data-search-terms="shiroharu key primary cloud engine endpoint">
+                            <div class="ag-provider-card is-primary">
+                                <div class="ag-provider-head">
+                                    <div>
+                                        <div class="ag-provider-title">ShiroHaru-KEY <span class="ag-primary-pill">Primary</span></div>
+                                        <div class="ag-provider-sub">Main dedicated API Key connected to ShiroHaru Cloud Engine</div>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="testProvider('shiroharu_key', this)">Connect &amp; Verify</button>
+                                </div>
+                                <div class="form-field">
+                                    <label for="prov-shiroharu-key">ShiroHaru-KEY</label>
+                                    <input type="password" id="prov-shiroharu-key" placeholder="Enter your ShiroHaru-KEY..." autocomplete="off">
+                                </div>
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="prov-shiroharu-url">ShiroHaru Cloud Endpoint URL</label>
+                                        <input type="text" id="prov-shiroharu-url" placeholder="https://your-engine-endpoint.com/v1">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="prov-shiroharu-model">Model Profile</label>
+                                        <input type="text" id="prov-shiroharu-model" value="ShiroHaru-Lyra-Agent">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="ag-actions-footer">
+                            <button type="button" onclick="saveProviderSettings()" class="btn-primary">Save API Key Configuration</button>
+                        </div>
+
+                        <details class="ag-advanced-details" style="margin-top: 12px;">
+                            <summary>Advanced Local Runtime (.gguf &amp; Vision)</summary>
+                            <div class="ag-advanced-body">
+                                <div class="settings-panel-head" style="margin-bottom:8px;">
+                                    <span class="settings-panel-title">Local Model (.gguf)</span>
+                                    <span id="current-model-badge" class="badge-active">Local</span>
+                                </div>
+                                <div class="form-field">
+                                    <select id="model-select" class="form-select"></select>
+                                </div>
+                                <div id="model-info" class="info-box"><p id="model-desc-text">Local runtime ready</p></div>
+                                <button type="button" onclick="switchModel()" class="btn-secondary btn-sm" style="margin-bottom:12px;">Apply Local Model</button>
+                                <div class="form-field">
+                                    <label for="moe-mode-select">Vision Strategy (MoE)</label>
+                                    <select id="moe-mode-select" class="form-select">
+                                        <option value="auto">Auto</option>
+                                        <option value="concurrent">Concurrent</option>
+                                        <option value="swap">Swap</option>
+                                        <option value="off">Off</option>
+                                    </select>
+                                </div>
+                                <div id="moe-info-box" class="info-box"><p id="moe-desc-text">Status MoE: standby</p></div>
+                                <button type="button" onclick="saveMoeSettings()" class="btn-secondary btn-sm">Save Vision Mode</button>
+                            </div>
+                        </details>
+                    </div>
+
+                    <!-- 4. SKILLS & RULES -->
+                    <div id="skills-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="skills rules global workspace slash commands agents.md">
+                            <div class="ag-section-head-row">
+                                <div>
+                                    <div class="ag-section-title">Global &amp; Workspace Agent Skills (<code>/</code>)</div>
+                                    <div class="ag-section-sub">Type <code>/</code> in the chat composer to trigger any discovered skill or built-in agent command.</div>
+                                </div>
+                                <button type="button" class="btn-secondary btn-sm" onclick="loadSkillsList()">Refresh</button>
+                            </div>
+                            <div id="settings-skills-list" class="ag-skills-list"></div>
                         </div>
                     </div>
-                    <form id="ai-form" enctype="multipart/form-data">
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-robot"></i> <span>Identitas &amp; Persona Asisten</span></span>
-                            </div>
-                            <div class="profile-identity-card">
-                                <div class="profile-preview-box">
-                                    <div id="ai-preview" class="avatar-preview ai"><i class="ph ph-robot"></i></div>
-                                </div>
-                                <div class="profile-upload-meta">
-                                    <label for="ai-image" data-i18n="ai_photo_label">Foto avatar asisten</label>
-                                    <div class="custom-file-upload">
-                                        <label for="ai-image" class="btn-file-select">
-                                            <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
-                                        </label>
-                                        <span class="file-chosen-text" id="ai-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+
+                    <!-- 5. ACCOUNT & SYNC (Google Login + Profile) -->
+                    <div id="account-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="google login auth account sync oauth profile">
+                            <div class="ag-section-title">Google Account Authentication</div>
+                            <div class="ag-section-sub">Bind your chat sessions and registered projects to your Google account so your workspace is preserved across launches.</div>
+                            <div class="ag-provider-card" id="google-auth-card">
+                                <div class="ag-provider-head">
+                                    <div class="ag-auth-identity">
+                                        <div class="account-avatar-badge lg" id="auth-panel-avatar">G</div>
+                                        <div>
+                                            <div class="ag-provider-title" id="auth-panel-name">Not Signed In</div>
+                                            <div class="ag-provider-sub" id="auth-panel-email">Sign in to sync projects and chat sessions</div>
+                                        </div>
                                     </div>
-                                    <input type="file" id="ai-image" accept="image/*" class="hidden">
-                                    <span class="field-help" data-i18n="ai_photo_help">Ditampilkan pada setiap pesan balasan asisten.</span>
+                                    <div class="ag-btn-row">
+                                        <button type="button" class="btn-primary btn-sm" id="btn-google-signin" onclick="startGoogleLogin()">Sign in with Google</button>
+                                        <button type="button" class="btn-secondary btn-sm hidden" id="btn-google-logout" onclick="logoutGoogleAccount()">Sign Out</button>
+                                    </div>
+                                </div>
+                                <details class="ag-advanced-details" style="margin-top:10px;">
+                                    <summary>Google OAuth 2.0 Client ID Configuration (Optional)</summary>
+                                    <div class="ag-advanced-body">
+                                        <div class="form-field">
+                                            <label for="google-oauth-client-id">Desktop OAuth Client ID</label>
+                                            <input type="text" id="google-oauth-client-id" placeholder="xxxx.apps.googleusercontent.com">
+                                        </div>
+                                        <div class="ag-btn-row">
+                                            <button type="button" class="btn-secondary btn-sm" onclick="saveGoogleOAuthConfig()">Save Client ID</button>
+                                        </div>
+                                        <div class="ag-divider-inline"></div>
+                                        <div class="form-field">
+                                            <label>Quick Account Profile (Local Account Namespace)</label>
+                                            <div class="ag-two-col">
+                                                <input type="text" id="quick-auth-name" placeholder="Your Name (e.g. Rendy)">
+                                                <input type="email" id="quick-auth-email" placeholder="your@gmail.com">
+                                            </div>
+                                        </div>
+                                        <button type="button" class="btn-secondary btn-sm" onclick="saveQuickAccountProfile()">Activate Account Profile</button>
+                                    </div>
+                                </details>
+                            </div>
+                        </div>
+
+                        <div class="ag-section-block" data-search-terms="user profile ai persona avatar name">
+                            <div class="ag-section-title">Workspace Profile &amp; Persona Preferences</div>
+                            <div class="ag-provider-card">
+                                <form id="user-form" enctype="multipart/form-data">
+                                    <div class="ag-two-col">
+                                        <div class="form-field">
+                                            <label for="user-name">Display Name</label>
+                                            <input type="text" id="user-name" value="User">
+                                        </div>
+                                        <div class="form-field">
+                                            <label for="ai-name">Assistant Name</label>
+                                            <input type="text" id="ai-name" value="ShiroHaru">
+                                        </div>
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="user-desc">User Context Notes</label>
+                                        <textarea id="user-desc" placeholder="Preferred languages, tech stack, or response style"></textarea>
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="ai-desc">Custom Agent System Instructions (Optional)</label>
+                                        <textarea id="ai-desc" placeholder="Leave empty for default ShiroHaru-Lyra behavior"></textarea>
+                                    </div>
+                                    <div class="ag-btn-row">
+                                        <button type="button" onclick="saveProfile('user')" class="btn-secondary btn-sm">Save User Profile</button>
+                                        <button type="button" onclick="saveProfile('ai')" class="btn-secondary btn-sm">Save Assistant Instructions</button>
+                                    </div>
+                                </form>
+                                <div class="hidden">
+                                    <div id="user-preview"></div><input type="file" id="user-image"><span id="user-image-filename"></span>
+                                    <div id="ai-preview"></div><input type="file" id="ai-image"><span id="ai-image-filename"></span>
                                 </div>
                             </div>
-                            <div class="form-field">
-                                <label for="ai-name" data-i18n="ai_name_label">Nama asisten</label>
-                                <input type="text" id="ai-name" placeholder="Nama AI" value="Shiro">
-                            </div>
-                            <div class="form-field">
-                                <label for="ai-desc" data-i18n="ai_desc_label">Karakter dan instruksi gaya bicara</label>
-                                <textarea id="ai-desc" placeholder="Tentukan karakter, nada bicara, dan batasan perilaku asisten" data-i18n-placeholder="ai_desc_placeholder"></textarea>
-                                <span class="field-help" data-i18n="ai_desc_help">Kosongkan untuk kembali ke karakter bawaan Shiro. Jika diisi, peran bawaan digantikan sesuai karakter yang Anda tentukan secara dinamis.</span>
-                            </div>
-                            <button type="button" onclick="saveProfile('ai')" class="btn-primary">
-                                <i class="ph ph-floppy-disk"></i> <span data-i18n="save_ai_profile">Simpan profil asisten</span>
-                            </button>
-                        </div>
-                    </form>
-                </div>
-
-                <!-- Tab Model -->
-                <div id="model-tab" class="tab-content">
-                    <div class="model-card">
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-cpu"></i> <span data-i18n="main_llm_title">Model bahasa utama</span></span>
-                                <span id="current-model-badge" class="badge-active">Memuat...</span>
-                            </div>
-                            <div class="form-field">
-                                <label for="model-select" data-i18n="select_gguf_label">Pilih berkas model (.gguf)</label>
-                                <select id="model-select" class="form-select">
-                                    <option disabled selected>Memuat daftar model...</option>
-                                </select>
-                                <span class="field-help" data-i18n="select_gguf_help">Berkas <code>.gguf</code> di dalam direktori <code>model/</code> dipindai secara otomatis.</span>
-                            </div>
-                            <div id="model-info" class="info-box">
-                                <p id="model-desc-text">Memuat detail model...</p>
-                            </div>
-                            <div class="model-hint-box">
-                                <span class="model-hint-text"><i class="ph ph-info"></i> <span data-i18n="model_folder_hint">Salin berkas .gguf baru ke folder model/ lalu buka kembali jendela ini untuk memuatnya.</span></span>
-                            </div>
-                            <button type="button" onclick="switchModel()" class="btn-primary">
-                                <i class="ph ph-check"></i> <span data-i18n="apply_model_btn">Terapkan model</span>
-                            </button>
-                        </div>
-
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-eye"></i> <span data-i18n="vision_moe_title">Orkestrasi visi (MoE)</span></span>
-                            </div>
-                            <div class="form-field">
-                                <label for="moe-mode-select" data-i18n="vision_strategy_label">Strategi pemrosesan gambar</label>
-                                <select id="moe-mode-select" class="form-select">
-                                    <option value="auto" data-i18n="moe_opt_auto">Otomatis: gunakan model visi jika model utama berbasis teks</option>
-                                    <option value="concurrent" data-i18n="moe_opt_concurrent">Berdampingan: model visi tetap di VRAM (GPU kapasitas besar)</option>
-                                    <option value="swap" data-i18n="moe_opt_swap">Bergantian: muat model secara bergilir (hemat VRAM)</option>
-                                    <option value="off" data-i18n="moe_opt_off">Nonaktif: hanya ekstraksi OCR lokal</option>
-                                </select>
-                                <span class="field-help" id="moe-status-help" data-i18n="vision_moe_help">Memasangkan model visi Qwen2.5-VL dengan model percakapan untuk membaca lampiran visual.</span>
-                            </div>
-                            <div id="moe-info-box" class="info-box">
-                                <p id="moe-desc-text">Status MoE: memuat...</p>
-                            </div>
-                            <button type="button" onclick="saveMoeSettings()" class="btn-secondary btn-block">
-                                <i class="ph ph-sliders-horizontal"></i> <span data-i18n="save_vision_mode">Simpan mode visi</span>
-                            </button>
                         </div>
                     </div>
-                </div>
 
-                <!-- Tab Agent PC Lokal -->
-                <div id="agent-tab" class="tab-content">
-                    <div class="model-card">
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-terminal-window"></i> <span>AI Agent Otonom PC Lokal</span></span>
-                            </div>
-                            <div id="agent-env-banner" class="agent-env-banner">
-                                <i class="ph ph-desktop"></i>
-                                <span id="agent-env-status-text">Memeriksa lingkungan server (PC Lokal vs Colab)...</span>
-                            </div>
-                            <div class="settings-toggle-card">
-                                <div class="settings-toggle-info">
-                                    <div class="settings-toggle-title">
-                                        <i class="ph ph-robot"></i>
-                                        <span>Aktifkan Mode Agent PC Lokal</span>
-                                    </div>
-                                    <div class="settings-toggle-desc">
-                                        Otomatis aktif hanya di PC lokal (nonaktif di Google Colab). Shiro menyusun planning terstruktur, mengedit file workspace, dan menjalankan perintah shell/admin.
-                                    </div>
+                    <!-- 6. APPEARANCE / THEME -->
+                    <div id="theme-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="appearance theme dark light accent color">
+                            <div class="ag-section-title">Theme Presets</div>
+                            <div class="theme-grid" id="theme-grid"></div>
+                            <div class="theme-custom">
+                                <div class="theme-custom-title" data-i18n="theme_custom_title">Custom Colors</div>
+                                <div class="color-row">
+                                    <label for="theme-bg" data-i18n="theme_bg_label">Surface Background</label>
+                                    <span class="color-hex" id="theme-bg-hex"></span>
+                                    <input type="color" id="theme-bg">
                                 </div>
-                                <label class="shiro-switch" title="Aktifkan/Nonaktifkan Agent PC">
-                                    <input type="checkbox" id="agent-enabled-toggle" checked>
-                                    <span class="shiro-slider"></span>
-                                </label>
-                            </div>
-                            <div class="form-field">
-                                <label for="agent-approval-mode">Kebijakan Persetujuan</label>
-                                <select id="agent-approval-mode" class="form-select">
-                                    <option value="ask">Minta Persetujuan (Konfirmasi sebelum ubah file / jalankan perintah)</option>
-                                    <option value="auto_safe">Otomatis File &amp; Perintah Aman (Tetap konfirmasi Hapus &amp; Admin UAC)</option>
-                                    <option value="auto_all">Otonom Penuh (Jalankan seluruh rencana otomatis tanpa jeda)</option>
-                                </select>
-                            </div>
-                            <div class="settings-toggle-card">
-                                <div class="settings-toggle-info">
-                                    <div class="settings-toggle-title">
-                                        <i class="ph ph-shield-warning"></i>
-                                        <span>Pre-Otorisasi Administrator (Windows UAC / RunAs)</span>
-                                    </div>
-                                    <div class="settings-toggle-desc">
-                                        Jika digabung dengan mode <strong>Otonom Penuh</strong>, perintah Administrator dieksekusi tanpa konfirmasi per langkah. Perintah destruktif katastropik tetap diblokir.
-                                    </div>
+                                <div class="color-row">
+                                    <label for="theme-fg" data-i18n="theme_fg_label">Primary Text</label>
+                                    <span class="color-hex" id="theme-fg-hex"></span>
+                                    <input type="color" id="theme-fg">
                                 </div>
-                                <label class="shiro-switch" title="Pre-Otorisasi Akses Administrator">
-                                    <input type="checkbox" id="agent-allow-admin-toggle">
-                                    <span class="shiro-slider"></span>
-                                </label>
+                                <div class="color-row">
+                                    <label for="theme-accent" data-i18n="theme_accent_label">Accent Color</label>
+                                    <span class="color-hex" id="theme-accent-hex"></span>
+                                    <input type="color" id="theme-accent">
+                                </div>
+                                <div class="theme-contrast" id="theme-contrast"></div>
                             </div>
-                            <div class="form-field">
-                                <label for="agent-workspace-input">Folder Workspace Utama</label>
-                                <input type="text" id="agent-workspace-input" placeholder="Kosongkan untuk folder kerja server saat ini">
-                                <span class="field-help">Membatasi akses baca/tulis berkas di dalam direktori workspace ini.</span>
-                            </div>
-                            <div class="form-field">
-                                <label for="agent-max-steps-input">Maksimal Langkah per Tugas (1 - 25)</label>
-                                <input type="number" id="agent-max-steps-input" min="1" max="25" value="12">
-                            </div>
-                            <button type="button" onclick="saveAgentSettings()" class="btn-primary">
-                                <i class="ph ph-floppy-disk"></i> <span>Simpan Pengaturan Agent</span>
-                            </button>
+                            <button type="button" id="theme-reset" class="btn-secondary btn-block">Reset to Default Theme</button>
                         </div>
                     </div>
-                </div>
 
-                <!-- Tab API -->
-                <div id="api-tab" class="tab-content">
-                    <div class="model-card">
-                        <div class="settings-panel">
-                            <div class="settings-panel-head">
-                                <span class="settings-panel-title"><i class="ph ph-key"></i> <span data-i18n="api_key_title">Kunci autentikasi (API Key)</span></span>
-                            </div>
+                    <!-- 7. LEGACY ENDPOINTS (Hidden unless enabled in Application) -->
+                    <div id="api-tab" class="tab-content">
+                        <div class="ag-section-block">
+                            <div class="ag-section-title">Local Gateway API Key</div>
                             <div class="form-field">
-                                <label for="active-api-key-input" data-i18n="active_key_label">Kunci aktif</label>
                                 <div class="key-row">
-                                    <input type="text" id="active-api-key-input" readonly value="Memuat key...">
-                                    <button type="button" class="btn-secondary" onclick="copyApiKey()" title="Salin API key" aria-label="Salin API key">
-                                        <i class="ph ph-copy"></i> <span data-i18n="copy_btn">Salin</span>
-                                    </button>
+                                    <input type="text" id="active-api-key-input" readonly value="Loading...">
+                                    <button type="button" class="btn-secondary btn-sm" onclick="copyApiKey()">Copy</button>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="regenerateApiKey()" id="btn-regen-key">Regenerate</button>
                                 </div>
-                                <span class="field-help" data-i18n="api_key_help">Sertakan pada header <code>Authorization: Bearer &lt;KEY&gt;</code> atau <code>X-API-Key: &lt;KEY&gt;</code> untuk seluruh endpoint di bawah.</span>
                             </div>
-
-                            <button type="button" onclick="regenerateApiKey()" class="btn-secondary btn-block" id="btn-regen-key">
-                                <i class="ph ph-arrows-clockwise"></i> <span data-i18n="regen_api_key">Buat ulang API key</span>
-                            </button>
-                        </div>
-
-                        <div class="endpoint-list">
-                            <div class="endpoint-item">
-                                <div class="endpoint-head">
-                                    <div class="endpoint-route-group">
-                                        <span class="endpoint-method-badge">V1</span>
-                                        <span class="endpoint-name" data-i18n="ep_v1_name">Persona Bahasa Indonesia</span>
-                                    </div>
-                                    <button type="button" class="btn-secondary btn-sm" onclick="copyEndpointUrl('/v1')">
-                                        <i class="ph ph-copy"></i> <span data-i18n="copy_url_btn">Salin URL</span>
-                                    </button>
-                                </div>
-                                <div class="endpoint-url" id="endpoint-v1-url">/v1</div>
-                                <div class="endpoint-desc" data-i18n="ep_v1_desc">Persona Shiro berbahasa Indonesia penuh. Siap dihubungkan ke integrasi WhatsApp, Telegram, atau klien eksternal.</div>
-                            </div>
-                            <div class="endpoint-item">
-                                <div class="endpoint-head">
-                                    <div class="endpoint-route-group">
-                                        <span class="endpoint-method-badge">V2</span>
-                                        <span class="endpoint-name" data-i18n="ep_v2_name">VTuber &amp; VoiceVox</span>
-                                    </div>
-                                    <button type="button" class="btn-secondary btn-sm" onclick="copyEndpointUrl('/v2')">
-                                        <i class="ph ph-copy"></i> <span data-i18n="copy_url_btn">Salin URL</span>
-                                    </button>
-                                </div>
-                                <div class="endpoint-url" id="endpoint-v2-url">/v2</div>
-                                <div class="endpoint-desc" data-i18n="ep_v2_desc">Keluaran bahasa Jepang terformat [Tag] "..." khusus sintesis suara VoiceVox dan pipeline VTuber.</div>
-                            </div>
-                            <div class="endpoint-item">
-                                <div class="endpoint-head">
-                                    <div class="endpoint-route-group">
-                                        <span class="endpoint-method-badge">V3</span>
-                                        <span class="endpoint-name" data-i18n="ep_v3_name">System Prompt Kustom</span>
-                                    </div>
-                                    <button type="button" class="btn-secondary btn-sm" onclick="copyEndpointUrl('/v3')">
-                                        <i class="ph ph-copy"></i> <span data-i18n="copy_url_btn">Salin URL</span>
-                                    </button>
-                                </div>
-                                <div class="endpoint-url" id="endpoint-v3-url">/v3</div>
-                                <div class="endpoint-desc" data-i18n="ep_v3_desc">Mengikuti instruksi sistem dari klien sepenuhnya tanpa batasan persona bawaan. Cocok untuk otomasi kode dan riset.</div>
+                            <div class="endpoint-list">
+                                <div class="endpoint-item"><div class="endpoint-url" id="endpoint-v1-url">/v1</div></div>
+                                <div class="endpoint-item"><div class="endpoint-url" id="endpoint-v2-url">/v2</div></div>
+                                <div class="endpoint-item"><div class="endpoint-url" id="endpoint-v3-url">/v3</div></div>
                             </div>
                         </div>
                     </div>
-                </div>
-
-                <!-- Tab Tema -->
-                <div id="theme-tab" class="tab-content">
-                    <div class="theme-section-label" data-i18n="theme_presets_label">Preset skema warna</div>
-                    <div class="theme-grid" id="theme-grid"></div>
-
-                    <div class="theme-custom">
-                        <div class="theme-custom-title" data-i18n="theme_custom_title">Penyesuaian warna kustom</div>
-                        <div class="color-row">
-                            <label for="theme-bg" data-i18n="theme_bg_label">Permukaan latar</label>
-                            <span class="color-hex" id="theme-bg-hex"></span>
-                            <input type="color" id="theme-bg">
-                        </div>
-                        <div class="color-row">
-                            <label for="theme-fg" data-i18n="theme_fg_label">Teks utama</label>
-                            <span class="color-hex" id="theme-fg-hex"></span>
-                            <input type="color" id="theme-fg">
-                        </div>
-                        <div class="color-row">
-                            <label for="theme-accent" data-i18n="theme_accent_label">Aksen fokus &amp; tautan</label>
-                            <span class="color-hex" id="theme-accent-hex"></span>
-                            <input type="color" id="theme-accent">
-                        </div>
-                        <div class="theme-contrast" id="theme-contrast"></div>
-                    </div>
-
-                    <button type="button" id="theme-reset" class="btn-secondary btn-block">
-                        <i class="ph ph-arrow-counter-clockwise"></i> <span data-i18n="theme_reset_btn">Kembalikan ke tema bawaan</span>
-                    </button>
                 </div>
             </div>
         </div>
@@ -991,6 +1146,6 @@
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
-    <script src="/static/script.js?v=3.15.0"></script>
+    <script src="/static/script.js?v=4.0.0"></script>
 </body>
 </html>

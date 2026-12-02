@@ -158,8 +158,20 @@ def chat():
         
     try:
         data = request.json or {}
-        # Murni teks yang diketik pengguna
+        # Murni teks yang diketik pengguna + resolusi @mentions & /skills
         user_message = data.get('message', '').strip()
+        req_mentions = data.get('mentions') if isinstance(data.get('mentions'), list) else []
+        req_skills = data.get('skills') if isinstance(data.get('skills'), list) else []
+        try:
+            from shiro.agent.workspace_index import resolve_at_mentions_context
+            from shiro.agent.skills_loader import resolve_skills_context
+            mentions_ctx = resolve_at_mentions_context(req_mentions, user_message)
+            skills_ctx = resolve_skills_context(req_skills, user_message)
+            extra_blocks = [b for b in (skills_ctx, mentions_ctx) if b and b.strip()]
+            if extra_blocks:
+                user_message = (user_message + "\n\n" + "\n\n".join(extra_blocks)).strip()
+        except Exception as e_ctx:
+            print(f"[Chat] Context resolution warning: {e_ctx}")
         image_base64 = data.get('image', None)
         images_list = data.get('images') if isinstance(data.get('images'), list) else None
         document_text = data.get('document_text', None)
@@ -216,10 +228,10 @@ def chat():
                 reply = f"[Agent PC] Mode Agen Otonom PC Lokal: `{'AKTIF' if st['enabled'] else 'NONAKTIF'}`."
             else:
                 st = get_agent_status()
-                env_lbl = "PC Lokal (Aktif)" if st["is_local_pc"] else "Google Colab (Dinonaktifkan otomatis)"
+                env_lbl = "Lokal Desktop (Aktif)" if st["is_local_pc"] else "Remote Server"
                 reply = (
                     f"[Agent PC] Lingkungan: {env_lbl} • Status: {'AKTIF' if st['effective_enabled'] else 'NONAKTIF'} "
-                    f"• Mode: `{st['approval_mode']}` • Admin UAC Pre-Auth: `{'YA' if st['allow_admin'] else 'TIDAK'}` "
+                    f"• Mode: `{st.get('security_mode', st['approval_mode'])}` • Admin UAC Pre-Auth: `{'YA' if st['allow_admin'] else 'TIDAK'}` "
                     f"• Workspace: `{st['effective_workspace']}`"
                 )
             return jsonify({"reply": reply, "system_command": True, "agent_status": st})
@@ -397,9 +409,10 @@ def chat():
                     _ensure_lyra_tier_loaded()
                 if agent_route.get("route"):
                     from shiro.agent.autonomous_runner import autonomous_runner
+                    from shiro.agent.providers import get_effective_llm
                     ag_res = autonomous_runner.run_task(
                         agent_route["task"],
-                        state.llm,
+                        get_effective_llm(state.llm),
                         session_id=target_sess_id,
                     )
                     reply = ag_res.get("reply", "")
@@ -570,9 +583,10 @@ def chat():
 
                 if agent_route.get("route"):
                     from shiro.agent.autonomous_runner import autonomous_runner
+                    from shiro.agent.providers import get_effective_llm
                     active_stream_gen = autonomous_runner.run_task_stream(
                         agent_route["task"],
-                        state.llm,
+                        get_effective_llm(state.llm),
                         session_id=target_sess_id,
                     )
                     for event in active_stream_gen:

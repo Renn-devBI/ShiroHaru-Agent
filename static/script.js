@@ -2248,15 +2248,16 @@ function toggleAgThought(btn) {
 
 function buildAgentStepsHTML(steps) {
     if (!Array.isArray(steps) || !steps.length) return '';
-    return steps.map(st => {
+    return steps.map((st, idx) => {
         const statusVal = st.status || 'done';
+        const stepId = st.id || `step_${idx}`;
         let iconHTML = '<i class="ph ph-check-circle"></i>';
         if (statusVal === 'running') iconHTML = '<span class="ag-spinner-ring" aria-hidden="true"></span>';
         else if (statusVal === 'failed') iconHTML = '<i class="ph ph-x-circle"></i>';
         const titleStr = escapeHtml(st.title || '');
         const fbStr = st.feedback ? `<div class="ag-trace-step-feedback">${escapeHtml(st.feedback)}</div>` : '';
         return `
-            <div class="ag-trace-step status-${escapeHtml(statusVal)}">
+            <div class="ag-trace-step status-${escapeHtml(statusVal)}" data-step-id="${escapeHtml(stepId)}">
                 <span class="ag-trace-step-icon">${iconHTML}</span>
                 <div class="ag-trace-step-content">
                     <div class="ag-trace-step-title">${titleStr}</div>
@@ -2267,13 +2268,10 @@ function buildAgentStepsHTML(steps) {
     }).join('');
 }
 
-function renderAgentThoughtHTML(meta) {
-    if (!meta) return '';
+function _computeThoughtMetaLabels(meta) {
     const steps = Array.isArray(meta.agent_steps) ? meta.agent_steps : [];
     const thoughtText = (meta.thought_content || '').trim();
     const isRunning = Boolean(meta.is_running);
-    if (!steps.length && !thoughtText) return '';
-
     const isOpen = isRunning || Boolean(meta.force_open);
     const dur = meta.thought_duration_sec;
     let titleLabel = 'Analyzing request...';
@@ -2291,6 +2289,13 @@ function renderAgentThoughtHTML(meta) {
             titleLabel = runningStep.title + '...';
         }
     }
+    return { steps, thoughtText, isRunning, isOpen, titleLabel };
+}
+
+function renderAgentThoughtHTML(meta) {
+    if (!meta) return '';
+    const { steps, thoughtText, isRunning, isOpen, titleLabel } = _computeThoughtMetaLabels(meta);
+    if (!steps.length && !thoughtText) return '';
 
     const iconHtml = isRunning
         ? '<span class="ag-spinner-ring" aria-hidden="true"></span>'
@@ -2322,37 +2327,148 @@ function renderAgentThoughtHTML(meta) {
     `;
 }
 
+function _patchTraceStepsInPlace(stepsContainer, steps) {
+    if (!stepsContainer) return;
+    const desiredIds = new Set();
+    steps.forEach((st, idx) => {
+        const sid = String(st.id || `step_${idx}`);
+        desiredIds.add(sid);
+        const statusVal = st.status || 'done';
+        let row = Array.from(stepsContainer.children).find(el => el.dataset.stepId === sid);
+        if (!row) {
+            const holder = document.createElement('div');
+            holder.innerHTML = buildAgentStepsHTML([{ ...st, id: sid }]);
+            row = holder.firstElementChild;
+            if (row) stepsContainer.appendChild(row);
+            return;
+        }
+        const prevStatus = row.classList.contains('status-running')
+            ? 'running'
+            : (row.classList.contains('status-failed') ? 'failed' : 'done');
+        if (prevStatus !== statusVal) {
+            row.classList.remove('status-running', 'status-done', 'status-failed');
+            row.classList.add(`status-${statusVal}`);
+            const iconBox = row.querySelector('.ag-trace-step-icon');
+            if (iconBox) {
+                if (statusVal === 'running') {
+                    if (!iconBox.querySelector('.ag-spinner-ring')) {
+                        iconBox.innerHTML = '<span class="ag-spinner-ring" aria-hidden="true"></span>';
+                    }
+                } else if (statusVal === 'failed') {
+                    iconBox.innerHTML = '<i class="ph ph-x-circle"></i>';
+                } else {
+                    iconBox.innerHTML = '<i class="ph ph-check-circle"></i>';
+                }
+            }
+        }
+        const titleEl = row.querySelector('.ag-trace-step-title');
+        if (titleEl && titleEl.textContent !== (st.title || '')) {
+            titleEl.textContent = st.title || '';
+        }
+        const contentEl = row.querySelector('.ag-trace-step-content');
+        let fbEl = row.querySelector('.ag-trace-step-feedback');
+        if (st.feedback) {
+            if (!fbEl && contentEl) {
+                fbEl = document.createElement('div');
+                fbEl.className = 'ag-trace-step-feedback';
+                contentEl.appendChild(fbEl);
+            }
+            if (fbEl && fbEl.textContent !== st.feedback) {
+                fbEl.textContent = st.feedback;
+            }
+        } else if (fbEl) {
+            fbEl.remove();
+        }
+    });
+    Array.from(stepsContainer.children).forEach(child => {
+        if (!desiredIds.has(child.dataset.stepId)) {
+            child.remove();
+        }
+    });
+}
+
 function syncAgThoughtInMsg(msgEl, meta) {
     if (!msgEl || !meta) return;
     const container = msgEl.querySelector('.bubble-container');
     if (!container) return;
     const existing = container.querySelector('.ag-thought-block');
-    const prevUserToggled = existing ? existing.dataset.userToggled === 'true' : false;
-    const prevWasOpen = existing ? existing.classList.contains('is-open') : false;
+    const { steps, thoughtText, isRunning, isOpen, titleLabel } = _computeThoughtMetaLabels(meta);
 
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = renderAgentThoughtHTML(meta);
-    const nextBlock = wrapper.firstElementChild;
-    if (!nextBlock) {
+    if (!steps.length && !thoughtText) {
         if (existing) existing.remove();
         return;
     }
 
-    if (prevUserToggled) {
-        nextBlock.dataset.userToggled = 'true';
-        if (prevWasOpen) nextBlock.classList.add('is-open');
-        else nextBlock.classList.remove('is-open');
-    }
-
-    const rBox = nextBlock.querySelector('.ag-thought-reasoning-text');
-    if (existing) {
-        existing.replaceWith(nextBlock);
-    } else {
+    // Mount awal jika belum ada di DOM
+    if (!existing) {
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = renderAgentThoughtHTML(meta);
+        const nextBlock = wrapper.firstElementChild;
+        if (!nextBlock) return;
         const bubble = container.querySelector('.bubble');
         if (bubble) container.insertBefore(nextBlock, bubble);
         else container.prepend(nextBlock);
+        const rBoxNew = nextBlock.querySelector('.ag-thought-reasoning-text');
+        if (rBoxNew) rBoxNew.scrollTop = rBoxNew.scrollHeight;
+        return;
     }
-    if (rBox) rBox.scrollTop = rBox.scrollHeight;
+
+    // In-place DOM patching agar animasi .ag-spinner-ring berjalan mulus 60fps tanpa reset
+    const prevUserToggled = existing.dataset.userToggled === 'true';
+    if (!prevUserToggled) {
+        existing.classList.toggle('is-open', isOpen);
+    }
+    existing.classList.toggle('is-running', isRunning);
+    existing.classList.toggle('is-done', !isRunning);
+
+    const pill = existing.querySelector('.ag-thought-pill');
+    if (pill) {
+        const hasSpinner = Boolean(pill.querySelector('.ag-spinner-ring'));
+        const curIcon = pill.querySelector('.ag-spinner-ring, i:not(.ag-thought-caret)');
+        if (isRunning && !hasSpinner) {
+            const sp = document.createElement('span');
+            sp.className = 'ag-spinner-ring';
+            sp.setAttribute('aria-hidden', 'true');
+            if (curIcon) curIcon.replaceWith(sp);
+            else pill.prepend(sp);
+        } else if (!isRunning && hasSpinner) {
+            const ic = document.createElement('i');
+            ic.className = 'ph ph-sparkle';
+            if (curIcon) curIcon.replaceWith(ic);
+        }
+        const titleEl = pill.querySelector('.ag-thought-title');
+        if (titleEl && titleEl.textContent !== titleLabel) {
+            titleEl.textContent = titleLabel;
+        }
+    }
+
+    const bodyEl = existing.querySelector('.ag-thought-body');
+    if (bodyEl) {
+        let stepsBox = bodyEl.querySelector('.ag-trace-steps');
+        if (!stepsBox) {
+            stepsBox = document.createElement('div');
+            stepsBox.className = 'ag-trace-steps';
+            bodyEl.prepend(stepsBox);
+        }
+        _patchTraceStepsInPlace(stepsBox, steps);
+
+        let rWrap = bodyEl.querySelector('.ag-thought-reasoning');
+        if (thoughtText) {
+            if (!rWrap) {
+                rWrap = document.createElement('div');
+                rWrap.className = 'ag-thought-reasoning';
+                rWrap.innerHTML = `<div class="ag-thought-reasoning-label">AGENT ANALYSIS · EN</div><div class="ag-thought-reasoning-text"></div>`;
+                bodyEl.appendChild(rWrap);
+            }
+            const rBox = rWrap.querySelector('.ag-thought-reasoning-text');
+            if (rBox) {
+                if (rBox.textContent !== thoughtText) rBox.textContent = thoughtText;
+                rBox.scrollTop = rBox.scrollHeight;
+            }
+        } else if (rWrap) {
+            rWrap.remove();
+        }
+    }
 }
 
 function renderArtifactsHTML(artifacts) {
@@ -3283,6 +3399,20 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
     const sendingVideos = overridePayload
         ? [...(overridePayload.videos || [])]
         : [...attachedVideos];
+    const sendingMentions = overridePayload
+        ? [...(overridePayload.mentions || [])]
+        : (typeof activeAtMentions !== 'undefined' ? [...activeAtMentions] : []);
+    const sendingSkills = overridePayload
+        ? [...(overridePayload.skills || [])]
+        : (typeof activeSlashSkills !== 'undefined' ? [...activeSlashSkills] : []);
+
+    if (!overridePayload && (message.toLowerCase() === '/turbo' || message.toLowerCase() === '/default')) {
+        const targetMode = message.toLowerCase() === '/turbo' ? 'auto_all' : 'ask';
+        if (userInput) { userInput.value = ''; adjustInputHeight(); }
+        if (typeof closeComposerAutocomplete === 'function') closeComposerAutocomplete();
+        if (typeof setQuickSecurityMode === 'function') setQuickSecurityMode(targetMode);
+        return;
+    }
 
     if ((!message && !sendingImages.length && !sendingDocs.length && !sendingVideos.length) || isSessionActivelyRunningLocally(targetSessionId)) return;
 
@@ -3351,6 +3481,7 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         clearAttachedImage();
         clearAttachedDocument();
         clearAttachedVideo();
+        if (typeof clearComposerContextChips === 'function') clearComposerContextChips();
     }
     if (isMounted()) updateComposerSendButton();
     
@@ -3418,6 +3549,12 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
             session_id: targetSessionId,
             stream: true 
         };
+        if (sendingMentions && sendingMentions.length) {
+            payload.mentions = sendingMentions;
+        }
+        if (sendingSkills && sendingSkills.length) {
+            payload.skills = sendingSkills;
+        }
         if (isLyraActive && activeLyraTier) {
             payload.lyra_tier = activeLyraTier;
         }
@@ -5570,7 +5707,20 @@ function adjustInputHeight() {
 }
 
 userInput.addEventListener('keydown', (e) => {
+    if (typeof handleComposerAutocompleteKeydown === 'function' && handleComposerAutocompleteKeydown(e)) {
+        return;
+    }
+    const useCtrlEnter = (typeof sendKeyBehavior !== 'undefined' && sendKeyBehavior === 'ctrl_enter');
     if (e.key === 'Enter') {
+        if (useCtrlEnter) {
+            if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                sendMessage();
+            } else {
+                setTimeout(adjustInputHeight, 0);
+            }
+            return;
+        }
         if (e.shiftKey) {
             setTimeout(adjustInputHeight, 0);
             return;
@@ -5583,6 +5733,9 @@ userInput.addEventListener('keydown', (e) => {
 userInput.addEventListener('input', () => {
     adjustInputHeight();
     updateComposerSendButton();
+    if (typeof checkComposerAutocompleteTrigger === 'function') {
+        checkComposerAutocompleteTrigger();
+    }
     clearTimeout(triggerTimer);
     startTriggerTimer();
 });
@@ -5600,24 +5753,53 @@ const settingsModal = document.getElementById('settings-modal');
 const settingsBtn = document.getElementById('settings-btn');
 const closeSettingsBtn = document.getElementById('close-settings');
 
+const SETTINGS_TAB_META = {
+    general: { title: 'General', sub: 'Configure agent execution, permissions, and input behavior.' },
+    application: { title: 'Application', sub: 'Enable or disable optional workspace panels, language, and notifications.' },
+    theme: { title: 'Appearance', sub: 'Customize interface color scheme and theme presets.' },
+    model: { title: 'Models & API Keys', sub: 'Configure Sandbase AI, Google AI Studio (Gemini), and ShiroHaru-KEY.' },
+    skills: { title: 'Skills & Rules', sub: 'Inspect discovered global and project /skills and workspace rules.' },
+    account: { title: 'Account & Sync', sub: 'Sign in with Google to bind your chat sessions and registered projects.' },
+    api: { title: 'Server Endpoints', sub: 'Local OpenAI-compatible REST gateway configuration.' }
+};
+
+function switchSettingsTab(tabName) {
+    let tab = (tabName || 'general').trim();
+    if (tab === 'agent' || tab === 'permissions') tab = 'general';
+    if (tab === 'user' || tab === 'ai') tab = 'account';
+    if (tab === 'privacy') tab = 'application';
+    const targetBtn = document.querySelector(`#settings-modal .tab-btn[data-tab="${tab}"]`);
+    const targetPanel = document.getElementById(`${tab}-tab`);
+    if (targetBtn && targetPanel) {
+        document.querySelectorAll('#settings-modal .tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('#settings-modal .tab-content').forEach(c => c.classList.remove('active'));
+        targetBtn.classList.add('active');
+        targetPanel.classList.add('active');
+        const meta = SETTINGS_TAB_META[tab] || { title: tab, sub: '' };
+        const titleEl = document.getElementById('settings-title');
+        const subEl = document.getElementById('settings-pane-subtitle');
+        if (titleEl) titleEl.textContent = meta.title;
+        if (subEl) subEl.textContent = meta.sub;
+        if (tab === 'api') loadApiKey();
+        if (tab === 'skills' && typeof loadSkillsList === 'function') loadSkillsList();
+        if (tab === 'model' && typeof loadProviderSettings === 'function') loadProviderSettings();
+        if (tab === 'account' && typeof loadAuthSession === 'function') loadAuthSession();
+    }
+}
+
 function openSettings(defaultTab) {
     settingsModal.classList.remove('hidden');
-    if (typeof defaultTab === 'string' && defaultTab) {
-        const targetBtn = document.querySelector(`#settings-modal .tab-btn[data-tab="${defaultTab}"]`);
-        const targetPanel = document.getElementById(`${defaultTab}-tab`);
-        if (targetBtn && targetPanel) {
-            document.querySelectorAll('#settings-modal .tab-btn').forEach(b => b.classList.remove('active'));
-            document.querySelectorAll('#settings-modal .tab-content').forEach(c => c.classList.remove('active'));
-            targetBtn.classList.add('active');
-            targetPanel.classList.add('active');
-            if (defaultTab === 'api') loadApiKey();
-        }
-    }
+    switchSettingsTab(typeof defaultTab === 'string' && defaultTab ? defaultTab : 'general');
     loadProfiles();
     loadModels();
     loadPrivacySettings();
     loadMoeSettings();
     loadAgentSettings();
+    if (typeof loadProviderSettings === 'function') loadProviderSettings();
+    if (typeof loadAuthSession === 'function') loadAuthSession();
+    if (typeof loadProjectsList === 'function') loadProjectsList();
+    if (typeof loadSkillsList === 'function') loadSkillsList();
+    if (typeof syncOptionalFeatureTogglesUI === 'function') syncOptionalFeatureTogglesUI();
     setTimeout(() => {
         initModalTabsScroll();
     }, 40);
@@ -5715,17 +5897,9 @@ async function saveProfile(type) {
 
 document.querySelectorAll('#settings-modal .tab-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
-        const tab = e.target.closest('.tab-btn').dataset.tab;
-        
-        document.querySelectorAll('#settings-modal .tab-btn').forEach(b => b.classList.remove('active'));
-        e.target.closest('.tab-btn').classList.add('active');
-        
-        document.querySelectorAll('#settings-modal .tab-content').forEach(c => c.classList.remove('active'));
-        document.getElementById(`${tab}-tab`).classList.add('active');
-
-        if (tab === 'api') {
-            loadApiKey();
-        }
+        const clickedBtn = e.target.closest('.tab-btn');
+        if (!clickedBtn || !clickedBtn.dataset.tab) return;
+        switchSettingsTab(clickedBtn.dataset.tab);
     });
 });
 
@@ -7540,11 +7714,11 @@ async function loadAgentSettings() {
         if (banner && bannerText) {
             if (data.is_local_pc) {
                 banner.classList.remove('is-colab');
-                const adminTxt = data.is_os_admin ? 'Hak OS: Administrator' : 'Hak OS: User Standar (UAC On-Demand)';
-                bannerText.textContent = `PC Lokal (${data.os_name || 'PC'}) • ${adminTxt} • Status: ${data.effective_enabled ? 'AKTIF' : 'NONAKTIF'}`;
+                const adminTxt = data.is_os_admin ? 'Administrator (Elevated)' : 'Standard User (UAC On-Demand)';
+                bannerText.textContent = `Desktop Runtime (${data.os_name || 'Windows'}) • ${adminTxt} • Status: ${data.effective_enabled ? 'ACTIVE' : 'DISABLED'}`;
             } else {
                 banner.classList.add('is-colab');
-                bannerText.textContent = 'Lingkungan Google Colab terdeteksi: Mode Agent PC Lokal otomatis dinonaktifkan (hanya aktif di PC lokal).';
+                bannerText.textContent = 'Remote cloud sandbox detected: local disk execution tools are sandboxed.';
             }
         }
 
@@ -7559,6 +7733,9 @@ async function loadAgentSettings() {
         if (adminEl) adminEl.checked = Boolean(data.allow_admin);
         if (wsEl) wsEl.value = data.workspace_root || '';
         if (stepsEl && data.max_steps) stepsEl.value = data.max_steps;
+        if (typeof syncQuickSecurityPillUI === 'function') {
+            syncQuickSecurityPillUI(data.approval_mode || 'ask');
+        }
     } catch (e) {
         console.error('Error loading Local Agent settings:', e);
     }
@@ -7844,3 +8021,746 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
         status.textContent = t('status_ready');
     }
 }
+
+
+// ============================================================================
+// ShiroHaru Native Desktop & Antigravity Workspace Controller
+// Optional Feature Flags, @ Mentions, / Global Skills, Google Auth & 3 API Keys
+// ============================================================================
+
+const DEFAULT_FEATURE_FLAGS = {
+    showMemoryBase: false,
+    showPipelineInspector: false,
+    showCameraButton: false,
+    showLegacyBotEndpoints: false,
+    enableRoleplay: false,
+    enableTrainingLogging: false
+};
+
+let uiFeatureFlags = { ...DEFAULT_FEATURE_FLAGS };
+let sendKeyBehavior = localStorage.getItem('shiro_send_key') || 'enter';
+let queuedBehavior = localStorage.getItem('shiro_queued_mode') || 'queue';
+let currentInterfaceLayout = localStorage.getItem('shiro_interface_layout') || 'engineering';
+let currentApprovalMode = 'ask';
+
+let activeAtMentions = [];
+let activeSlashSkills = [];
+let cachedSkillsList = [];
+let acMenuItems = [];
+let acActiveIdx = 0;
+let acActiveTrigger = null; // { type: '@' | '/', startIdx: number, query: string }
+
+function loadFeatureFlags() {
+    try {
+        const raw = localStorage.getItem('shiro_ui_feature_flags');
+        if (raw) {
+            uiFeatureFlags = { ...DEFAULT_FEATURE_FLAGS, ...JSON.parse(raw) };
+        }
+    } catch (_) {
+        uiFeatureFlags = { ...DEFAULT_FEATURE_FLAGS };
+    }
+    applyFeatureFlagsToDOM();
+}
+
+function applyFeatureFlagsToDOM() {
+    document.querySelectorAll('[data-feature-flag]').forEach(el => {
+        const key = el.getAttribute('data-feature-flag');
+        const isEnabled = Boolean(uiFeatureFlags[key]);
+        el.classList.toggle('hidden', !isEnabled);
+    });
+    if (typeof updateRoleplayModeUI === 'function') {
+        updateRoleplayModeUI(Boolean(uiFeatureFlags.enableRoleplay));
+    }
+    if (typeof updateTrainingBannerUI === 'function') {
+        updateTrainingBannerUI(Boolean(uiFeatureFlags.enableTrainingLogging));
+    }
+    syncOptionalFeatureTogglesUI();
+}
+
+function syncOptionalFeatureTogglesUI() {
+    const map = {
+        'flag-show-memory-base': 'showMemoryBase',
+        'flag-show-pipeline': 'showPipelineInspector',
+        'flag-show-camera': 'showCameraButton',
+        'flag-show-legacy-api': 'showLegacyBotEndpoints'
+    };
+    Object.entries(map).forEach(([elId, flagKey]) => {
+        const el = document.getElementById(elId);
+        if (el) el.checked = Boolean(uiFeatureFlags[flagKey]);
+    });
+}
+
+function toggleOptionalFeature(flagKey, enabled) {
+    uiFeatureFlags[flagKey] = Boolean(enabled);
+    try {
+        localStorage.setItem('shiro_ui_feature_flags', JSON.stringify(uiFeatureFlags));
+    } catch (_) {}
+    applyFeatureFlagsToDOM();
+    showToast(`${flagKey}: ${enabled ? 'Enabled' : 'Disabled'}`);
+}
+
+function setInterfaceLayout(layout) {
+    currentInterfaceLayout = layout === 'knowledge' ? 'knowledge' : 'engineering';
+    try { localStorage.setItem('shiro_interface_layout', currentInterfaceLayout); } catch (_) {}
+    document.querySelectorAll('.ag-layout-card').forEach(card => {
+        card.classList.toggle('active', card.dataset.layout === currentInterfaceLayout);
+    });
+    document.body.classList.toggle('layout-knowledge', currentInterfaceLayout === 'knowledge');
+}
+
+function setQueuedBehavior(mode) {
+    queuedBehavior = mode === 'immediate' ? 'immediate' : 'queue';
+    try { localStorage.setItem('shiro_queued_mode', queuedBehavior); } catch (_) {}
+    document.querySelectorAll('#queued-mode-ctrl .ag-seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.val === queuedBehavior);
+    });
+}
+
+function setSendKeyBehavior(mode) {
+    sendKeyBehavior = mode === 'ctrl_enter' ? 'ctrl_enter' : 'enter';
+    try { localStorage.setItem('shiro_send_key', sendKeyBehavior); } catch (_) {}
+    document.querySelectorAll('#send-key-ctrl .ag-seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.val === sendKeyBehavior);
+    });
+}
+
+function filterSettingsSearch(query) {
+    const q = String(query || '').trim().toLowerCase();
+    document.querySelectorAll('#settings-modal .ag-section-block').forEach(sec => {
+        if (!q) {
+            sec.style.display = '';
+            return;
+        }
+        const terms = (sec.dataset.searchTerms || '').toLowerCase() + ' ' + sec.textContent.toLowerCase();
+        sec.style.display = terms.includes(q) ? '' : 'none';
+    });
+}
+
+function syncQuickSecurityPillUI(mode) {
+    currentApprovalMode = mode || 'ask';
+    const pill = document.getElementById('composer-security-pill');
+    const icon = document.getElementById('composer-security-icon');
+    const lbl = document.getElementById('composer-security-label');
+    const isTurbo = currentApprovalMode === 'auto_all';
+    if (pill) pill.classList.toggle('is-turbo', isTurbo);
+    if (icon) icon.className = isTurbo ? 'ph ph-lightning' : 'ph ph-shield-check';
+    if (lbl) lbl.textContent = isTurbo ? 'Turbo' : (currentApprovalMode === 'auto_safe' ? 'Balanced' : 'Default');
+}
+
+async function setQuickSecurityMode(mode) {
+    try {
+        const res = await fetch('/api/agent/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ approval_mode: mode })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            syncQuickSecurityPillUI(data.approval_mode);
+            const modeSel = document.getElementById('agent-approval-mode');
+            if (modeSel) modeSel.value = data.approval_mode;
+            showToast(`Security mode: ${data.approval_mode === 'auto_all' ? 'Turbo (Autonomous)' : 'Default (Confirmation)'}`);
+        }
+    } catch (e) {
+        console.warn('Security mode update error:', e);
+    }
+}
+
+function toggleQuickSecurityMode() {
+    const next = currentApprovalMode === 'auto_all' ? 'ask' : 'auto_all';
+    setQuickSecurityMode(next);
+}
+
+// --- @ Workspace Mentions & / Global Skills Autocomplete ---
+function renderComposerContextChips() {
+    const box = document.getElementById('composer-context-chips');
+    if (!box) return;
+    if (!activeAtMentions.length && !activeSlashSkills.length) {
+        box.innerHTML = '';
+        box.classList.add('hidden');
+        return;
+    }
+    box.classList.remove('hidden');
+    const skillHTML = activeSlashSkills.map((s, idx) => `
+        <span class="ctx-chip is-skill">
+            <i class="ph ph-terminal"></i>
+            <span>/${escapeHtml(s)}</span>
+            <button type="button" onclick="removeContextChip('skill', ${idx})" aria-label="Remove"><i class="ph ph-x"></i></button>
+        </span>
+    `).join('');
+    const atHTML = activeAtMentions.map((m, idx) => `
+        <span class="ctx-chip is-file">
+            <i class="ph ph-at"></i>
+            <span>${escapeHtml(m)}</span>
+            <button type="button" onclick="removeContextChip('mention', ${idx})" aria-label="Remove"><i class="ph ph-x"></i></button>
+        </span>
+    `).join('');
+    box.innerHTML = skillHTML + atHTML;
+}
+
+function removeContextChip(kind, idx) {
+    if (kind === 'skill') activeSlashSkills.splice(idx, 1);
+    else activeAtMentions.splice(idx, 1);
+    renderComposerContextChips();
+}
+
+function clearComposerContextChips() {
+    activeAtMentions = [];
+    activeSlashSkills = [];
+    renderComposerContextChips();
+}
+
+function insertTriggerChar(ch) {
+    if (!userInput) return;
+    const val = userInput.value || '';
+    const needSpace = val.length > 0 && !/\s$/.test(val);
+    userInput.value = val + (needSpace ? ' ' : '') + ch;
+    userInput.focus();
+    checkComposerAutocompleteTrigger();
+}
+
+function closeComposerAutocomplete() {
+    const menu = document.getElementById('composer-autocomplete-menu');
+    if (menu) {
+        menu.classList.add('hidden');
+        menu.innerHTML = '';
+    }
+    acActiveTrigger = null;
+    acMenuItems = [];
+    acActiveIdx = 0;
+}
+
+async function checkComposerAutocompleteTrigger() {
+    if (!userInput) return;
+    const pos = userInput.selectionStart || userInput.value.length;
+    const beforeCursor = userInput.value.slice(0, pos);
+    const match = beforeCursor.match(/(?:^|\s)([@/])([^\s]*)$/);
+    if (!match) {
+        closeComposerAutocomplete();
+        return;
+    }
+    const sym = match[1];
+    const query = match[2] || '';
+    const tokenStart = beforeCursor.length - match[0].length + (match[0].startsWith(' ') || match[0].startsWith('\n') ? 1 : 0);
+    acActiveTrigger = { type: sym, startIdx: tokenStart, endIdx: pos, query };
+
+    if (sym === '@') {
+        try {
+            const res = await fetch(`/api/workspace/index?q=${encodeURIComponent(query)}&limit=18`);
+            const data = await res.json();
+            acMenuItems = (data.items || []).map(it => ({
+                kind: 'mention',
+                value: it.tag,
+                title: it.label,
+                sub: it.description,
+                icon: it.type === 'folder' ? 'ph-folder' : (it.type === 'special' ? 'ph-cube' : 'ph-file-code')
+            }));
+            renderComposerAutocompleteMenu();
+        } catch (_) {
+            closeComposerAutocomplete();
+        }
+    } else if (sym === '/') {
+        try {
+            const res = await fetch(`/api/skills?q=${encodeURIComponent(query)}`);
+            const data = await res.json();
+            acMenuItems = (data.skills || []).slice(0, 18).map(sk => ({
+                kind: 'skill',
+                value: sk.name,
+                title: `/${sk.name}`,
+                sub: `[${sk.scope}] ${sk.description}`,
+                icon: sk.scope === 'builtin' ? 'ph-lightning' : 'ph-terminal-window'
+            }));
+            renderComposerAutocompleteMenu();
+        } catch (_) {
+            closeComposerAutocomplete();
+        }
+    }
+}
+
+function renderComposerAutocompleteMenu() {
+    const menu = document.getElementById('composer-autocomplete-menu');
+    if (!menu) return;
+    if (!acMenuItems.length) {
+        closeComposerAutocomplete();
+        return;
+    }
+    acActiveIdx = Math.max(0, Math.min(acActiveIdx, acMenuItems.length - 1));
+    menu.classList.remove('hidden');
+    menu.innerHTML = acMenuItems.map((it, idx) => `
+        <button type="button" class="ac-menu-item ${idx === acActiveIdx ? 'is-active' : ''}" data-ac-idx="${idx}">
+            <i class="ph ${it.icon}"></i>
+            <span class="ac-item-title">${escapeHtml(it.title)}</span>
+            <span class="ac-item-sub">${escapeHtml(it.sub || '')}</span>
+        </button>
+    `).join('');
+
+    menu.querySelectorAll('.ac-menu-item').forEach(btn => {
+        btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            applyComposerAutocompleteSelection(parseInt(btn.dataset.acIdx, 10));
+        });
+    });
+}
+
+function applyComposerAutocompleteSelection(idx) {
+    const item = acMenuItems[idx];
+    if (!item || !userInput || !acActiveTrigger) return;
+    const val = userInput.value;
+    const prefix = val.slice(0, acActiveTrigger.startIdx);
+    const suffix = val.slice(acActiveTrigger.endIdx);
+
+    if (item.kind === 'skill') {
+        if (item.value === 'turbo') {
+            userInput.value = (prefix + suffix).trim();
+            closeComposerAutocomplete();
+            setQuickSecurityMode('auto_all');
+            return;
+        }
+        if (item.value === 'default') {
+            userInput.value = (prefix + suffix).trim();
+            closeComposerAutocomplete();
+            setQuickSecurityMode('ask');
+            return;
+        }
+        if (!activeSlashSkills.includes(item.value)) {
+            activeSlashSkills.push(item.value);
+        }
+        userInput.value = (prefix + `/${item.value} ` + suffix).replace(/\s{2,}/g, ' ');
+    } else {
+        if (!activeAtMentions.includes(item.value)) {
+            activeAtMentions.push(item.value);
+        }
+        userInput.value = (prefix + `@${item.value} ` + suffix).replace(/\s{2,}/g, ' ');
+    }
+
+    renderComposerContextChips();
+    closeComposerAutocomplete();
+    adjustInputHeight();
+    userInput.focus();
+}
+
+function handleComposerAutocompleteKeydown(e) {
+    const menu = document.getElementById('composer-autocomplete-menu');
+    if (!menu || menu.classList.contains('hidden') || !acMenuItems.length) return false;
+    if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        acActiveIdx = (acActiveIdx + 1) % acMenuItems.length;
+        renderComposerAutocompleteMenu();
+        return true;
+    }
+    if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        acActiveIdx = (acActiveIdx - 1 + acMenuItems.length) % acMenuItems.length;
+        renderComposerAutocompleteMenu();
+        return true;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        applyComposerAutocompleteSelection(acActiveIdx);
+        return true;
+    }
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        closeComposerAutocomplete();
+        return true;
+    }
+    return false;
+}
+
+// --- Multi-Provider API Keys (Sandbase, Google AI Studio, ShiroHaru-KEY) ---
+async function loadProviderSettings() {
+    try {
+        const res = await fetch('/api/providers');
+        if (!res.ok) return;
+        const data = await res.json();
+        const activeSel = document.getElementById('active-provider-select');
+        if (activeSel && data.active_provider) activeSel.value = data.active_provider;
+
+        if (data.sandbase) {
+            const k = document.getElementById('prov-sandbase-key');
+            const u = document.getElementById('prov-sandbase-url');
+            const m = document.getElementById('prov-sandbase-model');
+            if (k && data.sandbase.api_key_masked) k.value = data.sandbase.api_key_masked;
+            if (u && data.sandbase.base_url) u.value = data.sandbase.base_url;
+            if (m && data.sandbase.model) m.value = data.sandbase.model;
+        }
+        if (data.google_studio) {
+            const k = document.getElementById('prov-google-key');
+            const m = document.getElementById('prov-google-model');
+            const cm = document.getElementById('prov-google-custom-model');
+            if (k && data.google_studio.api_key_masked) k.value = data.google_studio.api_key_masked;
+            if (m && data.google_studio.model) {
+                if (!Array.from(m.options).some(o => o.value === data.google_studio.model)) {
+                    const opt = document.createElement('option');
+                    opt.value = data.google_studio.model;
+                    opt.textContent = data.google_studio.model;
+                    m.appendChild(opt);
+                }
+                m.value = data.google_studio.model;
+            }
+            if (cm && data.google_studio.custom_model) cm.value = data.google_studio.custom_model;
+        }
+        if (data.shiroharu_key) {
+            const k = document.getElementById('prov-shiroharu-key');
+            const u = document.getElementById('prov-shiroharu-url');
+            const m = document.getElementById('prov-shiroharu-model');
+            if (k && data.shiroharu_key.api_key_masked) k.value = data.shiroharu_key.api_key_masked;
+            if (u && data.shiroharu_key.endpoint_url) u.value = data.shiroharu_key.endpoint_url;
+            if (m && data.shiroharu_key.model) m.value = data.shiroharu_key.model;
+        }
+        updateModelPillFromProvider(data);
+    } catch (e) {
+        console.warn('Error loading provider settings:', e);
+    }
+}
+
+function updateModelPillFromProvider(data) {
+    const pill = document.querySelector('.model-pill');
+    if (!pill || !data) return;
+    if (data.active_provider === 'shiroharu_key') pill.textContent = 'ShiroHaru-Lyra-Agent';
+    else if (data.active_provider === 'google_studio') {
+        const gm = (data.google_studio && (data.google_studio.custom_model || data.google_studio.model)) || 'Gemini';
+        pill.textContent = `ShiroHaru-Lyra (${gm})`;
+    } else if (data.active_provider === 'sandbase') {
+        pill.textContent = 'ShiroHaru-Lyra';
+    }
+}
+
+async function saveProviderSettings() {
+    const payload = {
+        active_provider: document.getElementById('active-provider-select')?.value || 'local',
+        sandbase: {
+            api_key: document.getElementById('prov-sandbase-key')?.value.trim() || '',
+            base_url: document.getElementById('prov-sandbase-url')?.value.trim() || 'https://api.sandbase.ai/v1',
+            model: document.getElementById('prov-sandbase-model')?.value.trim() || ''
+        },
+        google_studio: {
+            api_key: document.getElementById('prov-google-key')?.value.trim() || '',
+            model: document.getElementById('prov-google-model')?.value || 'gemini-2.5-flash',
+            custom_model: document.getElementById('prov-google-custom-model')?.value.trim() || ''
+        },
+        shiroharu_key: {
+            api_key: document.getElementById('prov-shiroharu-key')?.value.trim() || '',
+            endpoint_url: document.getElementById('prov-shiroharu-url')?.value.trim() || '',
+            model: document.getElementById('prov-shiroharu-model')?.value.trim() || 'ShiroHaru-Lyra-Agent'
+        }
+    };
+    try {
+        const res = await fetch('/api/providers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            updateModelPillFromProvider(data);
+            showToast('Konfigurasi API Key berhasil disimpan');
+        } else {
+            showToast(data.error || 'Gagal menyimpan konfigurasi provider');
+        }
+    } catch (e) {
+        showToast('Error menyimpan provider: ' + e.message);
+    }
+}
+
+async function testProvider(providerId, btnEl) {
+    const oldTxt = btnEl ? btnEl.textContent : '';
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Testing...'; }
+    let config = {};
+    if (providerId === 'sandbase') {
+        config = {
+            api_key: document.getElementById('prov-sandbase-key')?.value.trim() || '',
+            base_url: document.getElementById('prov-sandbase-url')?.value.trim() || '',
+            model: document.getElementById('prov-sandbase-model')?.value.trim() || ''
+        };
+    } else if (providerId === 'google_studio') {
+        config = {
+            api_key: document.getElementById('prov-google-key')?.value.trim() || ''
+        };
+    } else if (providerId === 'shiroharu_key') {
+        config = {
+            api_key: document.getElementById('prov-shiroharu-key')?.value.trim() || '',
+            endpoint_url: document.getElementById('prov-shiroharu-url')?.value.trim() || '',
+            model: document.getElementById('prov-shiroharu-model')?.value.trim() || ''
+        };
+    }
+    try {
+        const res = await fetch('/api/providers/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: providerId, config })
+        });
+        const data = await res.json();
+        showToast(data.success ? data.message : (data.error || 'Koneksi gagal'));
+    } catch (e) {
+        showToast('Error pengujian koneksi: ' + e.message);
+    } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldTxt; }
+    }
+}
+
+async function fetchGeminiModels() {
+    const key = document.getElementById('prov-google-key')?.value.trim() || '';
+    try {
+        const res = await fetch('/api/providers/gemini-models', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ api_key: key.includes('...') ? '' : key })
+        });
+        const data = await res.json();
+        const sel = document.getElementById('prov-google-model');
+        if (sel && Array.isArray(data.models) && data.models.length) {
+            const cur = sel.value;
+            sel.innerHTML = data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+            if (cur && data.models.includes(cur)) sel.value = cur;
+            showToast(`Memuat ${data.models.length} versi model Gemini`);
+        }
+    } catch (e) {
+        showToast('Gagal mengambil daftar model Gemini');
+    }
+}
+
+// --- Google Auth & Per-Account Sync ---
+async function loadAuthSession() {
+    try {
+        const res = await fetch('/api/auth/session');
+        if (!res.ok) return;
+        const data = await res.json();
+        const acc = data.account;
+        const cidInput = document.getElementById('google-oauth-client-id');
+        if (cidInput && data.google_client_id) cidInput.value = data.google_client_id;
+
+        const nameTxt = acc ? acc.name : 'Sign in with Google';
+        const emailTxt = acc ? (acc.email || 'Authenticated') : 'Sinkronkan sesi & project';
+        const initial = acc && acc.name ? acc.name[0].toUpperCase() : 'G';
+        const picHtml = acc && acc.picture ? `<img src="${escapeHtml(acc.picture)}" alt="${escapeHtml(nameTxt)}">` : escapeHtml(initial);
+
+        ['sidebar-account-avatar', 'settings-footer-avatar', 'auth-panel-avatar'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = picHtml;
+        });
+        ['sidebar-account-name', 'settings-footer-name'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = nameTxt;
+        });
+        ['sidebar-account-email', 'settings-footer-email'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = emailTxt;
+        });
+        const pName = document.getElementById('auth-panel-name');
+        const pEmail = document.getElementById('auth-panel-email');
+        const btnOut = document.getElementById('btn-google-logout');
+        if (pName) pName.textContent = acc ? acc.name : 'Not Signed In';
+        if (pEmail) pEmail.textContent = acc ? acc.email : 'Sign in to bind projects and sessions to your Google account';
+        if (btnOut) btnOut.classList.toggle('hidden', !acc);
+    } catch (e) {
+        console.warn('Auth session check error:', e);
+    }
+}
+
+async function startGoogleLogin() {
+    try {
+        const res = await fetch('/api/auth/google/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ open_browser: true })
+        });
+        const data = await res.json();
+        if (data.needs_client_id) {
+            showToast(data.message || 'Isi Google OAuth Client ID atau gunakan Quick Account Profile.');
+            return;
+        }
+        if (data.success && data.auth_url) {
+            if (window.shiroDesktop && typeof window.shiroDesktop.openExternal === 'function') {
+                window.shiroDesktop.openExternal(data.auth_url);
+            }
+            showToast('Lanjutkan login Google pada jendela browser yang terbuka...');
+            const poll = setInterval(async () => {
+                const sRes = await fetch('/api/auth/session');
+                const sData = await sRes.json();
+                if (sData.authenticated) {
+                    clearInterval(poll);
+                    loadAuthSession();
+                    loadProjectsList();
+                    showToast(`Selamat datang, ${sData.account.name}`);
+                }
+            }, 2000);
+            setTimeout(() => clearInterval(poll), 120000);
+        }
+    } catch (e) {
+        showToast('Gagal memulai Google login: ' + e.message);
+    }
+}
+
+async function saveGoogleOAuthConfig() {
+    const cid = document.getElementById('google-oauth-client-id')?.value.trim() || '';
+    const res = await fetch('/api/auth/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ google_client_id: cid })
+    });
+    if (res.ok) {
+        showToast('Google OAuth Client ID disimpan');
+        loadAuthSession();
+    }
+}
+
+async function saveQuickAccountProfile() {
+    const name = document.getElementById('quick-auth-name')?.value.trim() || '';
+    const email = document.getElementById('quick-auth-email')?.value.trim() || '';
+    if (!name && !email) { showToast('Isi nama atau email terlebih dahulu'); return; }
+    const res = await fetch('/api/auth/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email })
+    });
+    if (res.ok) {
+        loadAuthSession();
+        loadProjectsList();
+        showToast('Profil akun aktif diperbarui');
+    }
+}
+
+async function logoutGoogleAccount() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    loadAuthSession();
+    showToast('Akun telah keluar');
+}
+
+// --- Multi-Project Workspace Manager ---
+async function loadProjectsList() {
+    try {
+        const res = await fetch('/api/projects');
+        if (!res.ok) return;
+        const data = await res.json();
+        const projects = data.projects || [];
+        const activeId = data.active_project_id;
+        const activeProj = projects.find(p => p.id === activeId) || projects[0];
+
+        const activeNameEl = document.getElementById('active-project-name');
+        if (activeNameEl && activeProj) activeNameEl.textContent = activeProj.name;
+
+        const sidebarList = document.getElementById('sidebar-projects-list');
+        if (sidebarList) {
+            sidebarList.innerHTML = projects.map(p => `
+                <button type="button" class="sidebar-project-item ${p.id === activeId ? 'active' : ''}" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+                    <i class="ph ph-folder-simple"></i>
+                    <span class="sidebar-project-name">${escapeHtml(p.name)}</span>
+                </button>
+            `).join('');
+        }
+
+        const settingsList = document.getElementById('settings-projects-nav');
+        if (settingsList) {
+            settingsList.innerHTML = projects.map(p => `
+                <button type="button" class="ag-settings-proj-btn ${p.id === activeId ? 'active' : ''}" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+                    <i class="ph ph-folder-simple"></i>
+                    <span>${escapeHtml(p.name)}</span>
+                </button>
+            `).join('');
+        }
+    } catch (e) {
+        console.warn('Error loading projects:', e);
+    }
+}
+
+async function promptAddProject() {
+    let chosenPath = '';
+    if (window.shiroDesktop && typeof window.shiroDesktop.selectFolder === 'function') {
+        chosenPath = await window.shiroDesktop.selectFolder();
+    } else {
+        chosenPath = window.prompt('Masukkan path lengkap folder project (contoh: D:\\Projects\\MyApp):', '');
+    }
+    if (!chosenPath || !chosenPath.trim()) return;
+    try {
+        const res = await fetch('/api/projects/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: chosenPath.trim() })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            loadProjectsList();
+            loadAgentSettings();
+            showToast(`Project aktif: ${data.active_project.name}`);
+        } else {
+            showToast(data.error || 'Gagal membuka folder project');
+        }
+    } catch (e) {
+        showToast('Error membuka project: ' + e.message);
+    }
+}
+
+async function browseAgentWorkspace() {
+    if (window.shiroDesktop && typeof window.shiroDesktop.selectFolder === 'function') {
+        const picked = await window.shiroDesktop.selectFolder();
+        if (picked) {
+            const wsInput = document.getElementById('agent-workspace-input');
+            if (wsInput) wsInput.value = picked;
+            await fetch('/api/projects/add', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: picked })
+            });
+            loadProjectsList();
+        }
+    } else {
+        promptAddProject();
+    }
+}
+
+async function switchActiveProject(projectId) {
+    try {
+        const res = await fetch('/api/projects/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project_id: projectId })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            loadProjectsList();
+            loadAgentSettings();
+            showToast(`Berpindah ke project: ${data.active_project.name}`);
+        }
+    } catch (e) {
+        showToast('Gagal mengganti project');
+    }
+}
+
+// --- Global & Workspace Skills List ---
+async function loadSkillsList() {
+    const box = document.getElementById('settings-skills-list');
+    if (!box) return;
+    try {
+        const res = await fetch('/api/skills');
+        const data = await res.json();
+        cachedSkillsList = data.skills || [];
+        if (!cachedSkillsList.length) {
+            box.innerHTML = '<div class="ag-row-desc">Belum ada skill ditemukan di ~/.shiroharu/skills atau ~/.agents/skills.</div>';
+            return;
+        }
+        box.innerHTML = cachedSkillsList.map(sk => `
+            <div class="ag-skill-card">
+                <div class="ag-skill-head">
+                    <span class="ag-skill-name">/${escapeHtml(sk.name)}</span>
+                    <span class="ag-skill-scope">${escapeHtml(sk.scope)}</span>
+                </div>
+                <div class="ag-skill-desc">${escapeHtml(sk.description || '')}</div>
+            </div>
+        `).join('');
+    } catch (e) {
+        box.innerHTML = '<div class="ag-row-desc">Gagal memuat daftar skills.</div>';
+    }
+}
+
+// Inisialisasi Antigravity Desktop Controller saat halaman siap
+document.addEventListener('DOMContentLoaded', () => {
+    loadFeatureFlags();
+    setInterfaceLayout(currentInterfaceLayout);
+    setQueuedBehavior(queuedBehavior);
+    setSendKeyBehavior(sendKeyBehavior);
+    loadAuthSession();
+    loadProjectsList();
+    loadProviderSettings();
+    loadAgentSettings();
+});

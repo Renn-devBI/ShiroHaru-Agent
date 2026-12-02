@@ -31,6 +31,11 @@ clean_and_disable_winupdate.ps1
 # Node.js
 node_modules/
 Preview-Demo/node_modules/
+desktop/node_modules/
+desktop/dist/
+oauth_config.json
+providers_config.json
+auth_session.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

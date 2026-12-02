@@ -390,7 +390,8 @@ def _prepare_inference_payload(
     if t_start_total is None:
         t_start_total = time.perf_counter()
     nodes = []
-    llm = state.llm
+    from shiro.agent.providers import get_effective_llm
+    llm = get_effective_llm(state.llm)
     vision_chat_handler = state.vision_chat_handler
     memory = state.init_memory()
     web_reader = state.init_web_reader()

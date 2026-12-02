@@ -19,16 +19,27 @@ from shiro.agent.local_tools import get_tool_risk, is_os_admin
 DEFAULT_AGENT_SETTINGS: Dict[str, Any] = {
     "enabled": True,
     "workspace_root": "",
-    "approval_mode": "ask",   # "ask" | "auto_safe" | "auto_all"
+    "approval_mode": "ask",   # "ask" (default) | "auto_safe" | "auto_all" (turbo)
     "allow_admin": False,
     "allow_outside_workspace": False,
-    "max_steps": 12
+    "max_steps": 30
 }
 
 
 def is_local_pc() -> bool:
-    """Mengembalikan True hanya jika server berjalan di PC lokal (bukan Google Colab)."""
+    """Mengembalikan True hanya jika server berjalan di lingkungan lokal."""
     return not is_running_in_colab()
+
+
+def _normalize_approval_mode(raw_mode: str) -> str:
+    m = str(raw_mode or "ask").strip().lower()
+    if m in ("default", "ask"):
+        return "ask"
+    if m in ("turbo", "auto_all"):
+        return "auto_all"
+    if m == "auto_safe":
+        return "auto_safe"
+    return "ask"
 
 
 def _resolve_settings_path(settings_file: Optional[str] = None) -> str:
@@ -54,21 +65,28 @@ def load_agent_settings(settings_file: Optional[str] = None) -> Dict[str, Any]:
             pass
 
     cfg["enabled"] = bool(cfg.get("enabled", True))
-    mode = str(cfg.get("approval_mode", "ask")).strip().lower()
-    if mode not in ("ask", "auto_safe", "auto_all"):
-        mode = "ask"
+    mode = _normalize_approval_mode(cfg.get("approval_mode", "ask"))
     cfg["approval_mode"] = mode
+    cfg["security_mode"] = "turbo" if mode == "auto_all" else ("auto_safe" if mode == "auto_safe" else "default")
     cfg["allow_admin"] = bool(cfg.get("allow_admin", False))
     cfg["allow_outside_workspace"] = bool(cfg.get("allow_outside_workspace", False))
     try:
-        steps = int(cfg.get("max_steps", 12))
+        steps = int(cfg.get("max_steps", 30))
     except Exception:
-        steps = 12
-    cfg["max_steps"] = max(1, min(25, steps))
+        steps = 30
+    cfg["max_steps"] = max(1, min(50, steps))
 
     ws = str(cfg.get("workspace_root") or "").strip()
+    if not ws:
+        try:
+            from shiro.agent.workspace_index import get_active_project_root
+            ws_proj = get_active_project_root()
+            cfg["effective_workspace"] = ws_proj
+        except Exception:
+            cfg["effective_workspace"] = os.path.abspath(os.getcwd())
+    else:
+        cfg["effective_workspace"] = os.path.abspath(ws)
     cfg["workspace_root"] = ws
-    cfg["effective_workspace"] = os.path.abspath(ws) if ws else os.path.abspath(os.getcwd())
     return cfg
 
 
@@ -76,6 +94,8 @@ def save_agent_settings(updates: Dict[str, Any], settings_file: Optional[str] = 
     """Menyimpan pembaruan konfigurasi Local PC Agent ke JSON."""
     current = load_agent_settings(settings_file)
     if isinstance(updates, dict):
+        if "security_mode" in updates and updates["security_mode"] is not None:
+            updates["approval_mode"] = _normalize_approval_mode(updates["security_mode"])
         for k in ("enabled", "workspace_root", "approval_mode", "allow_admin", "allow_outside_workspace", "max_steps"):
             if k in updates and updates[k] is not None:
                 current[k] = updates[k]
@@ -84,13 +104,11 @@ def save_agent_settings(updates: Dict[str, Any], settings_file: Optional[str] = 
     to_save = {
         "enabled": bool(current.get("enabled", True)),
         "workspace_root": str(current.get("workspace_root") or "").strip(),
-        "approval_mode": str(current.get("approval_mode", "ask")).strip().lower(),
+        "approval_mode": _normalize_approval_mode(current.get("approval_mode", "ask")),
         "allow_admin": bool(current.get("allow_admin", False)),
         "allow_outside_workspace": bool(current.get("allow_outside_workspace", False)),
-        "max_steps": max(1, min(25, int(current.get("max_steps", 12) or 12))),
+        "max_steps": max(1, min(50, int(current.get("max_steps", 30) or 30))),
     }
-    if to_save["approval_mode"] not in ("ask", "auto_safe", "auto_all"):
-        to_save["approval_mode"] = "ask"
 
     path = _resolve_settings_path(settings_file)
     parent = os.path.dirname(path)
@@ -169,9 +187,14 @@ def parse_agent_command(text: str) -> Optional[Dict[str, Any]]:
     if m_status:
         return {"cmd": "status"}
 
-    m_mode = re.match(r'^/agent\s+mode\s+(ask|auto_safe|auto_all)\s*$', raw, flags=re.IGNORECASE)
+    m_mode = re.match(r'^/agent\s+mode\s+(default|turbo|ask|auto_safe|auto_all)\s*$', raw, flags=re.IGNORECASE)
     if m_mode:
-        return {"cmd": "mode", "value": m_mode.group(1).lower()}
+        return {"cmd": "mode", "value": _normalize_approval_mode(m_mode.group(1))}
+
+    if re.match(r'^/turbo\s*$', raw, flags=re.IGNORECASE):
+        return {"cmd": "mode", "value": "auto_all"}
+    if re.match(r'^/default\s*$', raw, flags=re.IGNORECASE):
+        return {"cmd": "mode", "value": "ask"}
 
     m_admin = re.match(r'^/agent\s+admin\s+(on|off|true|false)\s*$', raw, flags=re.IGNORECASE)
     if m_admin:

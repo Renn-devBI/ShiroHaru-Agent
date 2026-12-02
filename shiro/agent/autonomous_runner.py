@@ -378,17 +378,22 @@ class AutonomousAgentRunner:
         obs = task.get("observations", [])
         obs_block = "\n".join(f"- {o}" for o in obs[-10:]) if obs else "(belum ada aksi yang dijalankan)"
         sys_msg = (
-            "Kamu adalah Shiro dalam mode Antigravity Autonomous Local PC Agent.\n"
-            "Eksekusi rencana satu langkah tool pada satu waktu menggunakan JSON.\n"
+            "Kamu adalah ShiroHaru-Lyra-Agent dalam mode Autonomous Local PC Agent.\n"
+            "Eksekusi rencana satu langkah tool pada satu waktu menggunakan JSON, lalu verifikasi hasilnya.\n"
             f"Workspace root: {task['workspace_root']}\n"
-            f"Kebijakan Approval: {settings['approval_mode']} | Allow Admin: {settings['allow_admin']}\n\n"
+            f"Kebijakan Security Mode: {'Turbo (Otonom Penuh)' if settings['approval_mode'] == 'auto_all' else 'Default (Dengan Konfirmasi)'} | Allow Admin: {settings['allow_admin']}\n\n"
             f"{LOCAL_TOOLS_SCHEMA_PROMPT}\n\n"
             "Aturan Output JSON:\n"
             "- Untuk menjalankan tool:\n"
             '  {"thought": "alasan singkat", "step_id": 1, "action": "nama_tool", "args": {...}}\n'
-            "- Jika seluruh tujuan sudah selesai dan terverifikasi:\n"
-            '  {"thought": "ringkasan verifikasi", "action": "finish", "final_answer": "Jawaban manis dan akurat untuk Kakak dalam Bahasa Indonesia (sesuai bahasa user) yang merangkum hasil nyata yang telah dilakukan."}\n'
-            "PENTING: Jangan mengarang hasil tool; jalankan tool lalu lihat observasinya. Keluarkan HANYA JSON valid."
+            "- Untuk memperbarui daftar rencana (jika menemukan error baru/sub-langkah tambahan):\n"
+            '  {"thought": "memperbarui rencana untuk perbaikan", "action": "update_plan", "steps": [{"id": 1, "title": "...", "tool": "...", "risk": "read|write|exec|admin", "details": "...", "status": "pending"}]}\n'
+            "- Jika seluruh tujuan sudah selesai DAN lolos verifikasi (exit code 0 / tes lulus):\n"
+            '  {"thought": "ringkasan verifikasi", "action": "finish", "final_answer": "Ringkasan profesional dan akurat dalam bahasa pengguna mengenai perubahan dan hasil verifikasi nyata."}\n'
+            "ATURAN WAJIB SELF-FIXING:\n"
+            "- JANGAN memanggil `finish` jika perintah shell, syntax check, build, atau test terakhir gagal (exit code != 0 atau ada error/traceback)!\n"
+            "- Baca error observasi -> perbaiki file dengan `edit_file` / `write_file` -> jalankan verifikasi ulang terus-menerus hingga berhasil 100%.\n"
+            "- Jangan mengarang hasil tool; jalankan tool lalu lihat observasinya. Keluarkan HANYA JSON valid."
         )
         user_msg = (
             f"TUJUAN UTAMA:\n{task['user_input']}\n\n"
@@ -435,9 +440,32 @@ class AutonomousAgentRunner:
             action_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
 
             if action_name == "finish":
-                final_ans = str(parsed.get("final_answer") or thought or "Tugas selesai dilaksanakan, Kakak!")
+                final_ans = str(parsed.get("final_answer") or thought or "Tugas selesai dilaksanakan dan terverifikasi.")
                 yield from self._finalize_task_events(task, final_ans, status="completed")
                 return
+
+            if action_name == "update_plan" and isinstance(parsed.get("steps"), list):
+                new_steps = []
+                for idx, st in enumerate(parsed["steps"][:15], 1):
+                    if not isinstance(st, dict):
+                        continue
+                    t_name = str(st.get("tool") or "run_command").strip()
+                    new_steps.append({
+                        "id": int(st.get("id") or idx),
+                        "title": str(st.get("title") or f"Langkah {idx}")[:120],
+                        "tool": t_name,
+                        "risk": str(st.get("risk") or get_tool_risk(t_name)),
+                        "details": str(st.get("details") or "")[:240],
+                        "status": str(st.get("status") or "pending"),
+                    })
+                if new_steps:
+                    plan = task.get("plan") or {"goal": task["user_input"][:120], "requires_admin": False}
+                    plan["steps"] = new_steps
+                    self.task_store.update(task["task_id"], plan=plan)
+                    yield {"type": "agent_plan", "task_id": task["task_id"], "plan": plan}
+                task["observations"].append("[PLAN UPDATED] Rencana langkah kerja diperbarui.")
+                task["step_index"] = step_num
+                continue
 
             if action_name not in TOOL_RISK_LEVELS:
                 task["observations"].append(f"[ERROR] Tool '{action_name}' tidak tersedia. Gunakan hanya tool dalam skema.")
@@ -502,8 +530,10 @@ class AutonomousAgentRunner:
         api_version: str = "v1"
     ) -> Generator[Dict[str, Any], None, None]:
         """Memulai tugas Antigravity baru secara streaming SSE."""
+        from shiro.agent.providers import get_effective_llm
+        llm = get_effective_llm(llm)
         if llm is None:
-            yield {"type": "error", "error": "Model LLM belum dimuat di memori server."}
+            yield {"type": "error", "error": "Model AI atau API Key aktif belum dikonfigurasi. Atur di Settings -> Models & API Keys."}
             return
 
         settings = load_agent_settings(settings_file)
@@ -554,8 +584,10 @@ class AutonomousAgentRunner:
             yield {"type": "error", "error": f"Keputusan persetujuan tidak valid: '{decision}'."}
             return
 
+        from shiro.agent.providers import get_effective_llm
+        llm = get_effective_llm(llm)
         if llm is None:
-            yield {"type": "error", "error": "Model LLM belum dimuat di memori server."}
+            yield {"type": "error", "error": "Model AI atau API Key aktif belum dikonfigurasi. Atur di Settings -> Models & API Keys."}
             return
 
         settings = load_agent_settings(settings_file)
