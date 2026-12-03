@@ -163,8 +163,8 @@ class TestQwen38NativeMultimodal(unittest.TestCase):
              patch("shiro.models._get_gpu_vram_gb", return_value=40.0):
             llm, _ = instantiate_llama_model("model/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf")
             self.assertEqual(llm.n_ctx(), 262144)
-            # Di A100 40GB, sistem mencoba 500K F16 -> 500K Q8_0 -> 500K Q4_0 -> step-down ke 262K tanpa YaRN
-            self.assertEqual(attempted_ctx, [(500000, True), (500000, True), (500000, True), (262144, False)])
+            # Di A100 40GB, sistem langsung mencoba 500K Q8_0 -> 500K Q4_0 -> step-down ke 262K tanpa YaRN
+            self.assertEqual(attempted_ctx, [(500000, True), (500000, True), (262144, False)])
 
         attempted_ctx_16g = []
         def fake_llama_oom_16g(**kwargs):

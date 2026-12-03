@@ -418,10 +418,11 @@ def build_qwen38_500k_llama_kwargs(
                 # A100 80GB / H100 (Colab & PC Lokal): native F16 penuh hingga 700K (~81% VRAM), Q8_0 untuk 1M (~55 GB tanpa OOM retry)
                 kv_mode = "f16" if chosen_ctx <= 700000 else "q8_0"
             elif vram_gb is not None and vram_gb >= 35.0:
-                # A100 40GB: native F16 untuk Low (190K), Medium (262K), High (500K); Q8_0 untuk 700K; Q4_0 untuk 1M
-                if chosen_ctx <= 500000:
+                # A100 40GB: F16 hanya aman di Low (190K, ~11.6 GB KV); 262K-500K pakai Q8_0 (~8-15.6 GB KV);
+                # 700K-1M pakai Q4_0 (~11-15.6 GB KV) agar muat bersama bobot 27B (~17.1 GB) di 40GB VRAM.
+                if chosen_ctx <= 190000:
                     kv_mode = "f16"
-                elif chosen_ctx <= 700000:
+                elif chosen_ctx <= 500000:
                     kv_mode = "q8_0"
                 else:
                     kv_mode = "q4_0"
@@ -1191,38 +1192,64 @@ def instantiate_llama_model(
                 return Llama(**retry_no_mlock)
             raise
 
+    def _release_failed_llama_vram() -> None:
+        import gc
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
     def _load_with_lora_and_vision_fallback(kwargs_dict: Dict[str, Any]):
         nonlocal vision_handler
         work_kwargs = dict(kwargs_dict)
+        last_err: Optional[Exception] = None
         try:
             return _try_init_llama(work_kwargs), None
-        except Exception as first_err:
-            err = first_err
-            if "lora_path" in work_kwargs:
-                safe_print(f"⚠️ Gagal memuat LoRA ({err}), mencoba tanpa LoRA...")
-                work_kwargs.pop("lora_path", None)
-                try:
-                    return _try_init_llama(work_kwargs), None
-                except Exception as e_retry:
-                    err = e_retry
-            if "chat_handler" in work_kwargs:
-                safe_print(f"⚠️ Gagal memuat Vision Handler ({err}), fallback ke teks...")
-                work_kwargs.pop("chat_handler", None)
-                work_kwargs["chat_format"] = detect_chat_format(model_path)
-                try:
-                    llm_inst = _try_init_llama(work_kwargs)
-                    vision_handler = None
-                    return llm_inst, None
-                except Exception as e_vis:
-                    err = e_vis
-            return None, err
+        except Exception as exc:
+            last_err = exc
+
+        if "lora_path" in work_kwargs:
+            safe_print(f"⚠️ Gagal memuat LoRA ({last_err}), mencoba tanpa LoRA...")
+            last_err = None
+            _release_failed_llama_vram()
+            work_kwargs.pop("lora_path", None)
+            try:
+                return _try_init_llama(work_kwargs), None
+            except Exception as exc:
+                last_err = exc
+
+        if "chat_handler" in work_kwargs:
+            safe_print(f"⚠️ Gagal memuat Vision Handler ({last_err}), fallback ke teks...")
+            last_err = None
+            work_kwargs.pop("chat_handler", None)
+            work_kwargs["chat_format"] = detect_chat_format(model_path)
+            vision_handler = None
+            _release_failed_llama_vram()
+            try:
+                llm_inst = _try_init_llama(work_kwargs)
+                return llm_inst, None
+            except Exception as exc:
+                last_err = exc
+
+        _release_failed_llama_vram()
+        return None, last_err
 
     final_kwargs = llama_kwargs
     llm, load_err = _load_with_lora_and_vision_fallback(llama_kwargs)
 
+    if load_err is not None and vision_handler is None and "chat_handler" in llama_kwargs:
+        llama_kwargs.pop("chat_handler", None)
+        llama_kwargs["chat_format"] = detect_chat_format(model_path)
+
     if load_err is not None and is_qwen38_unc:
         if llama_kwargs.get("type_k") == f16_val:
-            safe_print(f"⚠️ [{LYRA_DISPLAY_NAME}] Gagal memuat {chosen_ctx:,} dengan KV F16 ({load_err}), mencoba KV Q8_0...")
+            err_msg = str(load_err)
+            load_err = None
+            _release_failed_llama_vram()
+            safe_print(f"⚠️ [{LYRA_DISPLAY_NAME}] Gagal memuat {chosen_ctx:,} dengan KV F16 ({err_msg}), mencoba KV Q8_0...")
             q8_kwargs = dict(llama_kwargs)
             q8_kwargs["type_k"] = q8_val
             q8_kwargs["type_v"] = q8_val
@@ -1232,7 +1259,10 @@ def instantiate_llama_model(
                 final_kwargs = q8_kwargs
 
         if load_err is not None and llama_kwargs.get("type_k") in (f16_val, q8_val):
-            safe_print(f"⚠️ [{LYRA_DISPLAY_NAME}] Gagal memuat {chosen_ctx:,} dengan KV F16/Q8_0 ({load_err}), mencoba KV Q4_0...")
+            err_msg = str(load_err)
+            load_err = None
+            _release_failed_llama_vram()
+            safe_print(f"⚠️ [{LYRA_DISPLAY_NAME}] Gagal memuat {chosen_ctx:,} dengan KV F16/Q8_0 ({err_msg}), mencoba KV Q4_0...")
             q4_kwargs = dict(llama_kwargs)
             q4_kwargs["type_k"] = q4_val
             q4_kwargs["type_v"] = q4_val
@@ -1249,11 +1279,17 @@ def instantiate_llama_model(
             for step_ctx in [700000, 500000, 262144, 190000, 131072, 65536, 32768]:
                 if step_ctx >= chosen_ctx:
                     continue
-                safe_print(f"⚠️ [{LYRA_DISPLAY_NAME}] Gagal memuat context {chosen_ctx:,} ({load_err}), fallback ke {step_ctx:,} tokens...")
+                err_msg = str(load_err)
+                load_err = None
+                _release_failed_llama_vram()
+                safe_print(f"⚠️ [{LYRA_DISPLAY_NAME}] Gagal memuat context {chosen_ctx:,} ({err_msg}), fallback ke {step_ctx:,} tokens...")
                 step_kwargs = dict(llama_kwargs)
                 step_kwargs["n_ctx"] = step_ctx
                 if is_gpu and step_kwargs.get("n_batch", 0) > 1024:
                     step_kwargs["n_batch"] = 1024
+                    step_kwargs["n_ubatch"] = 256
+                if is_gpu and step_ctx <= 131072 and step_kwargs.get("n_batch", 0) > 512:
+                    step_kwargs["n_batch"] = 512
                     step_kwargs["n_ubatch"] = 256
                 if step_ctx <= orig_ctx:
                     for yk in yarn_keys:
@@ -1307,8 +1343,19 @@ def instantiate_llama_model_with_autodetect(
             f"Silakan letakkan model GGUF di folder '{MODEL_DIR}' terlebih dahulu."
         )
 
+    in_colab = is_running_in_colab()
+    qwen38_candidates = [m for m in prioritized if is_qwen38_27b_uncensored(m)]
+    allow_colab_fallback = os.environ.get("SHIRO_ALLOW_COLAB_MODEL_FALLBACK", "").strip().lower() in ("1", "true", "yes")
+
     candidates: List[str] = []
-    if preferred_model_path and preferred_model_path.lower() != "auto" and os.path.exists(preferred_model_path):
+    if in_colab and qwen38_candidates:
+        # Di Colab, selalu fokus pada Qwen3.8-27B jika tersedia agar tidak diam-diam pindah ke model 4B/7B
+        candidates.extend(qwen38_candidates)
+        if allow_colab_fallback:
+            for m in prioritized:
+                if m not in candidates:
+                    candidates.append(m)
+    elif preferred_model_path and preferred_model_path.lower() != "auto" and os.path.exists(preferred_model_path):
         norm_pref = preferred_model_path.replace("\\", "/")
         candidates.append(norm_pref)
         for m in prioritized:
@@ -1342,6 +1389,15 @@ def instantiate_llama_model_with_autodetect(
         except Exception as err:
             safe_print(f"⚠️ [Autodetect] Gagal memuat '{cand_name}': {err}")
             errors.append((cand_name, str(err)))
+            err = None
+            import gc
+            gc.collect()
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
             continue
 
     summary_errors = "\n".join([f"  • {c}: {e}" for c, e in errors])

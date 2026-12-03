@@ -58,5 +58,31 @@ class TestModelAutodetect(unittest.TestCase):
                         self.assertEqual(loaded_path, "model/good.gguf")
                         self.assertEqual(llm, dummy_llm)
 
+    def test_colab_focuses_qwen38_27b_without_switching_to_small_models(self):
+        """Di Colab, autodetect memprioritaskan Qwen3.8-27B dan tidak diam-diam pindah ke model kecil."""
+        qwen27b = "model/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf"
+        qwen4b = "model/Qwen3-4B-Q4_K_M.gguf"
+        qwen7b = "model/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
+        dummy_llm = MagicMock()
+
+        with patch("shiro.models.is_running_in_colab", return_value=True), \
+             patch("shiro.models.get_available_gguf_models", return_value=[qwen4b, qwen27b, qwen7b]), \
+             patch("shiro.models.sort_models_by_priority", return_value=[qwen27b, qwen7b, qwen4b]), \
+             patch("os.path.exists", return_value=True), \
+             patch("shiro.models.instantiate_llama_model", return_value=(dummy_llm, None)) as mock_inst:
+            llm, _, loaded_path = instantiate_llama_model_with_autodetect(preferred_model_path=qwen4b)
+            self.assertEqual(loaded_path, qwen27b)
+            self.assertEqual(llm, dummy_llm)
+            mock_inst.assert_called_once_with(qwen27b, lora_version=None)
+
+        with patch("shiro.models.is_running_in_colab", return_value=True), \
+             patch("shiro.models.get_available_gguf_models", return_value=[qwen4b, qwen27b, qwen7b]), \
+             patch("shiro.models.sort_models_by_priority", return_value=[qwen27b, qwen7b, qwen4b]), \
+             patch("os.path.exists", return_value=True), \
+             patch("shiro.models.instantiate_llama_model", side_effect=RuntimeError("OOM")) as mock_inst_fail:
+            with self.assertRaises(RuntimeError):
+                instantiate_llama_model_with_autodetect(preferred_model_path=qwen4b)
+            mock_inst_fail.assert_called_once_with(qwen27b, lora_version=None)
+
 if __name__ == '__main__':
     unittest.main()

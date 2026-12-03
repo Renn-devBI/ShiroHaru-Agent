@@ -413,9 +413,9 @@ class TestLyraAliasAndTiers(unittest.TestCase):
 
         expected_a100 = [
             ("low", 190000, 1, "f16"),
-            ("medium", 262144, 1, "f16"),
-            ("high", 500000, 1, "f16"),
-            ("extra_high", 700000, 8, "q8_0"),
+            ("medium", 262144, 8, "q8_0"),
+            ("high", 500000, 8, "q8_0"),
+            ("extra_high", 700000, 2, "q4_0"),
             ("ultra_high", 1000000, 2, "q4_0"),
         ]
         with patch.dict(sys.modules, {"llama_cpp": fake_mod}), \
