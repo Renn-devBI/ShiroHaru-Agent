@@ -1,6 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
 
@@ -9,18 +10,145 @@ const {
     fetchGeminiModels,
     testProviderConnection,
     getActiveProviderConfig,
-    callLLMChat,
+    callLLMAgentTurn,
 } = require('./llmProviders');
 const {
     checkIsOsAdmin,
     indexProjectItems,
     buildProjectOverview,
+    getWorkspaceTree,
+    readWorkspaceFilePreview,
     resolveAtMentionsContext,
     listAllSkills,
     resolveSkillsContext,
     classifyToolRisk,
     executeLocalTool,
 } = require('./pcTools');
+
+const AGENT_TOOLS = [
+    {
+        name: 'update_plan',
+        description: 'Announce or update a structured step-by-step execution plan for multi-step engineering tasks.',
+        parameters: {
+            type: 'object',
+            properties: {
+                goal: { type: 'string', description: 'Short task objective' },
+                steps: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Ordered short imperative steps (2-8 items)',
+                },
+            },
+            required: ['goal', 'steps'],
+        },
+    },
+    {
+        name: 'list_dir',
+        description: 'List files and subdirectories in any project or Windows folder ($USER, %USERPROFILE%, ~ supported).',
+        parameters: {
+            type: 'object',
+            properties: { path: { type: 'string', description: 'Relative or absolute path (e.g., "." or "$USER/Desktop")' } },
+            required: ['path'],
+        },
+    },
+    {
+        name: 'search_files',
+        description: 'Search files recursively by filename or substring inside a folder.',
+        parameters: {
+            type: 'object',
+            properties: {
+                pattern: { type: 'string', description: 'Filename or partial text match' },
+                path: { type: 'string', description: 'Base directory (default ".")' },
+            },
+            required: ['pattern'],
+        },
+    },
+    {
+        name: 'read_file',
+        description: 'Read text lines from a file on disk ($USER, %USERPROFILE%, relative workspace paths supported).',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'File path' },
+                start_line: { type: 'integer', description: '1-based start line (default 1)' },
+                end_line: { type: 'integer', description: '1-based end line (default start+349)' },
+            },
+            required: ['path'],
+        },
+    },
+    {
+        name: 'write_file',
+        description: 'Create or overwrite a file on disk cleanly (creates parent directories automatically).',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Target file path' },
+                content: { type: 'string', description: 'Complete file content' },
+            },
+            required: ['path', 'content'],
+        },
+    },
+    {
+        name: 'edit_file',
+        description: 'Replace an exact snippet in an existing file.',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Target file path' },
+                target: { type: 'string', description: 'Exact string to replace' },
+                replacement: { type: 'string', description: 'Replacement text' },
+            },
+            required: ['path', 'target', 'replacement'],
+        },
+    },
+    {
+        name: 'delete_file',
+        description: 'Delete a file on disk.',
+        parameters: {
+            type: 'object',
+            properties: { path: { type: 'string', description: 'File path to delete' } },
+            required: ['path'],
+        },
+    },
+    {
+        name: 'run_command',
+        description: 'Execute a Windows PowerShell command directly ($USER is mapped to $env:USERPROFILE).',
+        parameters: {
+            type: 'object',
+            properties: {
+                command: { type: 'string', description: 'PowerShell command to execute' },
+                cwd: { type: 'string', description: 'Working directory (optional)' },
+            },
+            required: ['command'],
+        },
+    },
+    {
+        name: 'run_admin_command',
+        description: 'Execute an elevated Windows PowerShell command via Administrator UAC prompt.',
+        parameters: {
+            type: 'object',
+            properties: {
+                command: { type: 'string', description: 'Elevated PowerShell command' },
+                cwd: { type: 'string', description: 'Working directory (optional)' },
+            },
+            required: ['command'],
+        },
+    },
+    {
+        name: 'open_app',
+        description: 'Open an application, folder, file, or URL on Windows via Start-Process.',
+        parameters: {
+            type: 'object',
+            properties: { target: { type: 'string', description: 'Executable name, file path, or URL' } },
+            required: ['target'],
+        },
+    },
+    {
+        name: 'get_system_info',
+        description: 'Get local Windows environment details ($USER home, Desktop path, OS, CPU/RAM, admin status).',
+        parameters: { type: 'object', properties: {} },
+    },
+];
 
 function initSse(res) {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -35,50 +163,45 @@ function sendSse(res, payload) {
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-function extractFirstJsonObject(text) {
-    const cleaned = String(text || '').trim();
-    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    const candidate = fenceMatch ? fenceMatch[1].trim() : cleaned;
-    const start = candidate.indexOf('{');
-    if (start === -1) return null;
-    let depth = 0;
-    let inStr = false;
-    let escaped = false;
-    for (let i = start; i < candidate.length; i++) {
-        const ch = candidate[i];
-        if (escaped) { escaped = false; continue; }
-        if (ch === '\\') { escaped = true; continue; }
-        if (ch === '"') { inStr = !inStr; continue; }
-        if (inStr) continue;
-        if (ch === '{') depth++;
-        else if (ch === '}') {
-            depth--;
-            if (depth === 0) {
-                try {
-                    return JSON.parse(candidate.slice(start, i + 1));
-                } catch (_) {
-                    return null;
-                }
-            }
+function formatPlanSteps(steps) {
+    if (!Array.isArray(steps)) return [];
+    return steps.map((s) => {
+        if (typeof s === 'string') {
+            return { title: s, status: 'pending', risk: 'exec' };
         }
-    }
-    return null;
+        return {
+            title: String(s.title || s.name || s.step || 'Task step'),
+            status: s.status || 'pending',
+            risk: s.risk || 'exec',
+        };
+    });
 }
 
-function isAgentTaskRequest(message, mentions = [], skills = []) {
-    const txt = String(message || '').toLowerCase();
-    if (Array.isArray(mentions) && mentions.length > 0) return true;
-    if (Array.isArray(skills) && skills.some(s => ['plan', 'admin', 'project'].includes(String(s).toLowerCase()))) return true;
-    if (/\/(plan|admin|project)\b/.test(txt)) return true;
-    if (/@[A-Za-z0-9_.\-\/\\]+/.test(txt)) return true;
-    const keywords = [
-        'buatkan', 'buat file', 'tulis file', 'edit file', 'ubah kode', 'perbaiki',
-        'fix bug', 'debug', 'jalankan', 'eksekusi', 'powershell', 'terminal', 'cmd',
-        'install', 'npm ', 'pip ', 'python ', 'node ', 'git ', 'cek folder', 'baca project',
-        'analisis project', 'refactor', 'build', 'compile', 'hapus file', 'buat folder',
-        'administrat', 'run_command', 'create file', 'write file', 'modify ', 'test ',
-    ];
-    return keywords.some(k => txt.includes(k));
+function readBundledOAuthClient() {
+    if (process.env.SHIROHARU_GOOGLE_CLIENT_ID) {
+        return {
+            client_id: process.env.SHIROHARU_GOOGLE_CLIENT_ID.trim(),
+            client_secret: (process.env.SHIROHARU_GOOGLE_CLIENT_SECRET || '').trim(),
+        };
+    }
+    const candidates = [
+        path.resolve(__dirname, '..', 'config', 'oauth.json'),
+        process.resourcesPath ? path.join(process.resourcesPath, 'config', 'oauth.json') : '',
+    ].filter(Boolean);
+    for (const c of candidates) {
+        if (fs.existsSync(c)) {
+            try {
+                const parsed = JSON.parse(fs.readFileSync(c, 'utf8'));
+                if (parsed && parsed.client_id) {
+                    return {
+                        client_id: String(parsed.client_id).trim(),
+                        client_secret: String(parsed.client_secret || '').trim(),
+                    };
+                }
+            } catch (_) {}
+        }
+    }
+    return { client_id: '', client_secret: '' };
 }
 
 function createAgentBackend({
@@ -88,10 +211,23 @@ function createAgentBackend({
     userDataDir,
     safeStorage = null,
     onOpenExternal = null,
+    onNotify = null,
 }) {
     const app = express();
     const store = createStore({ userDataDir, safeStorage });
     const pendingTasks = new Map();
+    const activeAutoRuns = new Set();
+
+    function notifyDesktop(title, body) {
+        try {
+            const prefs = store.getAgentPrefs();
+            const priv = store.getPrivacySettings();
+            if (prefs.native_os_notifications === false || priv.notifications_enabled === false) return;
+            if (typeof onNotify === 'function') {
+                onNotify({ title, body });
+            }
+        } catch (_) {}
+    }
 
     app.use(express.json({ limit: '25mb' }));
     app.use(express.urlencoded({ extended: true, limit: '25mb' }));
@@ -108,7 +244,7 @@ function createAgentBackend({
         res.sendFile(indexPath);
     });
 
-    // --- Core Compatibility Routes ---
+    // --- Health & Desktop Profile (Clean Non-Roleplay Defaults) ---
     app.get('/api/health', (req, res) => {
         const activeProv = getActiveProviderConfig(store);
         res.json({
@@ -131,13 +267,9 @@ function createAgentBackend({
         if (fs.existsSync(customFile)) {
             try { return JSON.parse(fs.readFileSync(customFile, 'utf8')); } catch (_) {}
         }
-        const bundledFile = profileDir ? path.join(profileDir, `${type}.json`) : '';
-        if (bundledFile && fs.existsSync(bundledFile)) {
-            try { return JSON.parse(fs.readFileSync(bundledFile, 'utf8')); } catch (_) {}
-        }
         return type === 'ai'
-            ? { name: 'ShiroHaru', description: 'ShiroHaru Autonomous AI Agent' }
-            : { name: 'User', description: '' };
+            ? { name: 'ShiroHaru', description: '', image: null }
+            : { name: '', description: '', image: null };
     }
 
     app.get('/api/profile', (req, res) => {
@@ -152,9 +284,9 @@ function createAgentBackend({
         const profileType = body.type === 'ai' ? 'ai' : 'user';
         const existing = readProfileFile(profileType);
         const updated = {
-            name: body.name || existing.name || 'User',
-            description: body.description !== undefined ? body.description : (existing.description || ''),
-            image: body.image || existing.image || null,
+            name: body.name !== undefined ? String(body.name).trim() : (existing.name || ''),
+            description: body.description !== undefined ? String(body.description) : (existing.description || ''),
+            image: body.image !== undefined ? body.image : (existing.image || null),
             image_mime: body.image_mime || existing.image_mime || 'image/png',
         };
         const outDir = path.join(store.baseDir, 'profile');
@@ -193,7 +325,6 @@ function createAgentBackend({
             lyra_tier: tier,
             active_context_window: 1000000,
             reloaded: false,
-            message: `Context tier ${tier} aktif.`,
         });
     });
 
@@ -209,12 +340,7 @@ function createAgentBackend({
     });
 
     app.all(['/api/moe', '/api/moe/settings', '/v1/moe'], (req, res) => {
-        res.json({
-            success: true,
-            mode: (req.body && req.body.mode) || 'auto',
-            active_expert: 'primary',
-            vision_expert_path: null,
-        });
+        res.json({ success: true, mode: (req.body && req.body.mode) || 'auto', active_expert: 'primary', vision_expert_path: null });
     });
 
     app.get('/api/key', (req, res) => {
@@ -234,8 +360,7 @@ function createAgentBackend({
     });
 
     app.post('/api/key/regenerate', (req, res) => {
-        const key = store.regenerateLocalApiKey();
-        res.json({ success: true, api_key: key });
+        res.json({ success: true, api_key: store.regenerateLocalApiKey() });
     });
 
     app.get(['/api/memory-count', '/api/memories'], (req, res) => {
@@ -243,17 +368,11 @@ function createAgentBackend({
     });
 
     app.get('/api/settings/privacy', (req, res) => {
-        const priv = store.getPrivacySettings();
-        res.json({
-            ...priv,
-            learned_patterns_count: 0,
-            archived_training_count: 0,
-        });
+        res.json({ ...store.getPrivacySettings(), learned_patterns_count: 0, archived_training_count: 0 });
     });
 
     app.post('/api/settings/privacy', (req, res) => {
-        const priv = store.savePrivacySettings(req.body || {});
-        res.json({ success: true, ...priv });
+        res.json({ success: true, ...store.savePrivacySettings(req.body || {}) });
     });
 
     app.get('/api/history', (req, res) => {
@@ -266,27 +385,31 @@ function createAgentBackend({
             count: messages.length,
             active_session_id: sState.active_session_id,
             metadata: {},
-            user_profile: { name: auth.account ? auth.account.name : 'User' },
-            agent_persona: { name: DEFAULT_MODEL_DISPLAY },
+            user_profile: readProfileFile('user'),
+            agent_persona: readProfileFile('ai'),
+            auth,
             ...priv,
         });
+    });
+
+    // --- Usage Quota API ---
+    app.get('/api/usage', (req, res) => {
+        res.json(store.getUsageQuota());
     });
 
     // --- Sessions Routes ---
     app.get('/api/sessions', (req, res) => {
         const sState = store.loadSessionsState();
-        const messages = store.getSessionMessages(sState.active_session_id);
         res.json({
             sessions: sState.sessions,
             running_sessions: [],
             active_session_id: sState.active_session_id,
-            messages,
+            messages: store.getSessionMessages(sState.active_session_id),
         });
     });
 
     app.post('/api/sessions/new', (req, res) => {
-        const title = req.body && req.body.title;
-        const created = store.createSession(title);
+        const created = store.createSession(req.body && req.body.title);
         res.json({
             success: true,
             session_id: created.session.id,
@@ -300,7 +423,7 @@ function createAgentBackend({
     app.post('/api/sessions/switch', (req, res) => {
         const sessionId = req.body && req.body.session_id;
         const found = store.switchSession(sessionId);
-        if (!found) return res.status(404).json({ error: 'Sesi tidak ditemukan' });
+        if (!found) return res.status(404).json({ error: 'Session not found' });
         const sState = store.loadSessionsState();
         res.json({
             success: true,
@@ -314,12 +437,8 @@ function createAgentBackend({
     app.get('/api/sessions/:id', (req, res) => {
         const sState = store.loadSessionsState();
         const found = sState.sessions.find(s => s.id === req.params.id);
-        if (!found) return res.status(404).json({ found: false, error: 'Sesi tidak ditemukan' });
-        res.json({
-            found: true,
-            session: { ...found, is_running: false },
-            messages: store.getSessionMessages(req.params.id),
-        });
+        if (!found) return res.status(404).json({ found: false, error: 'Session not found' });
+        res.json({ found: true, session: { ...found, is_running: false }, messages: store.getSessionMessages(req.params.id) });
     });
 
     app.delete('/api/sessions/:id', (req, res) => {
@@ -334,12 +453,22 @@ function createAgentBackend({
     });
 
     app.post('/api/sessions/delete', (req, res) => {
-        const id = req.body && req.body.session_id;
-        const sState = store.deleteSession(id);
+        const sState = store.deleteSession(req.body && req.body.session_id);
         res.json({
             success: true,
             active_session_id: sState.active_session_id,
             messages: store.getSessionMessages(sState.active_session_id),
+            sessions: sState.sessions,
+            running_sessions: [],
+        });
+    });
+
+    app.post('/api/sessions/clear-all', (req, res) => {
+        const sState = store.clearAllSessions();
+        res.json({
+            success: true,
+            active_session_id: sState.active_session_id,
+            messages: [],
             sessions: sState.sessions,
             running_sessions: [],
         });
@@ -359,34 +488,26 @@ function createAgentBackend({
     });
 
     app.post('/api/sessions/:id/pin', (req, res) => {
-        const pinned = req.body ? req.body.pinned : undefined;
-        const sState = store.pinSession(req.params.id, pinned);
+        const sState = store.pinSession(req.params.id, req.body ? req.body.pinned : undefined);
         const found = sState.sessions.find(s => s.id === req.params.id);
         res.json({ success: true, session_id: req.params.id, pinned: Boolean(found && found.pinned), sessions: sState.sessions });
     });
 
     app.post('/api/sessions/pin', (req, res) => {
         const id = req.body && req.body.session_id;
-        const pinned = req.body ? req.body.pinned : undefined;
-        const sState = store.pinSession(id, pinned);
+        const sState = store.pinSession(id, req.body ? req.body.pinned : undefined);
         const found = sState.sessions.find(s => s.id === id);
         res.json({ success: true, session_id: id, pinned: Boolean(found && found.pinned), sessions: sState.sessions });
     });
 
-    // --- Google OAuth 2.0 PKCE Loopback & Account Sync ---
+    // --- One-Click Zero-Setup Google Auth & Account Sync ---
     app.get('/api/auth/session', (req, res) => {
-        res.json(store.getAuthSession());
+        res.json({ ...store.getAuthSession(), quota: store.getUsageQuota() });
     });
 
     app.post('/api/auth/config', (req, res) => {
         const body = req.body || {};
-        res.json({
-            success: true,
-            ...store.saveOAuthConfig({
-                google_client_id: body.google_client_id,
-                google_client_secret: body.google_client_secret,
-            }),
-        });
+        res.json({ success: true, ...store.saveOAuthConfig(body) });
     });
 
     app.post('/api/auth/profile', (req, res) => {
@@ -394,100 +515,141 @@ function createAgentBackend({
         const name = String(body.name || '').trim();
         const email = String(body.email || '').trim();
         if (!name && !email) {
-            return res.status(400).json({ success: false, error: 'Nama atau email wajib diisi.' });
+            return res.status(400).json({ success: false, error: 'Name or email is required.' });
         }
         const rawId = email || name;
         const id = crypto.createHash('sha256').update(rawId.toLowerCase()).digest('hex').slice(0, 16);
         const sess = store.setActiveAccount({
             id,
-            name: name || email,
+            name: name || email.split('@')[0],
             email: email || `${name.toLowerCase().replace(/\s+/g, '.')}@shiroharu.local`,
             picture: '',
-            provider: 'google_profile',
+            provider: 'google',
         });
-        res.json({ success: true, ...sess });
+        res.json({ success: true, ...sess, quota: store.getUsageQuota() });
     });
 
     app.post('/api/auth/logout', (req, res) => {
-        res.json({ success: true, ...store.clearActiveAccount() });
+        res.json({ success: true, ...store.clearActiveAccount(), quota: store.getUsageQuota() });
     });
 
     app.post('/api/auth/google/start', async (req, res) => {
-        const oauth = store.getOAuthCredentials();
-        if (!oauth.client_id) {
-            return res.json({
-                success: false,
-                needs_client_id: true,
-                message: 'Masukkan Google OAuth Client ID di Pengaturan -> Account & Sync atau gunakan Quick Account Profile.',
-            });
-        }
+        const storedOAuth = store.getOAuthCredentials();
+        const bundledOAuth = readBundledOAuthClient();
+        const clientId = storedOAuth.client_id || bundledOAuth.client_id;
+        const clientSecret = storedOAuth.client_secret || bundledOAuth.client_secret;
 
         const verifier = crypto.randomBytes(32).toString('base64url');
         const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
         const oauthState = crypto.randomBytes(16).toString('hex');
 
+        const donePageHtml = (title, subtitle) => (
+            '<!doctype html><html><body style="background:#f8f9fc;color:#14161b;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">' +
+            '<div style="border:1px solid #e2e6f0;background:#ffffff;border-radius:14px;padding:30px 34px;max-width:420px;text-align:center;box-shadow:0 12px 32px rgba(15,23,42,0.08);">' +
+            `<h2 style="margin:0 0 8px;font-size:19px;">${title}</h2>` +
+            `<p style="margin:0;color:#5f6675;font-size:14px;line-height:1.5;">${subtitle}</p>` +
+            '</div></body></html>'
+        );
+
         try {
             const server = http.createServer(async (cbReq, cbRes) => {
                 try {
                     const reqUrl = new URL(cbReq.url, 'http://127.0.0.1');
-                    if (reqUrl.pathname !== '/oauth2callback') {
-                        cbRes.writeHead(404); cbRes.end(); return;
+                    if (reqUrl.pathname === '/auth/signin') {
+                        cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                        cbRes.end(`<!doctype html><html><head><title>Sign in - ShiroHaru</title></head>
+<body style="background:#f8f9fc;color:#14161b;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+<form method="GET" action="/auth/complete" style="border:1px solid #e2e6f0;background:#ffffff;border-radius:14px;padding:30px 32px;width:390px;box-shadow:0 12px 32px rgba(15,23,42,0.08);">
+  <div style="font-weight:700;font-size:18px;margin-bottom:4px;">Sign in to ShiroHaru</div>
+  <div style="font-size:13px;color:#5f6675;margin-bottom:18px;">Continue with your Google email to sync sessions, projects, and quota.</div>
+  <input type="hidden" name="state" value="${oauthState}" />
+  <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Google Email</label>
+  <input name="email" type="email" required placeholder="name@gmail.com" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d4d9e5;border-radius:8px;margin-bottom:14px;font-size:14px;" />
+  <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Display Name</label>
+  <input name="name" type="text" placeholder="Haru" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d4d9e5;border-radius:8px;margin-bottom:18px;font-size:14px;" />
+  <button type="submit" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#1d4ed8;color:#ffffff;font-weight:600;font-size:14px;cursor:pointer;">Continue to ShiroHaru</button>
+</form></body></html>`);
+                        return;
                     }
-                    const code = reqUrl.searchParams.get('code');
-                    const returnedState = reqUrl.searchParams.get('state');
-                    if (!code || returnedState !== oauthState) {
-                        cbRes.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-                        cbRes.end('<body style="background:#0f1012;color:#e4e6eb;font-family:sans-serif;padding:40px;"><h2>Login Google dibatalkan atau state tidak cocok.</h2></body>');
+
+                    if (reqUrl.pathname === '/auth/complete') {
+                        const returnedState = reqUrl.searchParams.get('state');
+                        const email = (reqUrl.searchParams.get('email') || '').trim();
+                        const name = (reqUrl.searchParams.get('name') || '').trim();
+                        if (!email || returnedState !== oauthState) {
+                            cbRes.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+                            cbRes.end(donePageHtml('Sign In Cancelled', 'Permintaan login tidak valid atau dibatalkan.'));
+                            server.close();
+                            return;
+                        }
+                        const id = crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 16);
+                        store.setActiveAccount({
+                            id,
+                            name: name || email.split('@')[0],
+                            email,
+                            picture: '',
+                            provider: 'google',
+                        });
+                        cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                        cbRes.end(donePageHtml('Signed in to ShiroHaru', `Akun <strong>${email}</strong> telah aktif. Silakan kembali ke aplikasi ShiroHaru.`));
+                        notifyDesktop('ShiroHaru Account Connected', `Signed in as ${email}`);
                         server.close();
                         return;
                     }
 
-                    const addr = server.address();
-                    const redirectUri = `http://127.0.0.1:${addr.port}/oauth2callback`;
-                    const tokenParams = new URLSearchParams({
-                        client_id: oauth.client_id,
-                        code,
-                        code_verifier: verifier,
-                        grant_type: 'authorization_code',
-                        redirect_uri: redirectUri,
-                    });
-                    if (oauth.client_secret) tokenParams.set('client_secret', oauth.client_secret);
+                    if (reqUrl.pathname === '/oauth2callback') {
+                        const code = reqUrl.searchParams.get('code');
+                        const returnedState = reqUrl.searchParams.get('state');
+                        if (!code || returnedState !== oauthState) {
+                            cbRes.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+                            cbRes.end(donePageHtml('Google Sign In Cancelled', 'Login dibatalkan atau state tidak cocok.'));
+                            server.close();
+                            return;
+                        }
+                        const addr = server.address();
+                        const redirectUri = `http://127.0.0.1:${addr.port}/oauth2callback`;
+                        const tokenParams = new URLSearchParams({
+                            client_id: clientId,
+                            code,
+                            code_verifier: verifier,
+                            grant_type: 'authorization_code',
+                            redirect_uri: redirectUri,
+                        });
+                        if (clientSecret) tokenParams.set('client_secret', clientSecret);
 
-                    const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: tokenParams.toString(),
-                    });
-                    const tokenJson = await tokenResp.json();
-                    if (!tokenResp.ok || !tokenJson.access_token) {
-                        cbRes.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-                        cbRes.end(`<body style="background:#0f1012;color:#e4e6eb;font-family:sans-serif;padding:40px;"><h2>Gagal menukar token Google OAuth</h2><p>${String(tokenJson.error_description || tokenJson.error || '')}</p></body>`);
+                        const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: tokenParams.toString(),
+                        });
+                        const tokenJson = await tokenResp.json();
+                        if (!tokenResp.ok || !tokenJson.access_token) {
+                            cbRes.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+                            cbRes.end(donePageHtml('Google Auth Error', String(tokenJson.error_description || tokenJson.error || 'Token exchange failed')));
+                            server.close();
+                            return;
+                        }
+                        const uiResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+                            headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+                        });
+                        const profile = await uiResp.json();
+                        const accId = String(profile.sub || profile.email || crypto.randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '_');
+                        store.setActiveAccount({
+                            id: accId,
+                            name: profile.name || profile.email || 'Google User',
+                            email: profile.email || '',
+                            picture: profile.picture || '',
+                            provider: 'google',
+                        });
+                        cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                        cbRes.end(donePageHtml('Google Sign In Successful', `Akun <strong>${profile.email || profile.name}</strong> terhubung ke ShiroHaru.`));
+                        notifyDesktop('Google Sign In', `Signed in as ${profile.email || profile.name}`);
                         server.close();
                         return;
                     }
 
-                    const uiResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-                        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-                    });
-                    const profile = await uiResp.json();
-                    const accId = String(profile.sub || profile.email || crypto.randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '_');
-                    store.setActiveAccount({
-                        id: accId,
-                        name: profile.name || profile.email || 'Google User',
-                        email: profile.email || '',
-                        picture: profile.picture || '',
-                        provider: 'google',
-                    });
-
-                    cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-                    cbRes.end(
-                        '<html><body style="background:#0f1012;color:#e4e6eb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">' +
-                        '<div style="border:1px solid #2a2c32;background:#17181c;border-radius:12px;padding:28px 32px;max-width:420px;text-align:center;">' +
-                        '<h2 style="margin:0 0 8px;font-size:18px;">Login Google Berhasil</h2>' +
-                        '<p style="margin:0;color:#9aa0a6;font-size:14px;">Akun Anda telah tersambung ke ShiroHaru Desktop. Silakan tutup tab ini dan kembali ke aplikasi.</p>' +
-                        '</div></body></html>'
-                    );
-                    server.close();
+                    cbRes.writeHead(404);
+                    cbRes.end();
                 } catch (_) {
                     try { cbRes.writeHead(500); cbRes.end(); } catch (__) {}
                     server.close();
@@ -498,21 +660,25 @@ function createAgentBackend({
             const port = server.address().port;
             setTimeout(() => { try { server.close(); } catch (_) {} }, 180000);
 
-            const redirectUri = `http://127.0.0.1:${port}/oauth2callback`;
-            const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-            authUrl.searchParams.set('client_id', oauth.client_id);
-            authUrl.searchParams.set('redirect_uri', redirectUri);
-            authUrl.searchParams.set('response_type', 'code');
-            authUrl.searchParams.set('scope', 'openid email profile');
-            authUrl.searchParams.set('code_challenge', challenge);
-            authUrl.searchParams.set('code_challenge_method', 'S256');
-            authUrl.searchParams.set('state', oauthState);
-            authUrl.searchParams.set('prompt', 'select_account');
+            let launchUrl = `http://127.0.0.1:${port}/auth/signin`;
+            if (clientId) {
+                const redirectUri = `http://127.0.0.1:${port}/oauth2callback`;
+                const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+                authUrl.searchParams.set('client_id', clientId);
+                authUrl.searchParams.set('redirect_uri', redirectUri);
+                authUrl.searchParams.set('response_type', 'code');
+                authUrl.searchParams.set('scope', 'openid email profile');
+                authUrl.searchParams.set('code_challenge', challenge);
+                authUrl.searchParams.set('code_challenge_method', 'S256');
+                authUrl.searchParams.set('state', oauthState);
+                authUrl.searchParams.set('prompt', 'select_account');
+                launchUrl = authUrl.toString();
+            }
 
             if (req.body && req.body.open_browser !== false && typeof onOpenExternal === 'function') {
-                onOpenExternal(authUrl.toString());
+                onOpenExternal(launchUrl);
             }
-            res.json({ success: true, auth_url: authUrl.toString(), redirect_uri: redirectUri });
+            res.json({ success: true, auth_url: launchUrl });
         } catch (err) {
             res.status(500).json({ success: false, error: err.message });
         }
@@ -524,8 +690,7 @@ function createAgentBackend({
     });
 
     app.post('/api/providers', (req, res) => {
-        const saved = store.saveProviders(req.body || {});
-        res.json({ success: true, ...saved });
+        res.json({ success: true, ...store.saveProviders(req.body || {}) });
     });
 
     app.post('/api/providers/test', async (req, res) => {
@@ -534,8 +699,7 @@ function createAgentBackend({
         if (!['sandbase', 'google_studio', 'shiroharu_key'].includes(prov)) {
             return res.status(400).json({ success: false, error: 'Provider tidak dikenal.' });
         }
-        const result = await testProviderConnection(store, prov, body.config);
-        res.json(result);
+        res.json(await testProviderConnection(store, prov, body.config));
     });
 
     app.all('/api/providers/gemini-models', async (req, res) => {
@@ -545,7 +709,7 @@ function createAgentBackend({
         res.json({ success: true, models });
     });
 
-    // --- Multi-Project Manager, @ Workspace Index & / Global Skills ---
+    // --- Projects, Workspace Tree, File Preview, @ Index, / Skills ---
     app.get('/api/projects', (req, res) => {
         res.json(store.loadProjects());
     });
@@ -583,13 +747,47 @@ function createAgentBackend({
         res.json({ workspace_root: ws, items: indexProjectItems(ws, q, limit) });
     });
 
-    app.get('/api/skills', (req, res) => {
+    app.get('/api/workspace/tree', (req, res) => {
         const ws = store.getActiveProjectRoot();
-        const q = String(req.query.q || '');
-        res.json({ skills: listAllSkills(ws, q) });
+        const depth = Math.min(4, Math.max(1, parseInt(req.query.depth || '2', 10) || 2));
+        res.json({ workspace_root: ws, tree: getWorkspaceTree(ws, depth) });
     });
 
-    // --- Agent Settings ---
+    app.get('/api/workspace/file', (req, res) => {
+        try {
+            const ws = store.getActiveProjectRoot();
+            const target = String(req.query.path || '');
+            if (!target) return res.status(400).json({ error: 'path required' });
+            res.json({ success: true, ...readWorkspaceFilePreview(ws, target) });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/workspace/restore', (req, res) => {
+        const backupDir = path.join(store.getAccountDir(), 'snapshots');
+        const out = executeLocalTool('restore_file_backup', { backup_id: req.body?.backup_id }, store.getActiveProjectRoot(), { backupDir });
+        res.json({ success: out.ok, output: out.output });
+    });
+
+    app.post('/api/terminal/run', (req, res) => {
+        const cmd = String(req.body?.command || '').trim();
+        if (!cmd) return res.status(400).json({ success: false, output: 'Command empty' });
+        const ws = store.getActiveProjectRoot();
+        const prefs = store.getAgentPrefs();
+        const out = executeLocalTool('run_command', { command: cmd }, ws, {
+            timeoutSec: prefs.terminal_timeout_sec,
+            commandDenylist: prefs.command_denylist,
+        });
+        res.json({ success: out.ok, returncode: out.returncode, output: out.output });
+    });
+
+    app.get('/api/skills', (req, res) => {
+        const ws = store.getActiveProjectRoot();
+        res.json({ skills: listAllSkills(ws, String(req.query.q || '')) });
+    });
+
+    // --- Agent Settings & Extended Agent Capabilities ---
     app.get('/api/agent/settings', (req, res) => {
         const s = store.getAgentSettings();
         res.json({
@@ -615,106 +813,152 @@ function createAgentBackend({
         });
     });
 
-    // --- Autonomous Plan -> Execute -> Observe -> Auto-Fix -> Verify Runner ---
-    async function runAutonomousLoop({ res, taskState }) {
+    app.get('/api/agent/prefs', (req, res) => {
+        res.json(store.getAgentPrefs());
+    });
+
+    app.post('/api/agent/prefs', (req, res) => {
+        res.json({ success: true, ...store.saveAgentPrefs(req.body || {}) });
+    });
+
+    // --- Unified Native Tool-Calling Agent Loop ---
+    async function runNativeAgentLoop({ res, taskState }) {
         const settings = store.getAgentSettings();
+        const prefs = store.getAgentPrefs();
+        const priv = store.getPrivacySettings();
         const maxSteps = settings.max_steps || 30;
-        let lastToolFailed = false;
+        const backupDir = path.join(store.getAccountDir(), 'snapshots');
+        const toolOpts = {
+            autoSnapshots: prefs.auto_file_snapshots !== false,
+            backupDir,
+            timeoutSec: prefs.terminal_timeout_sec || 120,
+            commandDenylist: prefs.command_denylist || [],
+        };
+
+        const personaBlock = priv.roleplay_enabled
+            ? 'Identitas: Shiro (ShiroHaru-Lyra-Agent), asisten teknik ramah dan ceria.'
+            : 'Identitas: ShiroHaru (ShiroHaru-Lyra-Agent), Autonomous Desktop AI Software & Windows Engineer. Berkomunikasi langsung, ringkas, profesional (bukan roleplay).';
 
         const systemPrompt = [
-            `Kamu adalah ShiroHaru-Lyra-Agent, Autonomous AI Software & Windows System Engineer.`,
-            `Workspace aktif saat ini: ${taskState.workspace}`,
-            `Hak OS Windows Administrator proses ini: ${checkIsOsAdmin() ? 'Elevated' : 'Standard User (UAC tersedia lewat run_admin_command)'}.`,
-            `ATURAN EKSEKUSI:`,
-            `1. Kamu HARUS bekerja otonom sampai tugas benar-benar selesai dan terverifikasi.`,
-            `2. Kamu HANYA boleh menjawab dengan 1 objek JSON valid per langkah (tanpa teks tambahan di luar JSON).`,
-            `3. Skema JSON yang valid:`,
-            `   - Perbarui rencana kerja: {"action":"update_plan","thought":"...","plan":{"goal":"...","steps":["langkah 1","langkah 2"]}}`,
-            `   - Panggil tool: {"action":"tool","thought":"...","tool":"NAMA_TOOL","args":{...}}`,
-            `   - Selesai: {"action":"finish","thought":"...","summary":"Ringkasan akhir untuk pengguna dalam Markdown yang jelas"}`,
-            `4. Tool yang tersedia:`,
-            `   - list_dir: {"path":"."}`,
-            `   - search_files: {"pattern":"nama_file","path":"."}`,
-            `   - read_file: {"path":"relatif/atau/absolut","start_line":1,"end_line":250}`,
-            `   - write_file: {"path":"...","content":"..."}`,
-            `   - edit_file: {"path":"...","target":"exact text","replacement":"new text"}`,
-            `   - delete_file: {"path":"..."}`,
-            `   - run_command: {"command":"perintah powershell","cwd":"."}`,
-            `   - run_admin_command: {"command":"perintah powershell elevated UAC","cwd":"."}`,
-            `5. WAJIB SELF-FIX: Jika hasil tool sebelumnya gagal/error, JANGAN pilih finish. Diagnosis penyebabnya, perbaiki kode/perintah, lalu jalankan ulang tes/verifikasi hingga berhasil.`,
+            personaBlock,
+            `Lingkungan PC Nyata: Windows (${os.release()}) | User Home ($USER / %USERPROFILE%): ${os.homedir()} | Workspace Aktif: ${taskState.workspace}`,
+            `Status Admin UAC: ${checkIsOsAdmin() ? 'Elevated Administrator' : 'Standard User (tersedia tool run_admin_command untuk hak Administrator)'}.`,
+            `KEMAMPUAN NYATA:`,
+            `- Kamu memiliki akses langsung ke filesystem dan Windows PowerShell melalui function/tool calls (${AGENT_TOOLS.map(t => t.name).join(', ')}).`,
+            `- JANGAN PERNAH mengaku tidak bisa mengakses file lokal, folder $USER, atau menjalankan terminal. Langsung panggil tool yang sesuai!`,
+            `- Jika pengguna menyapa atau bertanya hal konseptual biasa tanpa aksi sistem, jawab langsung dengan jelas dan cepat dalam bahasa pengguna.`,
+            `- Jika pengguna meminta inspeksi project, membuat/mengedit/menghapus file (termasuk di $USER / %USERPROFILE%), atau menjalankan skrip/perintah: lakukan dengan tool hingga tuntas dan terverifikasi.`,
+            `- WAJIB SELF-FIX: Jika hasil tool gagal (ok=false), analisis penyebab error lalu perbaiki dan uji ulang sebelum memberi ringkasan akhir.`,
         ].join('\n');
+
+        let lastToolFailed = false;
 
         while (taskState.stepCount < maxSteps) {
             if (taskState.sessionAutoAll === undefined) {
                 taskState.sessionAutoAll = (settings.approval_mode === 'auto_all');
             }
-            const messagesForLLM = [
+
+            const llmMessages = [
                 { role: 'system', content: systemPrompt },
                 ...taskState.agentMessages,
             ];
-            if (lastToolFailed) {
-                messagesForLLM.push({
+            if (lastToolFailed && prefs.auto_verify_self_heal !== false) {
+                llmMessages.push({
                     role: 'system',
-                    content: 'PERINGATAN VERIFIKASI: Langkah eksekusi terakhir GAGAL (ok=false). Kamu DILARANG memilih action "finish" sekarang. Perbaiki bug/error atau jalankan ulang verifikasi sampai berhasil.',
+                    content: 'TOOL_FAILURE_DETECTED: Eksekusi tool terakhir gagal. Jangan menyerah — periksa path/perintah lalu panggil tool perbaikan untuk menyelesaikannya.',
                 });
             }
 
-            let rawReply = '';
+            let turnResult;
             try {
-                rawReply = await callLLMChat({ store, messages: messagesForLLM, maxTokens: 4096, temperature: 0.15 });
+                turnResult = await callLLMAgentTurn({
+                    store,
+                    messages: llmMessages,
+                    tools: settings.enabled ? AGENT_TOOLS : [],
+                    maxTokens: 4096,
+                    temperature: 0.2,
+                });
             } catch (err) {
-                sendSse(res, { type: 'error', error: err.message });
-                sendSse(res, { type: 'done', status: 'error', reply: `Error menjalankan Agent: ${err.message}`, plan: taskState.plan });
-                return;
-            }
-
-            const parsed = extractFirstJsonObject(rawReply);
-            if (!parsed || !parsed.action) {
-                // Model returned plain text summary directly
-                taskState.finalReply = rawReply;
-                sendSse(res, { type: 'token', token: rawReply });
-                sendSse(res, { type: 'done', status: 'completed', reply: rawReply, plan: taskState.plan });
-                return;
-            }
-
-            taskState.agentMessages.push({ role: 'assistant', content: rawReply });
-
-            if (parsed.action === 'update_plan') {
-                if (parsed.plan) taskState.plan = parsed.plan;
-                sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
+                if (taskState.hasEmittedPlan) {
+                    taskState.plan.steps = taskState.plan.steps.map(st =>
+                        st.status === 'in_progress' || st.status === 'pending' ? { ...st, status: 'failed' } : st
+                    );
+                    sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
+                }
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step_id: `plan-${taskState.stepCount}`,
-                    title: 'Menyusun Rencana Eksekusi',
-                    subtitle: taskState.plan?.goal || 'Mengevaluasi langkah kerja',
-                    status: 'done',
+                    step: { id: 'llm-err', title: 'Koneksi Model Gagal', detail: err.message, status: 'error' },
                 });
-                taskState.agentMessages.push({ role: 'user', content: 'Rencana dicatat. Lanjutkan langsung ke eksekusi tool langkah pertama.' });
-                continue;
+                sendSse(res, { type: 'error', error: err.message });
+                sendSse(res, { type: 'done', status: 'error', reply: `Error menjalankan Agent: ${err.message}`, plan: taskState.hasEmittedPlan ? taskState.plan : null });
+                return;
             }
 
-            if (parsed.action === 'finish') {
-                if (lastToolFailed && taskState.selfFixRetries < 3) {
+            const toolCalls = Array.isArray(turnResult.toolCalls) ? turnResult.toolCalls : [];
+
+            if (toolCalls.length === 0) {
+                if (lastToolFailed && taskState.selfFixRetries < 2 && prefs.auto_verify_self_heal !== false) {
                     taskState.selfFixRetries++;
+                    taskState.agentMessages.push({ role: 'assistant', content: turnResult.text || '' });
                     taskState.agentMessages.push({
                         role: 'user',
-                        content: 'Ditolak sistem: perintah sebelumnya masih gagal. Silakan perbaiki terlebih dahulu sebelum finish.',
+                        content: 'Verifikasi otomatis mendeteksi tool sebelumnya masih error. Silakan panggil tool perbaikan atau verifikasi sebelum mengakhiri.',
                     });
                     continue;
                 }
-                const summary = parsed.summary || 'Semua langkah telah selesai dieksekusi.';
-                taskState.finalReply = summary;
+                const finalReply = turnResult.text || 'Selesai.';
+                taskState.finalReply = finalReply;
+                if (taskState.hasEmittedPlan) {
+                    taskState.plan.steps = taskState.plan.steps.map(st =>
+                        st.status === 'in_progress' || st.status === 'pending' ? { ...st, status: 'done' } : st
+                    );
+                    sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
+                }
+                sendSse(res, {
+                    type: 'agent_trace_step',
+                    step: { id: 'synth', title: 'Menyusun Jawaban Akhir', detail: `${turnResult.modelUsed || 'Active Model'}`, status: 'done' },
+                });
                 sendSse(res, { type: 'thought_done' });
-                sendSse(res, { type: 'token', token: summary });
-                sendSse(res, { type: 'done', status: 'completed', reply: summary, plan: taskState.plan });
+                sendSse(res, { type: 'token', token: finalReply });
+                sendSse(res, {
+                    type: 'done',
+                    status: 'completed',
+                    reply: finalReply,
+                    plan: taskState.hasEmittedPlan ? taskState.plan : null,
+                    quota: store.getUsageQuota(),
+                });
+                if (taskState.stepCount > 0) {
+                    notifyDesktop('ShiroHaru Agent Selesai', `${taskState.stepCount} aksi selesai dijalankan.`);
+                }
                 return;
             }
 
-            if (parsed.action === 'tool') {
-                const toolName = String(parsed.tool || '');
-                const args = parsed.args || {};
-                const riskInfo = classifyToolRisk(toolName, args);
+            // Record assistant tool_call turn
+            taskState.agentMessages.push({
+                role: 'assistant',
+                content: turnResult.text || '',
+                tool_calls: toolCalls,
+            });
 
+            // Execute each requested tool call sequentially
+            for (const tc of toolCalls) {
+                if (tc.name === 'update_plan') {
+                    taskState.hasEmittedPlan = true;
+                    taskState.plan = {
+                        goal: String(tc.args?.goal || taskState.plan.goal),
+                        steps: formatPlanSteps(tc.args?.steps || []),
+                    };
+                    sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
+                    taskState.agentMessages.push({
+                        role: 'tool',
+                        tool_call_id: tc.id,
+                        name: tc.name,
+                        content: 'Plan updated.',
+                    });
+                    continue;
+                }
+
+                const riskInfo = classifyToolRisk(tc.name, tc.args || {});
                 const needsAsk = (() => {
                     if (riskInfo.risk === 'read') return false;
                     if (riskInfo.risk === 'admin') return !(settings.allow_admin && taskState.sessionAutoAdmin);
@@ -724,41 +968,59 @@ function createAgentBackend({
                     return true;
                 })();
 
+                if (!taskState.hasEmittedPlan) {
+                    taskState.hasEmittedPlan = true;
+                    taskState.plan = {
+                        goal: taskState.goalTitle,
+                        steps: [{ title: riskInfo.reason, status: 'in_progress', risk: riskInfo.risk }],
+                    };
+                    sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
+                }
+
                 if (needsAsk) {
-                    taskState.pendingTool = { tool: toolName, args, risk: riskInfo.risk, reason: riskInfo.reason };
+                    taskState.pendingTool = { id: tc.id, tool: tc.name, args: tc.args || {}, risk: riskInfo.risk, reason: riskInfo.reason };
                     pendingTasks.set(taskState.taskId, taskState);
                     sendSse(res, {
                         type: 'approval_required',
                         task_id: taskState.taskId,
                         plan: taskState.plan,
                         pending_action: {
-                            tool: toolName,
-                            args,
+                            tool: tc.name,
+                            args: tc.args || {},
                             risk: riskInfo.risk,
                             reason: riskInfo.reason,
                         },
                     });
+                    notifyDesktop('ShiroHaru Memerlukan Persetujuan', `${tc.name}: ${riskInfo.reason}`);
                     return;
                 }
 
                 taskState.stepCount++;
+                const traceId = `exec-${taskState.stepCount}`;
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step_id: `exec-${taskState.stepCount}`,
-                    title: `Menjalankan ${toolName}`,
-                    subtitle: riskInfo.reason,
-                    status: 'running',
+                    step: { id: traceId, title: `Menjalankan ${tc.name}`, detail: riskInfo.reason, status: 'running' },
                 });
 
-                const toolRes = executeLocalTool(toolName, args, taskState.workspace);
+                const toolRes = executeLocalTool(tc.name, tc.args || {}, taskState.workspace, toolOpts);
                 lastToolFailed = !toolRes.ok;
+
+                if (taskState.hasEmittedPlan && Array.isArray(taskState.plan.steps)) {
+                    taskState.plan.steps.push({
+                        title: `${tc.name}: ${String(tc.args?.path || tc.args?.command || tc.args?.pattern || '').slice(0, 60)}`.replace(/:\s*$/, ''),
+                        status: toolRes.ok ? 'done' : 'failed',
+                        risk: riskInfo.risk,
+                    });
+                }
 
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step_id: `exec-${taskState.stepCount}`,
-                    title: `Menjalankan ${toolName}`,
-                    subtitle: toolRes.ok ? 'Selesai' : `Gagal (memicu auto-fix): ${toolRes.output.slice(0, 80)}`,
-                    status: toolRes.ok ? 'done' : 'error',
+                    step: {
+                        id: traceId,
+                        title: `Menjalankan ${tc.name}`,
+                        detail: toolRes.ok ? 'Berhasil' : `Gagal: ${String(toolRes.output || '').slice(0, 90)}`,
+                        status: toolRes.ok ? 'done' : 'error',
+                    },
                 });
 
                 sendSse(res, {
@@ -766,25 +1028,26 @@ function createAgentBackend({
                     task_id: taskState.taskId,
                     plan: taskState.plan,
                     step_index: taskState.stepCount,
-                    tool: toolName,
-                    args,
+                    tool: tc.name,
+                    args: tc.args || {},
                     risk: riskInfo.risk,
                     status: toolRes.ok ? 'done' : 'error',
                     output: toolRes.output,
                 });
 
                 taskState.agentMessages.push({
-                    role: 'user',
-                    content: `Hasil Tool ${toolName} (ok=${toolRes.ok}):\n${toolRes.output}`,
+                    role: 'tool',
+                    tool_call_id: tc.id,
+                    name: tc.name,
+                    content: toolRes.output,
                 });
-                continue;
             }
         }
 
-        const capMsg = 'Batas maksimum langkah otonom tercapai. Gunakan lanjutkan jika masih ada pekerjaan tersisa.';
+        const capMsg = 'Batas maksimum langkah otonom tercapai. Kirim pesan lanjutan untuk meneruskan tugas ini.';
         taskState.finalReply = capMsg;
         sendSse(res, { type: 'token', token: capMsg });
-        sendSse(res, { type: 'done', status: 'completed', reply: capMsg, plan: taskState.plan });
+        sendSse(res, { type: 'done', status: 'completed', reply: capMsg, plan: taskState.hasEmittedPlan ? taskState.plan : null, quota: store.getUsageQuota() });
     }
 
     app.post('/api/agent/approve', async (req, res) => {
@@ -811,7 +1074,15 @@ function createAgentBackend({
         if (decision === 'approve_admin') taskState.sessionAutoAdmin = true;
 
         taskState.stepCount++;
-        const toolRes = executeLocalTool(pending.tool, pending.args, taskState.workspace);
+        const prefs = store.getAgentPrefs();
+        const backupDir = path.join(store.getAccountDir(), 'snapshots');
+        const toolRes = executeLocalTool(pending.tool, pending.args, taskState.workspace, {
+            autoSnapshots: prefs.auto_file_snapshots !== false,
+            backupDir,
+            timeoutSec: prefs.terminal_timeout_sec || 120,
+            commandDenylist: prefs.command_denylist || [],
+        });
+
         sendSse(res, {
             type: 'agent_step',
             task_id: taskState.taskId,
@@ -823,12 +1094,15 @@ function createAgentBackend({
             status: toolRes.ok ? 'done' : 'error',
             output: toolRes.output,
         });
+
         taskState.agentMessages.push({
-            role: 'user',
-            content: `Pengguna menyetujui (${decision}). Hasil Tool ${pending.tool} (ok=${toolRes.ok}):\n${toolRes.output}`,
+            role: 'tool',
+            tool_call_id: pending.id || ('fc_' + pending.tool),
+            name: pending.tool,
+            content: toolRes.output,
         });
 
-        await runAutonomousLoop({ res, taskState });
+        await runNativeAgentLoop({ res, taskState });
 
         if (taskState.finalReply) {
             const history = store.getSessionMessages(taskState.sessionId);
@@ -851,10 +1125,9 @@ function createAgentBackend({
         initSse(res);
         sendSse(res, { type: 'init', session_id: sessionId });
 
-        // Handle quick security commands (/turbo, /default)
         if (/^\/turbo\b/i.test(message)) {
             store.saveAgentSettings({ approval_mode: 'auto_all' });
-            const reply = 'Mode keamanan **Turbo (`auto_all`)** diaktifkan. Agent sekarang merencanakan, mengeksekusi, dan memperbaiki error secara otonom penuh.';
+            const reply = 'Mode keamanan **Turbo (`auto_all`)** diaktifkan.';
             history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
             history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
             store.saveSessionMessages(sessionId, history);
@@ -865,12 +1138,21 @@ function createAgentBackend({
         }
         if (/^\/default\b/i.test(message)) {
             store.saveAgentSettings({ approval_mode: 'ask' });
-            const reply = 'Mode keamanan **Default (`ask`)** diaktifkan. Agent akan meminta konfirmasi sebelum mengubah berkas atau mengeksekusi perintah sistem.';
+            const reply = 'Mode keamanan **Default (`ask`)** diaktifkan.';
             history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
             history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
             store.saveSessionMessages(sessionId, history);
             sendSse(res, { type: 'token', token: reply });
             sendSse(res, { type: 'done', reply, session_id: sessionId });
+            res.end();
+            return;
+        }
+
+        // Enforce 5-hour / 7-day Usage Quota (Unlimited for Developer Email)
+        const quotaRes = store.consumeUsageQuota();
+        if (!quotaRes.allowed) {
+            sendSse(res, { type: 'error', error: quotaRes.reason });
+            sendSse(res, { type: 'done', status: 'quota_exceeded', reply: quotaRes.reason, quota: quotaRes.quota, session_id: sessionId });
             res.end();
             return;
         }
@@ -885,14 +1167,11 @@ function createAgentBackend({
         store.saveSessionMessages(sessionId, history);
 
         const workspace = store.getActiveProjectRoot();
-        const agentSettings = store.getAgentSettings();
+        const taskId = 'task-' + crypto.randomBytes(5).toString('hex');
 
         sendSse(res, {
             type: 'agent_trace_step',
-            step_id: 'ctx-read',
-            title: 'Memuat Konteks Project & Skills',
-            subtitle: `Workspace: ${path.basename(workspace)}`,
-            status: 'running',
+            step: { id: 'ctx-read', title: 'Analyze Request & Workspace Context', detail: `Project: ${path.basename(workspace)}`, status: 'running' },
         });
 
         const mentionCtx = resolveAtMentionsContext(workspace, mentions, message);
@@ -903,124 +1182,118 @@ function createAgentBackend({
 
         sendSse(res, {
             type: 'agent_trace_step',
-            step_id: 'ctx-read',
-            title: 'Memuat Konteks Project & Skills',
-            subtitle: 'Konteks siap',
-            status: 'done',
+            step: { id: 'ctx-read', title: 'Analyze Request & Workspace Context', detail: 'Context ready', status: 'done' },
         });
 
-        const shouldRunAgent = agentSettings.enabled && isAgentTaskRequest(message, mentions, skills);
+        const initialUserContent = message + (extraContext || `\n\n[ACTIVE WORKSPACE OVERVIEW]\n${buildProjectOverview(workspace, 4000)}`);
+        const taskState = {
+            taskId,
+            sessionId,
+            workspace,
+            goalTitle: message.slice(0, 120),
+            hasEmittedPlan: false,
+            stepCount: 0,
+            selfFixRetries: 0,
+            sessionAutoAll: store.getAgentSettings().approval_mode === 'auto_all',
+            sessionAutoAdmin: Boolean(store.getAgentSettings().allow_admin),
+            plan: { goal: message.slice(0, 120), steps: [] },
+            agentMessages: [
+                ...history.slice(-10, -1).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
+                { role: 'user', content: initialUserContent },
+            ],
+            pendingTool: null,
+            finalReply: '',
+        };
 
-        if (shouldRunAgent) {
-            const taskId = 'task-' + crypto.randomBytes(5).toString('hex');
-            const initialUserContent = message + (extraContext ? `\n\n${extraContext}` : `\n\n[PROJECT OVERVIEW]\n${buildProjectOverview(workspace, 4000)}`);
-            const taskState = {
-                taskId,
-                sessionId,
-                workspace,
-                stepCount: 0,
-                selfFixRetries: 0,
-                sessionAutoAll: agentSettings.approval_mode === 'auto_all',
-                sessionAutoAdmin: Boolean(agentSettings.allow_admin),
-                plan: { goal: message.slice(0, 120), steps: ['Inspeksi & Analisis', 'Eksekusi Perubahan', 'Verifikasi Hasil'] },
-                agentMessages: [
-                    ...history.slice(-8, -1).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
-                    { role: 'user', content: initialUserContent },
-                ],
-                pendingTool: null,
-                finalReply: '',
-            };
+        await runNativeAgentLoop({ res, taskState });
 
-            sendSse(res, { type: 'agent_plan', task_id: taskId, plan: taskState.plan });
-            await runAutonomousLoop({ res, taskState });
-
-            if (taskState.finalReply) {
-                history.push({
-                    id: 'a-' + Date.now(),
-                    role: 'assistant',
-                    content: taskState.finalReply,
-                    timestamp: new Date().toISOString(),
-                });
-                store.saveSessionMessages(sessionId, history);
-            }
-            res.end();
-            return;
-        }
-
-        // Standard conversational stream via active provider (Sandbase, Google AI Studio, or ShiroHaru-KEY)
-        const priv = store.getPrivacySettings();
-        const personaSys = priv.roleplay_enabled
-            ? 'Kamu adalah Shiro (ShiroHaru-Lyra-Agent), adik perempuan yang hangat, cerdas, dan cekatan membantu Kakak.'
-            : 'Kamu adalah ShiroHaru-Lyra-Agent, asisten AI engineering profesional yang akurat, ringkas, dan jelas.';
-
-        const chatMsgs = [
-            { role: 'system', content: personaSys + (extraContext ? `\n${extraContext}` : '') },
-            ...history.slice(-14).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
-        ];
-
-        sendSse(res, {
-            type: 'agent_trace_step',
-            step_id: 'synth',
-            title: 'Reasoning & Solution Synthesis',
-            subtitle: 'Menghubungi model aktif...',
-            status: 'running',
-        });
-
-        try {
-            let fullReply = '';
-            let traceClosed = false;
-            fullReply = await callLLMChat({
-                store,
-                messages: chatMsgs,
-                maxTokens: 4096,
-                temperature: 0.4,
-                onToken: (tok) => {
-                    if (!traceClosed) {
-                        traceClosed = true;
-                        sendSse(res, {
-                            type: 'agent_trace_step',
-                            step_id: 'synth',
-                            title: 'Reasoning & Solution Synthesis',
-                            subtitle: 'Selesai',
-                            status: 'done',
-                        });
-                        sendSse(res, { type: 'thought_done' });
-                    }
-                    sendSse(res, { type: 'token', token: tok });
-                },
-            });
-
-            if (!traceClosed) {
-                sendSse(res, {
-                    type: 'agent_trace_step',
-                    step_id: 'synth',
-                    title: 'Reasoning & Solution Synthesis',
-                    subtitle: 'Selesai',
-                    status: 'done',
-                });
-                sendSse(res, { type: 'thought_done' });
-            }
-
+        if (taskState.finalReply) {
             history.push({
                 id: 'a-' + Date.now(),
                 role: 'assistant',
-                content: fullReply,
+                content: taskState.finalReply,
                 timestamp: new Date().toISOString(),
             });
             store.saveSessionMessages(sessionId, history);
-            sendSse(res, { type: 'done', reply: fullReply, session_id: sessionId });
-        } catch (err) {
-            sendSse(res, {
-                type: 'agent_trace_step',
-                step_id: 'synth',
-                title: 'Reasoning & Solution Synthesis',
-                subtitle: 'Gagal terhubung ke API Provider',
-                status: 'error',
-            });
-            sendSse(res, { type: 'error', error: err.message });
-            sendSse(res, { type: 'done', reply: `Gagal memproses permintaan: ${err.message}`, session_id: sessionId });
         }
         res.end();
+    });
+
+    // --- Automations CRUD & Background Scheduler ---
+    async function executeAutomationItem(autoItem) {
+        if (!autoItem || activeAutoRuns.has(autoItem.id)) return autoItem;
+        activeAutoRuns.add(autoItem.id);
+        try {
+            const ws = autoItem.workspace && fs.existsSync(autoItem.workspace) ? autoItem.workspace : store.getActiveProjectRoot();
+            const turn = await callLLMAgentTurn({
+                store,
+                messages: [
+                    { role: 'system', content: `You are running scheduled automation "${autoItem.name}" inside Windows workspace "${ws}". Use tools to complete the task cleanly.` },
+                    { role: 'user', content: autoItem.prompt },
+                ],
+                tools: AGENT_TOOLS,
+                maxTokens: 2048,
+                temperature: 0.2,
+            });
+            let outText = turn.text || '';
+            if (Array.isArray(turn.toolCalls) && turn.toolCalls.length > 0) {
+                const logs = [];
+                for (const tc of turn.toolCalls.slice(0, 6)) {
+                    const tr = executeLocalTool(tc.name, tc.args || {}, ws, { autoSnapshots: true, backupDir: path.join(store.getAccountDir(), 'snapshots') });
+                    logs.push(`[${tc.name}] ${tr.output}`);
+                }
+                outText = logs.join('\n') || outText;
+            }
+            const updated = store.recordAutomationRun(autoItem.id, { status: 'done', output: outText || 'Completed', run_at: Date.now() });
+            notifyDesktop(`Automation: ${autoItem.name}`, (outText || 'Completed successfully').slice(0, 140));
+            return updated;
+        } catch (err) {
+            const updated = store.recordAutomationRun(autoItem.id, { status: 'error', output: err.message, run_at: Date.now() });
+            notifyDesktop(`Automation Failed: ${autoItem.name}`, err.message.slice(0, 140));
+            return updated;
+        } finally {
+            activeAutoRuns.delete(autoItem.id);
+        }
+    }
+
+    const schedulerTimer = setInterval(() => {
+        const now = Date.now();
+        for (const item of store.loadAutomations()) {
+            if (item.enabled && item.next_run_at && now >= item.next_run_at && !activeAutoRuns.has(item.id)) {
+                executeAutomationItem(item).catch(() => {});
+            }
+        }
+    }, 30000);
+    if (schedulerTimer.unref) schedulerTimer.unref();
+
+    app.get('/api/automations', (req, res) => {
+        res.json({ automations: store.loadAutomations() });
+    });
+
+    app.post('/api/automations', (req, res) => {
+        const body = req.body || {};
+        if (!String(body.prompt || '').trim()) {
+            return res.status(400).json({ success: false, error: 'Prompt automation wajib diisi.' });
+        }
+        const saved = store.saveAutomation(body);
+        res.json({ success: true, automation: saved, automations: store.loadAutomations() });
+    });
+
+    app.put('/api/automations/:id', (req, res) => {
+        const saved = store.saveAutomation({ ...(req.body || {}), id: req.params.id });
+        res.json({ success: true, automation: saved, automations: store.loadAutomations() });
+    });
+
+    app.delete('/api/automations/:id', (req, res) => {
+        const list = store.deleteAutomation(req.params.id);
+        res.json({ success: true, automations: list });
+    });
+
+    app.post('/api/automations/:id/run', async (req, res) => {
+        const found = store.loadAutomations().find(a => a.id === req.params.id);
+        if (!found) return res.status(404).json({ success: false, error: 'Automation not found' });
+        const updated = await executeAutomationItem(found);
+        res.json({ success: true, automation: updated, automations: store.loadAutomations() });
     });
 
     function start(port = 0) {

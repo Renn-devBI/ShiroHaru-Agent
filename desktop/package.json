@@ -1,6 +1,6 @@
 {
   "name": "shiroharu-agent",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ShiroHaru Autonomous AI Agent Desktop Application",
   "main": "main.js",
   "author": "Tim Renn ShiroHaru",
@@ -15,6 +15,7 @@
     "express": "^4.19.2"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "electron": "^35.1.5",
     "electron-builder": "^25.1.8"
   },
@@ -30,6 +31,10 @@
       "main.js",
       "preload.js",
       "server/**/*",
+      "build/icon-light.png",
+      "build/icon-dark.png",
+      "build/icon.ico",
+      "config/**/*",
       "package.json"
     ],
     "extraResources": [

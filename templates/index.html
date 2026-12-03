@@ -3,19 +3,104 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ShiroHaru AI Agent</title>
-    <meta name="theme-color" content="#0f1012">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23181a1f'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' text-anchor='middle' fill='%23ececef'%3ES%3C/text%3E%3C/svg%3E">
+    <title>ShiroHaru</title>
+    <meta name="theme-color" content="#101114">
+    <link rel="icon" href="/static/icons/shiroharu-dark.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=4.0.0">
+    <link rel="stylesheet" href="/static/style.css?v=5.0.0">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-    <script src="/static/theme.js?v=3.2.0"></script>
+    <script src="/static/theme.js?v=5.0.0"></script>
 </head>
-<body>
+<body class="desktop-shell">
+    <!-- Startup Splash Animation -->
+    <div id="startup-splash" class="startup-splash" aria-hidden="true">
+        <div class="startup-splash-inner">
+            <img src="/static/icons/shiroharu-dark.svg" alt="ShiroHaru" class="shiro-theme-icon startup-splash-logo">
+            <div class="startup-splash-wordmark">ShiroHaru</div>
+            <div class="startup-splash-sub">Autonomous AI Agent</div>
+        </div>
+    </div>
+
+    <!-- Antigravity-style Native Window Titlebar & Menu Bar -->
+    <header class="desktop-titlebar" id="desktop-titlebar">
+        <div class="dt-left">
+            <div class="dt-brand">
+                <img src="/static/icons/shiroharu-dark.svg" alt="ShiroHaru" class="shiro-theme-icon dt-app-icon">
+                <span class="dt-app-name">ShiroHaru</span>
+            </div>
+            <nav class="dt-menubar" id="dt-menubar" aria-label="Application Menu">
+                <div class="dt-menu-wrap">
+                    <button type="button" class="dt-menu-btn" data-menu="shiroharu" data-i18n="menu_app">ShiroHaru</button>
+                    <div class="dt-menu-dropdown hidden" id="dt-menu-shiroharu">
+                        <button type="button" class="dt-menu-item" onclick="openSettings('general'); closeTitleMenus()"><i class="ph ph-gear"></i><span data-i18n="settings">Settings</span></button>
+                        <button type="button" class="dt-menu-item" onclick="openSettings('account'); closeTitleMenus()"><i class="ph ph-gauge"></i><span data-i18n="menu_quota">Usage Quota &amp; Account</span></button>
+                        <button type="button" class="dt-menu-item" onclick="openSettings('automations'); closeTitleMenus()"><i class="ph ph-clock-clockwise"></i><span data-i18n="automations_title">Automations</span></button>
+                        <div class="dt-menu-sep"></div>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowClose?.(); closeTitleMenus()"><i class="ph ph-sign-out"></i><span data-i18n="menu_quit">Quit ShiroHaru</span></button>
+                    </div>
+                </div>
+                <div class="dt-menu-wrap">
+                    <button type="button" class="dt-menu-btn" data-menu="workspace" data-i18n="menu_workspace">Workspace</button>
+                    <div class="dt-menu-dropdown hidden" id="dt-menu-workspace">
+                        <button type="button" class="dt-menu-item" onclick="promptAddProject(); closeTitleMenus()"><i class="ph ph-folder-plus"></i><span data-i18n="menu_open_project">Open Project Folder...</span></button>
+                        <button type="button" class="dt-menu-item" onclick="createNewSession(); closeTitleMenus()"><i class="ph ph-plus"></i><span data-i18n="new_chat">New Conversation</span></button>
+                        <button type="button" class="dt-menu-item" onclick="exportActiveSession(); closeTitleMenus()"><i class="ph ph-download-simple"></i><span data-i18n="menu_export_chat">Export Conversation</span></button>
+                        <div class="dt-menu-sep"></div>
+                        <button type="button" class="dt-menu-item item-danger" onclick="clearAllSessionsConfirm(); closeTitleMenus()"><i class="ph ph-trash"></i><span data-i18n="menu_clear_all_chats">Delete All Conversations</span></button>
+                    </div>
+                </div>
+                <div class="dt-menu-wrap">
+                    <button type="button" class="dt-menu-btn" data-menu="view" data-i18n="menu_view">View</button>
+                    <div class="dt-menu-dropdown hidden" id="dt-menu-view">
+                        <button type="button" class="dt-menu-item" onclick="toggleSidebarDesktop(); closeTitleMenus()"><i class="ph ph-sidebar-simple"></i><span data-i18n="menu_toggle_sidebar">Toggle Left Sidebar</span></button>
+                        <button type="button" class="dt-menu-item" onclick="toggleRightViewPanel(); closeTitleMenus()"><i class="ph ph-layout"></i><span data-i18n="menu_toggle_inspector">Toggle View Inspector</span></button>
+                        <button type="button" class="dt-menu-item" onclick="openRightViewTab('explorer'); closeTitleMenus()"><i class="ph ph-files"></i><span data-i18n="view_explorer">Workspace Explorer</span></button>
+                        <button type="button" class="dt-menu-item" onclick="openRightViewTab('terminal'); closeTitleMenus()"><i class="ph ph-terminal-window"></i><span data-i18n="view_terminal">Integrated Terminal</span></button>
+                        <div class="dt-menu-sep"></div>
+                        <button type="button" class="dt-menu-item" onclick="toggleLightDarkPreset(); closeTitleMenus()"><i class="ph ph-sun-dim"></i><span data-i18n="menu_toggle_theme">Switch Light / Dark Theme</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowZoom?.('in'); closeTitleMenus()"><i class="ph ph-magnifying-glass-plus"></i><span data-i18n="menu_zoom_in">Zoom In</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowZoom?.('out'); closeTitleMenus()"><i class="ph ph-magnifying-glass-minus"></i><span data-i18n="menu_zoom_out">Zoom Out</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowZoom?.('reset'); closeTitleMenus()"><i class="ph ph-arrows-in"></i><span data-i18n="menu_zoom_reset">Reset Zoom</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowFullscreen?.(); closeTitleMenus()"><i class="ph ph-corners-out"></i><span data-i18n="fullscreen">Toggle Fullscreen</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowDevTools?.(); closeTitleMenus()"><i class="ph ph-code"></i><span>Toggle Developer Tools</span></button>
+                    </div>
+                </div>
+                <div class="dt-menu-wrap">
+                    <button type="button" class="dt-menu-btn" data-menu="window" data-i18n="menu_window">Window</button>
+                    <div class="dt-menu-dropdown hidden" id="dt-menu-window">
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowMinimize?.(); closeTitleMenus()"><i class="ph ph-minus"></i><span data-i18n="menu_minimize">Minimize</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowMaximizeToggle?.(); closeTitleMenus()"><i class="ph ph-square"></i><span data-i18n="menu_maximize">Maximize / Restore</span></button>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowReload?.(); closeTitleMenus()"><i class="ph ph-arrow-clockwise"></i><span data-i18n="menu_reload">Reload Window</span></button>
+                        <button type="button" class="dt-menu-item" onclick="toggleAlwaysOnTopDesktop(); closeTitleMenus()"><i class="ph ph-push-pin"></i><span data-i18n="menu_always_top">Always on Top</span></button>
+                        <div class="dt-menu-sep"></div>
+                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.relaunchAsAdmin?.(); closeTitleMenus()"><i class="ph ph-shield-star"></i><span data-i18n="menu_relaunch_admin">Restart as Administrator (UAC)</span></button>
+                    </div>
+                </div>
+            </nav>
+        </div>
+        <div class="dt-right">
+            <button type="button" class="dt-quick-btn" id="dt-view-toggle-btn" onclick="toggleRightViewPanel()" title="Toggle View Inspector">
+                <i class="ph ph-layout"></i>
+                <span data-i18n="view_panel_btn">View</span>
+            </button>
+            <button type="button" class="dt-quick-btn" onclick="openSettings('automations')" title="Automations">
+                <i class="ph ph-clock-clockwise"></i>
+            </button>
+            <button type="button" class="dt-quick-btn" id="dt-theme-btn" onclick="toggleLightDarkPreset()" title="Switch Light / Dark Theme">
+                <i class="ph ph-moon" id="dt-theme-icon"></i>
+            </button>
+            <div class="dt-win-controls">
+                <button type="button" class="dt-win-btn" onclick="window.shiroDesktop?.windowMinimize?.()" aria-label="Minimize" title="Minimize"><i class="ph ph-minus"></i></button>
+                <button type="button" class="dt-win-btn" id="dt-max-btn" onclick="window.shiroDesktop?.windowMaximizeToggle?.()" aria-label="Maximize" title="Maximize"><i class="ph ph-square"></i></button>
+                <button type="button" class="dt-win-btn is-close" onclick="window.shiroDesktop?.windowClose?.()" aria-label="Close" title="Close"><i class="ph ph-x"></i></button>
+            </div>
+        </div>
+    </header>
+
     <div class="app-layout">
         <!-- Sidebar riwayat -->
         <aside class="chat-sidebar" id="chat-sidebar" aria-label="Navigasi riwayat percakapan">
@@ -30,8 +115,8 @@
             </div>
 
             <div class="sidebar-section-head sidebar-projects-head">
-                <span>Projects</span>
-                <button type="button" class="btn-icon-xs" id="sidebar-add-project-btn" onclick="promptAddProject()" title="Buka / Tambah Folder Project">
+                <span data-i18n="projects_label">Projects</span>
+                <button type="button" class="btn-icon-xs" id="sidebar-add-project-btn" onclick="promptAddProject()" title="Add Project Folder">
                     <i class="ph ph-folder-plus"></i>
                 </button>
             </div>
@@ -39,6 +124,9 @@
 
             <div class="sidebar-section-head">
                 <span data-i18n="chat_history">Conversations</span>
+                <button type="button" class="btn-icon-xs" id="sidebar-clear-chats-btn" onclick="clearAllSessionsConfirm()" title="Clear all conversations" data-i18n-title="clear_all_chats_tooltip">
+                    <i class="ph ph-trash"></i>
+                </button>
             </div>
 
             <div class="sidebar-session-list" id="sidebar-session-list">
@@ -61,6 +149,13 @@
                         </span>
                         <span class="sidebar-item-hint" data-i18n="inspector">Inspektur</span>
                     </button>
+                    <button id="sidebar-automations-btn" class="btn-sidebar-footer" type="button" onclick="openSettings('automations')">
+                        <span class="btn-sidebar-footer-left">
+                            <i class="ph ph-clock-clockwise"></i>
+                            <span data-i18n="automations_title">Automations</span>
+                        </span>
+                        <span class="sidebar-item-hint" data-i18n="automations_hint">Jadwal</span>
+                    </button>
                     <button id="sidebar-settings-btn" class="btn-sidebar-footer" type="button">
                         <span class="btn-sidebar-footer-left">
                             <i class="ph ph-gear"></i>
@@ -69,11 +164,11 @@
                         <span class="sidebar-item-hint" data-i18n="configuration">Konfigurasi</span>
                     </button>
                 </div>
-                <button type="button" class="sidebar-account-card" id="sidebar-account-card" onclick="openSettings('account')" title="Akun Google &amp; Sinkronisasi Project">
+                <button type="button" class="sidebar-account-card" id="sidebar-account-card" onclick="openSettings('account')" title="Google Account &amp; Project Sync">
                     <div class="account-avatar-badge" id="sidebar-account-avatar">G</div>
                     <div class="account-meta">
-                        <span class="account-name" id="sidebar-account-name">Sign in with Google</span>
-                        <span class="account-email" id="sidebar-account-email">Sinkronkan sesi &amp; project</span>
+                        <span class="account-name" id="sidebar-account-name" data-i18n="sign_in_google">Sign in with Google</span>
+                        <span class="account-email" id="sidebar-account-email" data-i18n="sync_sessions_projects">Sync sessions &amp; projects</span>
                     </div>
                 </button>
             </div>
@@ -185,22 +280,33 @@
             </div>
 
             <main class="chat-viewport" id="chat-viewport">
-                <div id="chat-messages" class="messages-list" role="log" aria-live="polite" aria-label="Percakapan">
-                    <div class="message assistant">
-                        <div class="avatar shiro-avatar">S</div>
-                        <div class="bubble" data-i18n="welcome_greeting">Halo Kakak. Ada yang bisa Shiro bantu hari ini?</div>
+                <!-- Interactive Empty-State Start Hero (Google AI-inspired reactive wave) -->
+                <section id="chat-start-hero" class="chat-start-hero">
+                    <canvas id="hero-wave-canvas" class="hero-wave-canvas" aria-hidden="true"></canvas>
+                    <div class="hero-content">
+                        <img src="/static/icons/shiroharu-dark.svg" alt="ShiroHaru" class="shiro-theme-icon hero-logo-icon">
+                        <h1 class="hero-title">ShiroHaru</h1>
+                        <p class="hero-subtitle" data-i18n="hero_subtitle">Autonomous AI Software &amp; Windows System Agent</p>
+                        <div class="hero-chips">
+                            <button type="button" class="hero-chip" onclick="useStarterPrompt('@project Analyze architecture and find any bugs')"><i class="ph ph-magnifying-glass"></i> <span data-i18n="chip_analyze">Analyze @project</span></button>
+                            <button type="button" class="hero-chip" onclick="useStarterPrompt('/plan Create a script in $USER and verify it runs cleanly')"><i class="ph ph-terminal-window"></i> <span data-i18n="chip_create">Create &amp; Execute</span></button>
+                            <button type="button" class="hero-chip" onclick="openSettings('automations')"><i class="ph ph-clock-clockwise"></i> <span data-i18n="automations_title">Automations</span></button>
+                            <button type="button" class="hero-chip" onclick="promptAddProject()"><i class="ph ph-folder-open"></i> <span data-i18n="chip_open_project">Open Project</span></button>
+                        </div>
                     </div>
+                </section>
 
+                <div id="chat-messages" class="messages-list" role="log" aria-live="polite" aria-label="Percakapan">
                     <div id="typing-indicator" class="message assistant hidden">
-                        <div class="avatar shiro-avatar">S</div>
-                        <div class="bubble typing" aria-label="Shiro sedang memproses">
+                        <div class="avatar shiro-avatar"><img src="/static/icons/shiroharu-dark.svg" alt="ShiroHaru" class="shiro-theme-icon"></div>
+                        <div class="bubble typing" aria-label="ShiroHaru is processing">
                             <div class="typing-pill">
                                 <div class="typing-dots">
                                     <span class="dot"></span>
                                     <span class="dot"></span>
                                     <span class="dot"></span>
                                 </div>
-                                <span class="typing-status-text" id="typing-status-text" data-i18n="status_thinking">Shiro sedang berpikir...</span>
+                                <span class="typing-status-text" id="typing-status-text" data-i18n="status_thinking">ShiroHaru sedang berpikir...</span>
                             </div>
                         </div>
                     </div>
@@ -366,6 +472,43 @@
                 </div>
             </aside>
         </div>
+
+        <!-- Right-Side Antigravity View Inspector (Explorer / Preview / Terminal) -->
+        <aside id="right-view-panel" class="right-view-panel hidden" aria-label="Workspace Inspector">
+            <div class="rvp-header">
+                <div class="rvp-tabs" role="tablist">
+                    <button type="button" class="rvp-tab active" data-rvp-tab="explorer" onclick="openRightViewTab('explorer')"><i class="ph ph-files"></i> <span data-i18n="view_explorer">Explorer</span></button>
+                    <button type="button" class="rvp-tab" data-rvp-tab="preview" onclick="openRightViewTab('preview')"><i class="ph ph-file-code"></i> <span data-i18n="view_preview">Preview</span></button>
+                    <button type="button" class="rvp-tab" data-rvp-tab="terminal" onclick="openRightViewTab('terminal')"><i class="ph ph-terminal-window"></i> <span data-i18n="view_terminal">Terminal</span></button>
+                </div>
+                <button type="button" class="btn-icon-xs" onclick="toggleRightViewPanel(false)" title="Close Panel">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="rvp-body">
+                <div id="rvp-pane-explorer" class="rvp-pane active">
+                    <div class="rvp-toolbar">
+                        <span id="rvp-ws-path" class="rvp-ws-path">Workspace</span>
+                        <button type="button" class="btn-icon-xs" onclick="refreshWorkspaceTree()" title="Refresh"><i class="ph ph-arrows-clockwise"></i></button>
+                    </div>
+                    <div id="rvp-tree-list" class="rvp-tree-list"></div>
+                </div>
+                <div id="rvp-pane-preview" class="rvp-pane">
+                    <div class="rvp-toolbar">
+                        <span id="rvp-preview-filename" class="rvp-ws-path">Select a file from Explorer</span>
+                    </div>
+                    <pre class="rvp-code-view"><code id="rvp-preview-code"></code></pre>
+                </div>
+                <div id="rvp-pane-terminal" class="rvp-pane">
+                    <div id="rvp-term-log" class="rvp-term-log"></div>
+                    <div class="rvp-term-input-row">
+                        <span class="rvp-term-prompt">PS&gt;</span>
+                        <input type="text" id="rvp-term-cmd" class="rvp-term-cmd" placeholder="Run PowerShell command..." onkeydown="if(event.key==='Enter'){event.preventDefault();runRightPanelCommand();}">
+                        <button type="button" class="btn-primary btn-sm" onclick="runRightPanelCommand()">Run</button>
+                    </div>
+                </div>
+            </div>
+        </aside>
     </div>
 
     <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
@@ -455,6 +598,10 @@
                     <button class="tab-btn" data-tab="skills" type="button">
                         <i class="ph ph-terminal"></i>
                         <span>Skills &amp; Rules</span>
+                    </button>
+                    <button class="tab-btn" data-tab="automations" type="button">
+                        <i class="ph ph-clock-clockwise"></i>
+                        <span data-i18n="automations_title">Automations</span>
                     </button>
                     <button class="tab-btn" data-tab="account" type="button">
                         <i class="ph ph-user-circle"></i>
@@ -599,11 +746,85 @@
                         </div>
                     </div>
 
-                    <!-- 2. APPLICATION (Optional Clutter Toggles + Language + Notifications) -->
+                    <!-- 2. APPLICATION (Core Agent Capabilities + Optional Modules + Language) -->
                     <div id="application-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="agent capabilities self-heal snapshots compact index artifacts native notifications timeout">
+                            <div class="ag-section-title" data-i18n="agent_capabilities_title">Autonomous Agent Capabilities</div>
+                            <div class="ag-section-sub" data-i18n="agent_capabilities_sub">Control workspace intelligence, file safety snapshots, self-healing verification loops, and Windows notifications.</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_self_heal_title">Auto-Verify &amp; Self-Heal Loop</div>
+                                        <div class="ag-row-desc" data-i18n="cap_self_heal_desc">Automatically diagnose command or code failures and iterate fixes before concluding a task.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-auto-verify" checked onchange="saveAgentPrefs()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_snapshots_title">Automatic File Safety Snapshots</div>
+                                        <div class="ag-row-desc" data-i18n="cap_snapshots_desc">Create reversible backups before the agent overwrites or deletes existing files on disk.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-auto-snapshots" checked onchange="saveAgentPrefs()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_compact_title">Smart Context Auto-Compaction</div>
+                                        <div class="ag-row-desc" data-i18n="cap_compact_desc">Keep long multi-step tool histories crisp to stay well within provider token limits.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-auto-compact" checked onchange="saveAgentPrefs()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_index_title">Deep @ Workspace Indexing</div>
+                                        <div class="ag-row-desc" data-i18n="cap_index_desc">Index active project folders and files automatically for instant @ tagging.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-deep-index" checked onchange="saveAgentPrefs()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_artifacts_title">Auto-Open Preview in View Panel</div>
+                                        <div class="ag-row-desc" data-i18n="cap_artifacts_desc">Display generated or inspected files inside the right-side Inspector view.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-auto-artifacts" checked onchange="saveAgentPrefs()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_win_notif_title">Native Windows Notifications</div>
+                                        <div class="ag-row-desc" data-i18n="cap_win_notif_desc">Deliver task alerts via Windows Notification Center instead of in-app banners.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-native-notifs" checked onchange="saveAgentPrefs()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="cap_timeout_title">PowerShell Timeout (seconds)</div>
+                                        <div class="ag-row-desc" data-i18n="cap_timeout_desc">Maximum execution duration per command step.</div>
+                                    </div>
+                                    <input type="number" id="pref-term-timeout" class="ag-compact-select" style="width:90px;padding:5px 8px;" min="10" max="600" value="120" onchange="saveAgentPrefs()">
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="ag-section-block" data-search-terms="optional features memory base pipeline camera roleplay training dataset legacy">
-                            <div class="ag-section-title">Optional Features</div>
-                            <div class="ag-section-sub">Non-essential features are disabled by default for a clean desktop workspace. Enable any feature below when needed.</div>
+                            <div class="ag-section-title" data-i18n="optional_features_title">Optional &amp; Legacy Modules</div>
+                            <div class="ag-section-sub" data-i18n="optional_features_sub">Non-essential features remain disabled by default for a clean desktop workspace.</div>
                             <div class="ag-list-card">
                                 <div class="ag-list-row">
                                     <div class="ag-row-info">
@@ -765,10 +986,10 @@
                                     <div class="form-field">
                                         <label for="prov-google-model">Gemini Version Preset</label>
                                         <select id="prov-google-model" class="form-select">
+                                            <option value="gemini-3.8-flash" selected>gemini-3.8-flash</option>
+                                            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
                                             <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                                            <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
                                             <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                                            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
                                         </select>
                                     </div>
                                     <div class="form-field">
@@ -851,18 +1072,53 @@
                         </div>
                     </div>
 
-                    <!-- 5. ACCOUNT & SYNC (Google Login + Profile) -->
+                    <!-- 5. AUTOMATIONS (Scheduled Autonomous Agent Tasks) -->
+                    <div id="automations-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="automations schedule cron timer background task">
+                            <div class="ag-section-title" data-i18n="automations_title">Automations</div>
+                            <div class="ag-section-sub" data-i18n="automations_sub">Schedule recurring autonomous agent tasks and notify via Windows Notifications upon completion.</div>
+                            <div class="ag-provider-card" style="margin-bottom:14px;">
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="auto-name-input" data-i18n="auto_name_label">Task Name</label>
+                                        <input type="text" id="auto-name-input" placeholder="e.g. Daily Workspace Health Check">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="auto-interval-input" data-i18n="auto_interval_label">Run Every</label>
+                                        <select id="auto-interval-input" class="form-select">
+                                            <option value="5">Every 5 minutes</option>
+                                            <option value="30">Every 30 minutes</option>
+                                            <option value="60" selected>Every 1 hour</option>
+                                            <option value="300">Every 5 hours</option>
+                                            <option value="1440">Daily (24 hours)</option>
+                                            <option value="10080">Weekly (7 days)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="form-field">
+                                    <label for="auto-prompt-input" data-i18n="auto_prompt_label">Agent Instruction</label>
+                                    <textarea id="auto-prompt-input" placeholder="Describe what ShiroHaru should inspect, execute, or verify on schedule..."></textarea>
+                                </div>
+                                <div class="ag-btn-row">
+                                    <button type="button" class="btn-primary btn-sm" onclick="createAutomationTask()" data-i18n="auto_create_btn">Create Automation</button>
+                                </div>
+                            </div>
+                            <div id="automations-list" class="ag-skills-list"></div>
+                        </div>
+                    </div>
+
+                    <!-- 6. ACCOUNT, GOOGLE AUTH & USAGE QUOTA -->
                     <div id="account-tab" class="tab-content">
-                        <div class="ag-section-block" data-search-terms="google login auth account sync oauth profile">
-                            <div class="ag-section-title">Google Account Authentication</div>
-                            <div class="ag-section-sub">Bind your chat sessions and registered projects to your Google account so your workspace is preserved across launches.</div>
+                        <div class="ag-section-block" data-search-terms="google login auth account sync quota">
+                            <div class="ag-section-title" data-i18n="google_auth_title">Google Account &amp; Session Sync</div>
+                            <div class="ag-section-sub" data-i18n="google_auth_sub">One-click sign in to sync conversations, projects, and account quota across launches.</div>
                             <div class="ag-provider-card" id="google-auth-card">
-                                <div class="ag-provider-head">
+                                <div class="ag-provider-head" style="margin-bottom:0;">
                                     <div class="ag-auth-identity">
                                         <div class="account-avatar-badge lg" id="auth-panel-avatar">G</div>
                                         <div>
                                             <div class="ag-provider-title" id="auth-panel-name">Not Signed In</div>
-                                            <div class="ag-provider-sub" id="auth-panel-email">Sign in to sync projects and chat sessions</div>
+                                            <div class="ag-provider-sub" id="auth-panel-email">Click Sign in with Google to connect your account</div>
                                         </div>
                                     </div>
                                     <div class="ag-btn-row">
@@ -870,42 +1126,49 @@
                                         <button type="button" class="btn-secondary btn-sm hidden" id="btn-google-logout" onclick="logoutGoogleAccount()">Sign Out</button>
                                     </div>
                                 </div>
-                                <details class="ag-advanced-details" style="margin-top:10px;">
-                                    <summary>Google OAuth 2.0 Client ID Configuration (Optional)</summary>
-                                    <div class="ag-advanced-body">
-                                        <div class="form-field">
-                                            <label for="google-oauth-client-id">Desktop OAuth Client ID</label>
-                                            <input type="text" id="google-oauth-client-id" placeholder="xxxx.apps.googleusercontent.com">
-                                        </div>
-                                        <div class="ag-btn-row">
-                                            <button type="button" class="btn-secondary btn-sm" onclick="saveGoogleOAuthConfig()">Save Client ID</button>
-                                        </div>
-                                        <div class="ag-divider-inline"></div>
-                                        <div class="form-field">
-                                            <label>Quick Account Profile (Local Account Namespace)</label>
-                                            <div class="ag-two-col">
-                                                <input type="text" id="quick-auth-name" placeholder="Your Name (e.g. Rendy)">
-                                                <input type="email" id="quick-auth-email" placeholder="your@gmail.com">
-                                            </div>
-                                        </div>
-                                        <button type="button" class="btn-secondary btn-sm" onclick="saveQuickAccountProfile()">Activate Account Profile</button>
-                                    </div>
-                                </details>
                             </div>
                         </div>
 
-                        <div class="ag-section-block" data-search-terms="user profile ai persona avatar name">
-                            <div class="ag-section-title">Workspace Profile &amp; Persona Preferences</div>
+                        <div class="ag-section-block" data-search-terms="usage quota limit 5 hour weekly developer unlimited">
+                            <div class="ag-section-head-row">
+                                <div>
+                                    <div class="ag-section-title" data-i18n="usage_quota_title">Usage Quota &amp; Rate Limits</div>
+                                    <div class="ag-section-sub" data-i18n="usage_quota_sub">5-hour rolling window and 7-day weekly quota resets automatically.</div>
+                                </div>
+                                <span class="badge-active" id="quota-plan-badge">Standard Plan</span>
+                            </div>
+                            <div class="ag-provider-card" id="usage-quota-card">
+                                <div class="quota-row">
+                                    <div class="quota-head">
+                                        <span data-i18n="quota_5h_label">5-Hour Rolling Limit</span>
+                                        <span id="quota-5h-value">0 / 40</span>
+                                    </div>
+                                    <div class="quota-track"><div class="quota-fill" id="quota-5h-fill" style="width:0%;"></div></div>
+                                    <div class="quota-reset" id="quota-5h-reset">Resets automatically every 5 hours</div>
+                                </div>
+                                <div class="quota-row" style="margin-top:12px;">
+                                    <div class="quota-head">
+                                        <span data-i18n="quota_7d_label">Weekly Limit (7 Days)</span>
+                                        <span id="quota-7d-value">0 / 250</span>
+                                    </div>
+                                    <div class="quota-track"><div class="quota-fill" id="quota-7d-fill" style="width:0%;"></div></div>
+                                    <div class="quota-reset" id="quota-7d-reset">Resets automatically every 7 days</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="ag-section-block" data-search-terms="user profile ai persona name">
+                            <div class="ag-section-title" data-i18n="workspace_profile_title">Workspace Profile</div>
                             <div class="ag-provider-card">
                                 <form id="user-form" enctype="multipart/form-data">
                                     <div class="ag-two-col">
                                         <div class="form-field">
-                                            <label for="user-name">Display Name</label>
-                                            <input type="text" id="user-name" value="User">
+                                            <label for="user-name" data-i18n="display_name_label">Display Name</label>
+                                            <input type="text" id="user-name" value="" placeholder="Haru">
                                         </div>
                                         <div class="form-field">
-                                            <label for="ai-name">Assistant Name</label>
-                                            <input type="text" id="ai-name" value="ShiroHaru">
+                                            <label for="ai-name" data-i18n="assistant_name_label">Assistant Name</label>
+                                            <input type="text" id="ai-name" value="ShiroHaru" readonly>
                                         </div>
                                     </div>
                                     <div class="form-field">
@@ -1146,6 +1409,6 @@
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
-    <script src="/static/script.js?v=4.0.0"></script>
+    <script src="/static/script.js?v=5.0.0"></script>
 </body>
 </html>

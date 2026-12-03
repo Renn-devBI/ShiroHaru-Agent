@@ -21,13 +21,10 @@ PROVIDERS_CONFIG_FILE = os.path.join(_get_app_data_dir(), "providers_config.json
 _cfg_lock = threading.Lock()
 
 DEFAULT_GEMINI_MODELS = [
-    "gemini-2.5-pro",
+    "gemini-3.8-flash",
     "gemini-2.5-flash",
+    "gemini-2.5-pro",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-    "gemini-1.5-pro",
-    "gemini-1.5-flash",
 ]
 
 DEFAULT_PROVIDERS_CONFIG: Dict[str, Any] = {
@@ -41,7 +38,7 @@ DEFAULT_PROVIDERS_CONFIG: Dict[str, Any] = {
     "google_studio": {
         "api_key": "",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.8-flash",
         "custom_model": "",
     },
     "shiroharu_key": {
@@ -164,7 +161,7 @@ def resolve_active_external_spec(provider_override: Optional[str] = None) -> Opt
         c = cfg["google_studio"]
         if not c.get("api_key"):
             return None
-        chosen = (c.get("custom_model") or c.get("model") or "gemini-2.5-flash").strip()
+        chosen = (c.get("custom_model") or c.get("model") or "gemini-3.8-flash").strip()
         return {
             "provider": "google_studio",
             "api_key": c["api_key"],
@@ -272,23 +269,37 @@ class ProviderLLMWrapper:
             "temperature": float(temperature if temperature is not None else 0.7),
             "stream": bool(stream),
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.spec['api_key']}",
-                "X-API-Key": self.spec["api_key"],
-            },
-            method="POST",
-        )
+        def _open_req(target_url: str, body_payload: Dict[str, Any]):
+            r = urllib.request.Request(
+                target_url,
+                data=json.dumps(body_payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.spec['api_key']}",
+                    "X-API-Key": self.spec["api_key"],
+                },
+                method="POST",
+            )
+            return urllib.request.urlopen(r, timeout=120)
+
+        def _with_gemini_fallback(body_payload: Dict[str, Any]):
+            try:
+                return _open_req(url, body_payload)
+            except urllib.error.HTTPError as he:
+                if self.spec.get("provider") == "google_studio" and he.code in (400, 404):
+                    live = fetch_gemini_available_models(self.spec.get("api_key"))
+                    cand = next((m for m in live if m != body_payload.get("model")), "gemini-3.8-flash")
+                    body_payload["model"] = cand
+                    save_providers_config({"google_studio": {"model": cand, "custom_model": ""}})
+                    return _open_req(url, body_payload)
+                raise
 
         if not stream:
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with _with_gemini_fallback(payload) as resp:
                 return json.loads(resp.read().decode("utf-8"))
 
         def _stream_gen() -> Generator[Dict[str, Any], None, None]:
-            resp = urllib.request.urlopen(req, timeout=120)
+            resp = _with_gemini_fallback(payload)
             try:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()

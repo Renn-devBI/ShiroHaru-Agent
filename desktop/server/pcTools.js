@@ -33,14 +33,34 @@ function checkIsOsAdmin() {
     }
 }
 
-function resolveWorkspacePath(workspaceRoot, targetPath) {
-    const root = path.resolve(workspaceRoot || os.homedir());
-    if (!targetPath || targetPath === '.' || targetPath === './') return root;
-    if (path.isAbsolute(targetPath)) return path.resolve(targetPath);
-    return path.resolve(root, targetPath);
+function expandUserVariables(rawPath) {
+    let p = String(rawPath || '').trim();
+    if (!p) return '';
+    const home = os.homedir();
+    const desktop = path.join(home, 'Desktop');
+    const docs = path.join(home, 'Documents');
+
+    p = p.replace(/^%USERPROFILE%/i, home);
+    p = p.replace(/^\$env:USERPROFILE/i, home);
+    p = p.replace(/^\$\{?USER\}?\b/, home);
+    p = p.replace(/^\$HOME\b/, home);
+    p = p.replace(/^~(?=[\\/]|$)/, home);
+    p = p.replace(/^%DESKTOP%/i, desktop);
+    p = p.replace(/^\$DESKTOP\b/i, desktop);
+    p = p.replace(/^%DOCUMENTS%/i, docs);
+    p = p.replace(/^\$DOCUMENTS\b/i, docs);
+    return p;
 }
 
-// --- Universal Project Indexer (@ mentions) ---
+function resolveWorkspacePath(workspaceRoot, targetPath) {
+    const root = path.resolve(workspaceRoot || os.homedir());
+    const expanded = expandUserVariables(targetPath);
+    if (!expanded || expanded === '.' || expanded === './') return root;
+    if (path.isAbsolute(expanded)) return path.resolve(expanded);
+    return path.resolve(root, expanded);
+}
+
+// --- Universal Project Indexer (@ mentions) & Explorer Tree ---
 function walkProject(rootDir, maxFiles = 5000) {
     const root = path.resolve(rootDir);
     const items = [];
@@ -87,11 +107,61 @@ function walkProject(rootDir, maxFiles = 5000) {
     return items;
 }
 
+function getWorkspaceTree(rootDir, maxDepth = 3, currentDepth = 0) {
+    const root = path.resolve(rootDir || os.homedir());
+    if (!fs.existsSync(root) || currentDepth > maxDepth) return [];
+    let entries = [];
+    try {
+        entries = fs.readdirSync(root, { withFileTypes: true });
+    } catch (_) {
+        return [];
+    }
+    entries.sort((a, b) => {
+        if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+        return a.name.localeCompare(b.name);
+    });
+    const out = [];
+    for (const ent of entries.slice(0, 120)) {
+        if (IGNORE_DIRS.has(ent.name)) continue;
+        const full = path.join(root, ent.name);
+        if (ent.isDirectory()) {
+            out.push({
+                name: ent.name,
+                path: full,
+                type: 'folder',
+                children: currentDepth < maxDepth ? getWorkspaceTree(full, maxDepth, currentDepth + 1) : [],
+            });
+        } else if (ent.isFile()) {
+            let size = 0;
+            try { size = fs.statSync(full).size; } catch (_) {}
+            out.push({ name: ent.name, path: full, type: 'file', size });
+        }
+    }
+    return out;
+}
+
+function readWorkspaceFilePreview(workspaceRoot, filePath) {
+    const target = resolveWorkspacePath(workspaceRoot, filePath);
+    if (!fs.existsSync(target)) throw new Error('File not found: ' + target);
+    const st = fs.statSync(target);
+    if (st.isDirectory()) throw new Error('Target is a directory');
+    const ext = path.extname(target).toLowerCase();
+    if (SKIP_BINARY_EXT.has(ext)) {
+        return { path: target, binary: true, size: st.size, content: `[Binary file: ${st.size} bytes]` };
+    }
+    return {
+        path: target,
+        binary: false,
+        size: st.size,
+        content: fs.readFileSync(target, 'utf8').slice(0, 60000),
+    };
+}
+
 function indexProjectItems(workspaceRoot, query = '', limit = 40) {
     const q = String(query || '').trim().toLowerCase();
     const special = [
-        { type: 'special', tag: 'project', label: 'Seluruh Project Workspace', path: workspaceRoot, size: 0, description: 'Struktur & file utama seluruh project aktif' },
-        { type: 'special', tag: 'terminal', label: 'Konteks Terminal / Shell', path: workspaceRoot, size: 0, description: 'Informasi environment Windows & PowerShell' },
+        { type: 'special', tag: 'project', label: 'Entire Project Workspace', path: workspaceRoot, size: 0, description: 'Project structure and key configuration files' },
+        { type: 'special', tag: 'terminal', label: 'Terminal / Shell Environment', path: workspaceRoot, size: 0, description: 'Windows & PowerShell runtime context' },
     ];
     const walked = walkProject(workspaceRoot, 5000);
     const combined = [...special, ...walked];
@@ -104,7 +174,7 @@ function indexProjectItems(workspaceRoot, query = '', limit = 40) {
 function buildProjectOverview(workspaceRoot, maxChars = 14000) {
     const items = walkProject(workspaceRoot, 5000);
     const lines = items.slice(0, 260).map(it => (it.type === 'folder' ? `[DIR] ${it.path}` : it.path));
-    let out = `Workspace Root: ${workspaceRoot}\nTotal Indexed Entries: ${items.length}\n\nStruktur File:\n${lines.join('\n')}`;
+    let out = `Workspace Root: ${workspaceRoot}\nUser Home ($USER / %USERPROFILE%): ${os.homedir()}\nTotal Indexed Entries: ${items.length}\n\nFile Tree:\n${lines.join('\n')}`;
 
     const keyFiles = ['package.json', 'requirements.txt', 'pyproject.toml', 'Cargo.toml', 'README.md', 'AGENTS.md'];
     for (const kf of keyFiles) {
@@ -137,7 +207,7 @@ function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = ''
             continue;
         }
         if (tag.toLowerCase() === 'terminal') {
-            chunks.push(`### @terminal Context\nOS: ${os.platform()} ${os.release()}\nCWD: ${workspaceRoot}\nPowerShell Ready: Yes`);
+            chunks.push(`### @terminal Context\nOS: ${os.platform()} ${os.release()}\nHome: ${os.homedir()}\nCWD: ${workspaceRoot}\nPowerShell Ready: Yes`);
             continue;
         }
         const resolved = resolveWorkspacePath(workspaceRoot, tag.replace(/\/+$/, ''));
@@ -183,11 +253,11 @@ function parseSkillMd(filePath, scope) {
 
 function listAllSkills(workspaceRoot, query = '') {
     const builtins = [
-        { name: 'plan', scope: 'builtin', description: 'Buat rencana langkah kerja & verifikasi sebelum mengubah kode', path: 'builtin:plan', instructions: 'Rancang rencana berurutan lengkap, verifikasi dependensi, lalu eksekusi bertahap.' },
-        { name: 'turbo', scope: 'builtin', description: 'Aktifkan mode otonom Turbo tanpa konfirmasi jeda', path: 'builtin:turbo', instructions: 'Mode eksekusi otonom Turbo diaktifkan.' },
-        { name: 'default', scope: 'builtin', description: 'Aktifkan mode keamanan Default dengan konfirmasi aksi penting', path: 'builtin:default', instructions: 'Mode keamanan Default diaktifkan.' },
-        { name: 'admin', scope: 'builtin', description: 'Gunakan PowerShell Elevated Administrator jika dibutuhkan', path: 'builtin:admin', instructions: 'Gunakan run_admin_command untuk perintah yang membutuhkan hak Administrator Windows.' },
-        { name: 'project', scope: 'builtin', description: 'Pindai dan pahami seluruh struktur project aktif', path: 'builtin:project', instructions: 'Gunakan list_dir, search_files, dan read_file untuk memetakan seluruh project terlebih dahulu.' },
+        { name: 'plan', scope: 'builtin', description: 'Create an execution & verification plan before modifying code', path: 'builtin:plan', instructions: 'Create an ordered plan first, verify dependencies, then execute step-by-step.' },
+        { name: 'turbo', scope: 'builtin', description: 'Enable Turbo autonomous mode without pauses', path: 'builtin:turbo', instructions: 'Turbo autonomous execution mode enabled.' },
+        { name: 'default', scope: 'builtin', description: 'Enable Default safety mode with confirmations', path: 'builtin:default', instructions: 'Default confirmation mode enabled.' },
+        { name: 'admin', scope: 'builtin', description: 'Use Elevated Administrator PowerShell when required', path: 'builtin:admin', instructions: 'Use run_admin_command for tasks requiring Windows Administrator rights.' },
+        { name: 'project', scope: 'builtin', description: 'Scan and inspect the entire active project structure', path: 'builtin:project', instructions: 'Inspect workspace structure using list_dir, search_files, and read_file.' },
     ];
 
     const roots = [
@@ -241,46 +311,64 @@ function resolveSkillsContext(workspaceRoot, skills = [], userMessage = '') {
 
 // --- Local PC & PowerShell Tool Execution ---
 function classifyToolRisk(tool, args = {}) {
-    if (tool === 'run_admin_command') return { risk: 'admin', reason: 'Perintah PowerShell Administrator (UAC)' };
-    if (tool === 'run_command') return { risk: 'exec', reason: `Eksekusi perintah: ${(args.command || '').slice(0, 100)}` };
-    if (tool === 'write_file' || tool === 'edit_file') return { risk: 'write', reason: `Modifikasi berkas: ${args.path || ''}` };
-    if (tool === 'delete_file') return { risk: 'delete', reason: `Hapus berkas: ${args.path || ''}` };
-    return { risk: 'read', reason: 'Baca project' };
+    if (tool === 'run_admin_command') return { risk: 'admin', reason: 'Elevated Administrator PowerShell (UAC)' };
+    if (tool === 'run_command') return { risk: 'exec', reason: `Run command: ${String(args.command || '').slice(0, 100)}` };
+    if (tool === 'open_app') return { risk: 'exec', reason: `Open target: ${String(args.target || '').slice(0, 100)}` };
+    if (tool === 'write_file' || tool === 'edit_file' || tool === 'restore_file_backup') return { risk: 'write', reason: `Modify file: ${args.path || args.backup_id || ''}` };
+    if (tool === 'delete_file') return { risk: 'delete', reason: `Delete file: ${args.path || ''}` };
+    return { risk: 'read', reason: `Inspect: ${args.path || args.pattern || 'workspace'}` };
 }
 
-function runPowerShell(command, cwd, timeoutMs = 120000) {
+function createBackupSnapshot(filePath, backupDir) {
+    if (!backupDir || !fs.existsSync(filePath)) return null;
+    try {
+        fs.mkdirSync(backupDir, { recursive: true });
+        const id = `${Date.now()}_${Math.random().toString(16).slice(2, 7)}_${path.basename(filePath)}`;
+        const snapPath = path.join(backupDir, id);
+        fs.copyFileSync(filePath, snapPath);
+        fs.writeFileSync(snapPath + '.meta.json', JSON.stringify({ originalPath: filePath, createdAt: Date.now() }), 'utf8');
+        return id;
+    } catch (_) {
+        return null;
+    }
+}
+
+function runPowerShell(command, cwd, timeoutMs = 120000, extraDeny = []) {
     if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
-        return { ok: false, returncode: -1, output: 'Ditolak oleh security guard: perintah berpotensi merusak sistem/partisi.' };
+        return { ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' };
+    }
+    if (Array.isArray(extraDeny) && extraDeny.some(pat => pat && command.toLowerCase().includes(String(pat).toLowerCase()))) {
+        return { ok: false, returncode: -1, output: 'Blocked by user command denylist.' };
     }
     const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
     if (process.platform === 'win32') {
         const res = spawnSync(
             'powershell.exe',
             ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
-                `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; ${command}`],
+                `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $USER = $env:USERPROFILE; ${command}`],
             { cwd: workdir, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }
         );
         const combined = ((res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim();
         return {
             ok: res.status === 0,
             returncode: res.status ?? -1,
-            output: combined.slice(0, 12000) || (res.error ? String(res.error.message) : '(selesai tanpa output)'),
+            output: combined.slice(0, 12000) || (res.error ? String(res.error.message) : '(completed with empty output)'),
         };
     }
     const res = spawnSync('sh', ['-c', command], { cwd: workdir, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
     return {
         ok: res.status === 0,
         returncode: res.status ?? -1,
-        output: (((res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim()).slice(0, 12000) || '(selesai)',
+        output: (((res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim()).slice(0, 12000) || '(completed)',
     };
 }
 
 function runAdminPowerShell(command, cwd) {
     if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
-        return { ok: false, returncode: -1, output: 'Ditolak oleh security guard: perintah berpotensi merusak sistem/partisi.' };
+        return { ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' };
     }
     if (process.platform !== 'win32') {
-        return { ok: false, returncode: -1, output: 'UAC Administrator hanya didukung di Windows.' };
+        return { ok: false, returncode: -1, output: 'UAC Administrator elevation is only supported on Windows.' };
     }
     const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
     const stamp = `${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
@@ -291,6 +379,7 @@ function runAdminPowerShell(command, cwd) {
 
     const scriptBody = [
         '$ErrorActionPreference = "Continue"',
+        '$USER = $env:USERPROFILE',
         `Set-Location -LiteralPath '${workdir.replace(/'/g, "''")}'`,
         'try {',
         `    $res = (& { ${command} } *>&1 | Out-String)`,
@@ -308,9 +397,9 @@ function runAdminPowerShell(command, cwd) {
         const launch = `Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${ps1.replace(/'/g, "''")}'`;
         const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', launch], { timeout: 180000, encoding: 'utf8' });
         if (res.status !== 0 && !fs.existsSync(code)) {
-            return { ok: false, returncode: -1, output: 'Permintaan UAC Administrator dibatalkan atau ditolak oleh pengguna.' };
+            return { ok: false, returncode: -1, output: 'Administrator UAC prompt cancelled or denied by user.' };
         }
-        const output = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '(selesai tanpa output)';
+        const output = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '(completed with empty output)';
         const rc = fs.existsSync(code) ? parseInt(fs.readFileSync(code, 'utf8').trim(), 10) : 0;
         return { ok: rc === 0, returncode: Number.isNaN(rc) ? 1 : rc, output: output.slice(0, 12000) };
     } finally {
@@ -318,62 +407,108 @@ function runAdminPowerShell(command, cwd) {
     }
 }
 
-function executeLocalTool(tool, args = {}, workspaceRoot) {
+function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
+    const backupDir = options.autoSnapshots ? options.backupDir : null;
+    const timeoutMs = (options.timeoutSec || 120) * 1000;
     try {
         if (tool === 'list_dir') {
             const target = resolveWorkspacePath(workspaceRoot, args.path || '.');
-            if (!fs.existsSync(target)) return { ok: false, output: `Folder tidak ada: ${target}` };
+            if (!fs.existsSync(target)) return { ok: false, output: `Folder not found: ${target}` };
             const entries = fs.readdirSync(target, { withFileTypes: true }).filter(e => !IGNORE_DIRS.has(e.name));
             const lines = entries.slice(0, 300).map(e => (e.isDirectory() ? `[DIR]  ${e.name}/` : `[FILE] ${e.name}`));
-            return { ok: true, output: `Isi ${target} (${lines.length} entri):\n` + lines.join('\n') };
+            return { ok: true, output: `Contents of ${target} (${lines.length} entries):\n` + lines.join('\n') };
         }
         if (tool === 'search_files') {
             const pattern = String(args.pattern || '').toLowerCase();
             const target = resolveWorkspacePath(workspaceRoot, args.path || '.');
             const items = walkProject(target, 4000).filter(it => !pattern || it.path.toLowerCase().includes(pattern));
-            return { ok: true, output: items.slice(0, 150).map(i => i.path).join('\n') || 'Tidak ditemukan file yang cocok.' };
+            return { ok: true, output: items.slice(0, 150).map(i => i.path).join('\n') || 'No matching files found.' };
         }
         if (tool === 'read_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path);
-            if (!fs.existsSync(target)) return { ok: false, output: `Berkas tidak ditemukan: ${target}` };
+            if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
             const content = fs.readFileSync(target, 'utf8');
             const lines = content.split(/\r?\n/);
             const start = Math.max(1, parseInt(args.start_line || 1, 10));
-            const end = Math.min(lines.length, parseInt(args.end_line || Math.min(lines.length, start + 299), 10));
+            const end = Math.min(lines.length, parseInt(args.end_line || Math.min(lines.length, start + 349), 10));
             const slice = lines.slice(start - 1, end).map((ln, idx) => `${start + idx}: ${ln}`).join('\n');
-            return { ok: true, output: `File: ${target} (baris ${start}-${end} dari ${lines.length})\n${slice}`.slice(0, 16000) };
+            return { ok: true, output: `File: ${target} (lines ${start}-${end} of ${lines.length})\n${slice}`.slice(0, 18000) };
         }
         if (tool === 'write_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path);
+            const backupId = createBackupSnapshot(target, backupDir);
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.writeFileSync(target, String(args.content ?? ''), 'utf8');
-            return { ok: true, output: `Berhasil menulis berkas: ${target}` };
+            return { ok: true, backup_id: backupId, output: `Successfully wrote file: ${target}` };
         }
         if (tool === 'edit_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path);
-            if (!fs.existsSync(target)) return { ok: false, output: `Berkas tidak ditemukan: ${target}` };
+            if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
             const oldTxt = fs.readFileSync(target, 'utf8');
             const findStr = String(args.target || '');
             if (!findStr || !oldTxt.includes(findStr)) {
-                return { ok: false, output: `Target teks tidak ditemukan persis dalam ${target}` };
+                return { ok: false, output: `Exact target snippet not found in ${target}` };
             }
+            const backupId = createBackupSnapshot(target, backupDir);
             const nextTxt = oldTxt.replace(findStr, String(args.replacement ?? ''));
             fs.writeFileSync(target, nextTxt, 'utf8');
-            return { ok: true, output: `Berhasil memperbarui berkas: ${target}` };
+            return { ok: true, backup_id: backupId, output: `Successfully updated file: ${target}` };
         }
         if (tool === 'delete_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path);
-            if (!fs.existsSync(target)) return { ok: false, output: `Berkas tidak ada: ${target}` };
+            if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
+            const backupId = createBackupSnapshot(target, backupDir);
             fs.unlinkSync(target);
-            return { ok: true, output: `Berhasil menghapus berkas: ${target}` };
+            return { ok: true, backup_id: backupId, output: `Successfully deleted file: ${target}` };
+        }
+        if (tool === 'restore_file_backup') {
+            if (!options.backupDir || !args.backup_id) return { ok: false, output: 'Missing backup_id' };
+            const snapPath = path.join(options.backupDir, path.basename(String(args.backup_id)));
+            const metaPath = snapPath + '.meta.json';
+            if (!fs.existsSync(snapPath) || !fs.existsSync(metaPath)) {
+                return { ok: false, output: `Snapshot not found: ${args.backup_id}` };
+            }
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+            fs.mkdirSync(path.dirname(meta.originalPath), { recursive: true });
+            fs.copyFileSync(snapPath, meta.originalPath);
+            return { ok: true, output: `Restored file ${meta.originalPath} from backup ${args.backup_id}` };
+        }
+        if (tool === 'open_app') {
+            const target = resolveWorkspacePath(workspaceRoot, args.target || '');
+            const safeTarget = String(target || args.target || '').replace(/'/g, "''");
+            return runPowerShell(`Start-Process -FilePath '${safeTarget}'`, workspaceRoot, timeoutMs);
+        }
+        if (tool === 'get_system_info') {
+            const info = {
+                platform: os.platform(),
+                release: os.release(),
+                arch: os.arch(),
+                username: os.userInfo().username,
+                user_home: os.homedir(),
+                desktop: path.join(os.homedir(), 'Desktop'),
+                documents: path.join(os.homedir(), 'Documents'),
+                workspace_root: workspaceRoot,
+                is_admin: checkIsOsAdmin(),
+                total_mem_gb: Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10,
+                free_mem_gb: Math.round((os.freemem() / (1024 ** 3)) * 10) / 10,
+            };
+            return { ok: true, output: JSON.stringify(info, null, 2) };
         }
         if (tool === 'run_command') {
-            return runPowerShell(String(args.command || ''), args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot);
+            return runPowerShell(
+                String(args.command || ''),
+                args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot,
+                timeoutMs,
+                options.commandDenylist
+            );
         }
         if (tool === 'run_admin_command') {
-            return runAdminPowerShell(String(args.command || ''), args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot);
+            return runAdminPowerShell(
+                String(args.command || ''),
+                args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot
+            );
         }
-        return { ok: false, output: `Tool tidak dikenal: ${tool}` };
+        return { ok: false, output: `Unknown tool: ${tool}` };
     } catch (err) {
         return { ok: false, output: `Error ${tool}: ${err.message}` };
     }
@@ -381,8 +516,12 @@ function executeLocalTool(tool, args = {}, workspaceRoot) {
 
 module.exports = {
     checkIsOsAdmin,
+    expandUserVariables,
+    resolveWorkspacePath,
     indexProjectItems,
     buildProjectOverview,
+    getWorkspaceTree,
+    readWorkspaceFilePreview,
     resolveAtMentionsContext,
     listAllSkills,
     resolveSkillsContext,

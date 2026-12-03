@@ -1,13 +1,11 @@
 (function () {
-    // Mesin tema bersama (index.html dan pipeline.html). Tema "default" tidak
-    // menimpa apa pun, jadi tampilan awal persis seperti di style.css.
     var KEY = 'shiro_theme_v1';
     var PRESETS = [
-        { id: 'default',  name: 'Grafit',       bg: '#121315', fg: '#ececef', accent: '#94a3b8' },
-        { id: 'shiro',    name: 'Shiro',        bg: '#f4f4f2', fg: '#1d1e21', accent: '#3d6a8c' },
-        { id: 'midnight', name: 'Tengah malam', bg: '#10151d', fg: '#e4e8ef', accent: '#6f9cc4' },
-        { id: 'forest',   name: 'Hutan',        bg: '#121713', fg: '#e4eae3', accent: '#8fce9e' },
-        { id: 'dusk',     name: 'Senja',        bg: '#191615', fg: '#ece5e0', accent: '#d9a066' },
+        { id: 'default',  name: 'Grafit Dark',  bg: '#101114', fg: '#ececef', accent: '#7a66f2' },
+        { id: 'shiro',    name: 'Shiro Light',  bg: '#f7f8fb', fg: '#15171c', accent: '#5b52e8' },
+        { id: 'midnight', name: 'Midnight',     bg: '#10151d', fg: '#e4e8ef', accent: '#6f9cc4' },
+        { id: 'forest',   name: 'Forest',       bg: '#121713', fg: '#e4eae3', accent: '#8fce9e' },
+        { id: 'dusk',     name: 'Dusk',         bg: '#191615', fg: '#ece5e0', accent: '#d9a066' },
         { id: 'sakura',   name: 'Sakura',       bg: '#191416', fg: '#eee5e9', accent: '#e596b2' }
     ];
     var TOKENS = [
@@ -33,28 +31,29 @@
 
     function derive(bg, fg, ac) {
         var light = isLight(bg);
-        var surface = light ? mix(bg, '#ffffff', 0.55) : mix(bg, fg, 0.035);
+        var surface = light ? '#ffffff' : mix(bg, fg, 0.035);
+        var elevated = light ? mix(bg, fg, 0.045) : mix(bg, fg, 0.075);
         var ok = light ? '#2e9467' : '#5fbf8f';
         var warn = light ? '#b57a14' : '#e0a84a';
         var danger = light ? '#d04a45' : '#e5736f';
         var secondary = mix(fg, bg, 0.35);
-        var muted = mix(fg, bg, 0.58);
-        var codeBg = light ? '#1f2126' : mix(bg, '#000000', 0.28);
+        var muted = mix(fg, bg, 0.54);
+        var codeBg = light ? '#1a1d24' : mix(bg, '#000000', 0.28);
         var codeFg = light ? '#e8e8ea' : fg;
         return {
             '--bg-base': bg,
             '--bg-surface': surface,
-            '--bg-elevated': mix(bg, fg, light ? 0.07 : 0.075),
+            '--bg-elevated': elevated,
             '--bg-input': surface,
             '--bg-code': codeBg,
-            '--border-subtle': mix(bg, fg, 0.09),
-            '--border-default': mix(bg, fg, 0.17),
+            '--border-subtle': mix(bg, fg, light ? 0.1 : 0.09),
+            '--border-default': mix(bg, fg, light ? 0.16 : 0.17),
             '--border-hover': mix(bg, fg, 0.3),
             '--text-primary': fg,
             '--text-secondary': secondary,
             '--text-muted': muted,
             '--accent': ac,
-            '--accent-soft': rgba(ac, 0.16),
+            '--accent-soft': rgba(ac, 0.14),
             '--ok': ok,
             '--warn': warn,
             '--danger': danger,
@@ -82,7 +81,7 @@
                 if (s.preset === 'custom' && validCustom(s.custom)) return { preset: 'custom', custom: custom };
                 if (PRESETS.some(function (p) { return p.id === s.preset; })) return { preset: s.preset, custom: custom };
             }
-        } catch (e) { /* pakai default */ }
+        } catch (e) {}
         return defaults();
     }
 
@@ -92,21 +91,43 @@
         return { bg: p.bg, fg: p.fg, accent: p.accent };
     }
 
+    function syncThemeIcons(light) {
+        var iconUrl = light ? '/static/icons/shiroharu-light.svg' : '/static/icons/shiroharu-dark.svg';
+        document.documentElement.dataset.themeMode = light ? 'light' : 'dark';
+        document.querySelectorAll('img.shiro-theme-icon').forEach(function (img) {
+            if (img.getAttribute('src') !== iconUrl) img.setAttribute('src', iconUrl);
+        });
+        var fav = document.querySelector('link[rel="icon"]');
+        if (fav) fav.setAttribute('href', iconUrl);
+        try {
+            if (window.shiroDesktop && typeof window.shiroDesktop.setTheme === 'function') {
+                window.shiroDesktop.setTheme(light ? 'light' : 'dark');
+            }
+        } catch (e) {}
+    }
+
     function apply(theme) {
         var root = document.documentElement;
+        var c = resolve(theme);
+        var light = isLight(c.bg);
         if (theme.preset === 'default') {
             TOKENS.forEach(function (k) { root.style.removeProperty(k); });
-            root.style.colorScheme = '';
-            return;
+            root.style.colorScheme = 'dark';
+        } else {
+            var t = derive(c.bg, c.fg, c.accent);
+            Object.keys(t).forEach(function (k) { root.style.setProperty(k, t[k]); });
+            root.style.colorScheme = light ? 'light' : 'dark';
         }
-        var c = resolve(theme), t = derive(c.bg, c.fg, c.accent);
-        Object.keys(t).forEach(function (k) { root.style.setProperty(k, t[k]); });
-        root.style.colorScheme = isLight(c.bg) ? 'light' : 'dark';
+        syncThemeIcons(light);
     }
 
     function set(theme) {
-        try { localStorage.setItem(KEY, JSON.stringify(theme)); } catch (e) { /* penyimpanan dinonaktifkan */ }
+        try { localStorage.setItem(KEY, JSON.stringify(theme)); } catch (e) {}
         apply(theme);
+    }
+
+    function isLightActive() {
+        return isLight(resolve(get()).bg);
     }
 
     window.ShiroTheme = {
@@ -119,7 +140,11 @@
         defaults: defaults,
         contrast: contrast,
         isLight: isLight,
-        key: KEY
+        isLightActive: isLightActive,
+        syncThemeIcons: syncThemeIcons,
+        reset: function () { set(defaults()); }
     };
+
     apply(get());
+    document.addEventListener('DOMContentLoaded', function () { apply(get()); });
 })();

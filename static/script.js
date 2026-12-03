@@ -16,6 +16,10 @@ function _dismissToastEl(el) {
 }
 
 function showToast(message, duration = 3000) {
+    if (window.shiroDesktop && typeof window.shiroDesktop.notify === 'function' && window.nativeOsNotificationsEnabled !== false) {
+        window.shiroDesktop.notify('ShiroHaru', String(message || ''));
+        return;
+    }
     const stack = document.getElementById('toast-stack');
     if (!stack) { console.log(message); return; }
     const el = document.createElement('div');
@@ -62,16 +66,20 @@ function dismissSessionDoneNotifications(sessionId) {
 
 function showSessionDoneNotification({ sessionId, sessionTitle, isError = false, errorText = '' } = {}) {
     if (!notificationsEnabled) return;
-    const stack = document.getElementById('toast-stack');
-    if (!stack || !sessionId) return;
-    dismissSessionDoneNotifications(sessionId);
-
     const safeTitle = sessionTitle || getSessionTitleById(sessionId);
-    const isOtherSession = sessionId !== activeSessionId;
     const titleTxt = isError ? t('session_error_title') : t('session_done_title');
     const subTxt = isError
         ? `${safeTitle}${errorText ? ` — ${errorText}` : ''}`
         : `${safeTitle} · ${t('session_done_desc')}`;
+    if (window.shiroDesktop && typeof window.shiroDesktop.notify === 'function' && window.nativeOsNotificationsEnabled !== false) {
+        window.shiroDesktop.notify(titleTxt, subTxt);
+        return;
+    }
+    const stack = document.getElementById('toast-stack');
+    if (!stack || !sessionId) return;
+    dismissSessionDoneNotifications(sessionId);
+
+    const isOtherSession = sessionId !== activeSessionId;
 
     const el = document.createElement('div');
     el.className = `toast toast-session-notif ${isError ? 'toast-error' : 'toast-done'}`;
@@ -467,15 +475,80 @@ const SHIRO_I18N = {
         active_memory_tooltip: 'Jumlah ingatan aktif',
         memory_label: 'Ingatan:',
         reset_session_tooltip: 'Hapus percakapan sesi ini',
-        welcome_greeting: 'Halo Kakak. Ada yang bisa Shiro bantu hari ini?',
-        new_session_greeting: 'Halo Kakak! Sesi obrolan baru siap. Mau bahas atau tanyakan apa sekarang?',
+        welcome_greeting: 'Halo. Ada yang bisa ShiroHaru bantu hari ini?',
+        new_session_greeting: 'Sesi baru siap. Apa yang ingin Anda kerjakan?',
         latest_messages: 'Pesan terbaru',
         scroll_bottom_tooltip: 'Gulir ke pesan terbaru',
         doc_ready_sub: 'Siap dirangkum atau diperiksa',
         remove_doc: 'Hapus dokumen',
         img_ready_sub: 'Siap dianalisis',
         remove_img: 'Hapus gambar',
-        input_placeholder: 'Tulis pesan...',
+        input_placeholder: 'Tulis perintah Agent, @ untuk file/project, atau / untuk skills...',
+        menu_app: 'ShiroHaru',
+        menu_workspace: 'Workspace',
+        menu_view: 'View',
+        menu_window: 'Window',
+        menu_quota: 'Kuota Pemakaian & Akun',
+        menu_quit: 'Keluar dari ShiroHaru',
+        menu_open_project: 'Buka Folder Project...',
+        menu_clear_all_chats: 'Hapus Semua Percakapan',
+        menu_toggle_sidebar: 'Tampilkan / Sembunyikan Sidebar Kiri',
+        menu_toggle_inspector: 'Tampilkan / Sembunyikan Panel View',
+        menu_toggle_theme: 'Ganti Tema Terang / Gelap',
+        menu_zoom_in: 'Perbesar (Zoom In)',
+        menu_zoom_out: 'Perkecil (Zoom Out)',
+        menu_zoom_reset: 'Reset Zoom',
+        menu_minimize: 'Perkecil Jendela',
+        menu_maximize: 'Perbesar / Pulihkan',
+        menu_reload: 'Muat Ulang Jendela',
+        menu_always_top: 'Selalu di Atas',
+        menu_relaunch_admin: 'Jalankan Ulang sebagai Administrator (UAC)',
+        view_panel_btn: 'View',
+        view_explorer: 'Explorer',
+        view_preview: 'Pratinjau',
+        view_terminal: 'Terminal',
+        projects_label: 'Project',
+        clear_all_chats_tooltip: 'Hapus semua riwayat percakapan',
+        automations_title: 'Automations',
+        automations_hint: 'Jadwal',
+        automations_sub: 'Jadwalkan tugas AI Agent otomatis secara berkala dan terima notifikasi Windows saat selesai.',
+        auto_name_label: 'Nama Tugas',
+        auto_interval_label: 'Jalankan Setiap',
+        auto_prompt_label: 'Instruksi Agent',
+        auto_create_btn: 'Buat Automation',
+        sign_in_google: 'Masuk dengan Google',
+        sync_sessions_projects: 'Sinkronkan sesi & project',
+        hero_subtitle: 'AI Software & Windows System Agent Otonom',
+        chip_analyze: 'Analisis @project',
+        chip_create: 'Buat & Jalankan Skrip',
+        chip_open_project: 'Buka Project',
+        agent_capabilities_title: 'Kemampuan Otonom AI Agent',
+        agent_capabilities_sub: 'Atur kecerdasan workspace, snapshot keamanan berkas, loop auto-fix, dan notifikasi Windows.',
+        cap_self_heal_title: 'Verifikasi Otomatis & Loop Self-Heal',
+        cap_self_heal_desc: 'Otomatis mendiagnosis kegagalan perintah/kode dan memperbaikinya sebelum selesai.',
+        cap_snapshots_title: 'Snapshot Cadangan Berkas Otomatis',
+        cap_snapshots_desc: 'Membuat salinan cadangan sebelum agent menimpa atau menghapus file.',
+        cap_compact_title: 'Kompaksi Konteks Cerdas',
+        cap_compact_desc: 'Menjaga riwayat tool multi-langkah tetap ringkas dalam batas token.',
+        cap_index_title: 'Pengindeksan Workspace @ Mendalam',
+        cap_index_desc: 'Mengindeks folder dan berkas project otomatis untuk penandaan @ instan.',
+        cap_artifacts_title: 'Buka Pratinjau Otomatis di Panel View',
+        cap_artifacts_desc: 'Menampilkan kode atau artefak yang diperiksa di inspektur sisi kanan.',
+        cap_win_notif_title: 'Notifikasi Native Windows',
+        cap_win_notif_desc: 'Kirim notifikasi tugas lewat Windows Notification Center.',
+        cap_timeout_title: 'Batas Waktu PowerShell (detik)',
+        cap_timeout_desc: 'Durasi eksekusi maksimum per langkah perintah.',
+        optional_features_title: 'Modul Opsional & Lanjutan',
+        optional_features_sub: 'Fitur tambahan dinonaktifkan secara default agar antarmuka tetap bersih.',
+        google_auth_title: 'Autentikasi Akun Google & Sinkronisasi',
+        google_auth_sub: 'Masuk sekali klik dengan Google untuk menyinkronkan sesi, project, dan kuota akun.',
+        usage_quota_title: 'Kuota Pemakaian & Batas Akses',
+        usage_quota_sub: 'Batas jendela 5 jam dan batas mingguan 7 hari di-reset secara otomatis.',
+        quota_5h_label: 'Batas 5 Jam Bergulir',
+        quota_7d_label: 'Batas Mingguan (7 Hari)',
+        workspace_profile_title: 'Profil Workspace',
+        display_name_label: 'Nama Tampilan',
+        assistant_name_label: 'Nama Asisten',
         doc_input_placeholder: "Ketik perintah (contoh: 'Rangkum isi berkas ini' atau 'Periksa kode ini')...",
         attach_file_tooltip: 'Lampirkan banyak berkas sekaligus (kode, video MP4/WebM/MOV, PDF, Word, ZIP, TXT, dll.)',
         files_btn: 'Berkas',
@@ -686,15 +759,80 @@ const SHIRO_I18N = {
         active_memory_tooltip: 'Active memory turns',
         memory_label: 'Memory:',
         reset_session_tooltip: 'Clear this session conversation',
-        welcome_greeting: 'Hello! How can Shiro help you today?',
-        new_session_greeting: 'Hello! A fresh chat session is ready. What would you like to discuss?',
+        welcome_greeting: 'Hello. How can ShiroHaru assist you today?',
+        new_session_greeting: 'Fresh workspace session ready. What would you like to build or inspect?',
         latest_messages: 'Latest messages',
         scroll_bottom_tooltip: 'Scroll to latest messages',
         doc_ready_sub: 'Ready to summarize or inspect',
         remove_doc: 'Remove file',
         img_ready_sub: 'Ready to analyze',
         remove_img: 'Remove image',
-        input_placeholder: 'Write a message...',
+        input_placeholder: 'Write an Agent instruction, @ for files/project, or / for skills...',
+        menu_app: 'ShiroHaru',
+        menu_workspace: 'Workspace',
+        menu_view: 'View',
+        menu_window: 'Window',
+        menu_quota: 'Usage Quota & Account',
+        menu_quit: 'Quit ShiroHaru',
+        menu_open_project: 'Open Project Folder...',
+        menu_clear_all_chats: 'Delete All Conversations',
+        menu_toggle_sidebar: 'Toggle Left Sidebar',
+        menu_toggle_inspector: 'Toggle View Inspector',
+        menu_toggle_theme: 'Switch Light / Dark Theme',
+        menu_zoom_in: 'Zoom In',
+        menu_zoom_out: 'Zoom Out',
+        menu_zoom_reset: 'Reset Zoom',
+        menu_minimize: 'Minimize',
+        menu_maximize: 'Maximize / Restore',
+        menu_reload: 'Reload Window',
+        menu_always_top: 'Always on Top',
+        menu_relaunch_admin: 'Restart as Administrator (UAC)',
+        view_panel_btn: 'View',
+        view_explorer: 'Explorer',
+        view_preview: 'Preview',
+        view_terminal: 'Terminal',
+        projects_label: 'Projects',
+        clear_all_chats_tooltip: 'Delete all conversation sessions',
+        automations_title: 'Automations',
+        automations_hint: 'Schedule',
+        automations_sub: 'Schedule recurring autonomous agent tasks and notify via Windows Notifications upon completion.',
+        auto_name_label: 'Task Name',
+        auto_interval_label: 'Run Every',
+        auto_prompt_label: 'Agent Instruction',
+        auto_create_btn: 'Create Automation',
+        sign_in_google: 'Sign in with Google',
+        sync_sessions_projects: 'Sync sessions & projects',
+        hero_subtitle: 'Autonomous AI Software & Windows System Agent',
+        chip_analyze: 'Analyze @project',
+        chip_create: 'Create & Execute',
+        chip_open_project: 'Open Project',
+        agent_capabilities_title: 'Autonomous Agent Capabilities',
+        agent_capabilities_sub: 'Control workspace intelligence, file safety snapshots, self-healing verification loops, and Windows notifications.',
+        cap_self_heal_title: 'Auto-Verify & Self-Heal Loop',
+        cap_self_heal_desc: 'Automatically diagnose command or code failures and iterate fixes before concluding a task.',
+        cap_snapshots_title: 'Automatic File Safety Snapshots',
+        cap_snapshots_desc: 'Create reversible backups before the agent overwrites or deletes existing files on disk.',
+        cap_compact_title: 'Smart Context Auto-Compaction',
+        cap_compact_desc: 'Keep long multi-step tool histories crisp to stay well within provider token limits.',
+        cap_index_title: 'Deep @ Workspace Indexing',
+        cap_index_desc: 'Index active project folders and files automatically for instant @ tagging.',
+        cap_artifacts_title: 'Auto-Open Preview in View Panel',
+        cap_artifacts_desc: 'Display generated or inspected files inside the right-side Inspector view.',
+        cap_win_notif_title: 'Native Windows Notifications',
+        cap_win_notif_desc: 'Deliver task alerts via Windows Notification Center instead of in-app banners.',
+        cap_timeout_title: 'PowerShell Timeout (seconds)',
+        cap_timeout_desc: 'Maximum execution duration per command step.',
+        optional_features_title: 'Optional & Legacy Modules',
+        optional_features_sub: 'Non-essential features remain disabled by default for a clean desktop workspace.',
+        google_auth_title: 'Google Account & Session Sync',
+        google_auth_sub: 'One-click sign in to sync conversations, projects, and account quota across launches.',
+        usage_quota_title: 'Usage Quota & Rate Limits',
+        usage_quota_sub: '5-hour rolling window and 7-day weekly quota resets automatically.',
+        quota_5h_label: '5-Hour Rolling Limit',
+        quota_7d_label: 'Weekly Limit (7 Days)',
+        workspace_profile_title: 'Workspace Profile',
+        display_name_label: 'Display Name',
+        assistant_name_label: 'Assistant Name',
         doc_input_placeholder: "Type instructions (e.g., 'Summarize this file' or 'Review this code')...",
         attach_file_tooltip: 'Attach multiple files at once (code, video MP4/WebM/MOV, PDF, Word, ZIP, TXT, etc.)',
         files_btn: 'Files',
@@ -1860,6 +1998,11 @@ function renderAvatarContent(profile, fallbackChar) {
     if (profile && profile.image) {
         return `<img src="data:${profile.image_mime};base64,${profile.image}" alt="${profile.name || fallbackChar}">`;
     }
+    if (fallbackChar === 'S') {
+        const isLight = window.ShiroTheme && typeof window.ShiroTheme.isLightActive === 'function' && window.ShiroTheme.isLightActive();
+        const iconUrl = isLight ? '/static/icons/shiroharu-light.svg' : '/static/icons/shiroharu-dark.svg';
+        return `<img src="${iconUrl}" alt="ShiroHaru" class="shiro-theme-icon">`;
+    }
     return profile?.name?.[0]?.toUpperCase() || fallbackChar;
 }
 
@@ -2624,6 +2767,7 @@ function addMessage(role, content, imageUrl = null, docName = null, docUrl = nul
     }
 
     const resolvedId = msgId || `msg-local-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    if (typeof syncChatHeroVisibility === 'function') syncChatHeroVisibility(true);
     const pinnedState = Boolean(isPinned);
 
     const messageDiv = document.createElement('div');
@@ -3874,14 +4018,23 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                             run.hadError = true;
                             const errMsg = evData.error || 'Terjadi gangguan koneksi pada server.';
                             run.errorText = errMsg;
+                            if (run.lastAgentTaskId && isMounted()) {
+                                createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, null, null, null, 'failed');
+                            }
                             if (!run.streamText) {
-                                run.streamText = `Maaf, ada kendala teknis: ${errMsg}`;
+                                run.streamText = `Error: ${errMsg}`;
                             } else {
-                                run.streamText += `\n\n(Koneksi terganggu: ${errMsg})`;
+                                run.streamText += `\n\n(Error: ${errMsg})`;
                             }
                             if (isMounted()) updateAssistantUI(run.streamText, false);
                         } else if (evData.type === 'done') {
                             run.finalData = evData;
+                            if (evData.status && run.lastAgentTaskId && isMounted()) {
+                                createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, evData.plan || null, null, null, evData.status === 'error' ? 'failed' : (evData.status === 'rejected' ? 'rejected' : 'completed'));
+                            }
+                            if (evData.quota && typeof renderUsageQuotaUI === 'function') {
+                                renderUsageQuotaUI(evData.quota);
+                            }
                             if (evData.session_title) syncRunTitle(evData.session_title);
                             if (evData.reply && !run.streamText) {
                                 run.streamText = evData.reply;
@@ -4344,14 +4497,8 @@ async function resetMemory() {
             dismissSessionDoneNotifications(activeSessionId);
             renderQueuedMessagesPanel();
             updateComposerSendButton();
-            chatMessages.innerHTML = `
-                <div class="message assistant">
-                    <div class="avatar shiro-avatar">${renderAvatarContent(aiProfile, 'S')}</div>
-                    <div class="bubble" data-i18n="welcome_greeting">
-                        ${t('welcome_greeting')}
-                    </div>
-                </div>
-            `;
+            chatMessages.innerHTML = '';
+            if (typeof syncChatHeroVisibility === 'function') syncChatHeroVisibility(false);
             renderPinnedDrawer();
             updateMemoryCount();
             await loadSessions();
@@ -4403,14 +4550,8 @@ function renderMessagesList(messages) {
             );
         });
     } else {
-        chatMessages.innerHTML = `
-            <div class="message assistant">
-                <div class="avatar shiro-avatar">${renderAvatarContent(aiProfile, 'S')}</div>
-                <div class="bubble" data-i18n="welcome_greeting">
-                    ${t('welcome_greeting')}
-                </div>
-            </div>
-        `;
+        chatMessages.innerHTML = '';
+        if (typeof syncChatHeroVisibility === 'function') syncChatHeroVisibility(false);
     }
     
     if (typingIndicator && chatMessages) {
@@ -4483,10 +4624,10 @@ function applySessionsListUI(sessions, runningSessions = [], activeIdOverride = 
     const isCurrentSessionPinned = activeSession ? Boolean(activeSession.pinned) : false;
     updateChatMenuPinState(isCurrentSessionPinned);
 
-    if (activeSession && activeSession.title && activeSession.title !== 'New chat' && activeSession.title !== 'Chat baru') {
-        document.title = `${activeSession.title} · Shiro`;
+    if (activeSession && activeSession.title && activeSession.title !== 'New chat' && activeSession.title !== 'Chat baru' && activeSession.title !== 'New Conversation') {
+        document.title = `${activeSession.title} · ShiroHaru`;
     } else {
-        document.title = 'Shiro · AI Assistant';
+        document.title = 'ShiroHaru';
     }
 
     if (sessionSelect) {
@@ -5755,11 +5896,12 @@ const closeSettingsBtn = document.getElementById('close-settings');
 
 const SETTINGS_TAB_META = {
     general: { title: 'General', sub: 'Configure agent execution, permissions, and input behavior.' },
-    application: { title: 'Application', sub: 'Enable or disable optional workspace panels, language, and notifications.' },
-    theme: { title: 'Appearance', sub: 'Customize interface color scheme and theme presets.' },
+    application: { title: 'Application', sub: 'Autonomous Agent capabilities, optional modules, language, and notifications.' },
+    theme: { title: 'Appearance', sub: 'Customize Light / Dark theme presets and surface accents.' },
     model: { title: 'Models & API Keys', sub: 'Configure Sandbase AI, Google AI Studio (Gemini), and ShiroHaru-KEY.' },
     skills: { title: 'Skills & Rules', sub: 'Inspect discovered global and project /skills and workspace rules.' },
-    account: { title: 'Account & Sync', sub: 'Sign in with Google to bind your chat sessions and registered projects.' },
+    automations: { title: 'Automations', sub: 'Schedule recurring autonomous agent tasks and background monitoring.' },
+    account: { title: 'Account & Sync', sub: 'Sign in with Google, manage usage quota, and workspace identity.' },
     api: { title: 'Server Endpoints', sub: 'Local OpenAI-compatible REST gateway configuration.' }
 };
 
@@ -5782,8 +5924,13 @@ function switchSettingsTab(tabName) {
         if (subEl) subEl.textContent = meta.sub;
         if (tab === 'api') loadApiKey();
         if (tab === 'skills' && typeof loadSkillsList === 'function') loadSkillsList();
+        if (tab === 'automations' && typeof loadAutomationsList === 'function') loadAutomationsList();
         if (tab === 'model' && typeof loadProviderSettings === 'function') loadProviderSettings();
-        if (tab === 'account' && typeof loadAuthSession === 'function') loadAuthSession();
+        if (tab === 'account') {
+            if (typeof loadAuthSession === 'function') loadAuthSession();
+            if (typeof loadUsageQuota === 'function') loadUsageQuota();
+        }
+        if (tab === 'application' && typeof loadAgentPrefs === 'function') loadAgentPrefs();
     }
 }
 
@@ -5820,7 +5967,7 @@ async function loadProfiles() {
         if (data.user) {
             const userNameInput = document.getElementById('user-name');
             if (userNameInput) {
-                userNameInput.value = data.user.name || 'Kakak';
+                userNameInput.value = (data.user.name && data.user.name !== 'Kakak') ? data.user.name : '';
             }
             const userDescInput = document.getElementById('user-desc');
             if (userDescInput) {
@@ -5837,7 +5984,7 @@ async function loadProfiles() {
         if (data.ai) {
             const aiNameInput = document.getElementById('ai-name');
             if (aiNameInput) {
-                aiNameInput.value = data.ai.name || 'Shiro';
+                aiNameInput.value = (data.ai.name && data.ai.name !== 'Shiro') ? data.ai.name : 'ShiroHaru';
             }
             const aiDescInput = document.getElementById('ai-desc');
             if (aiDescInput) {
@@ -7753,7 +7900,7 @@ async function saveAgentSettings() {
         approval_mode: modeEl ? modeEl.value : 'ask',
         allow_admin: adminEl ? adminEl.checked : false,
         workspace_root: wsEl ? wsEl.value.trim() : '',
-        max_steps: stepsEl ? parseInt(stepsEl.value || '12', 10) : 12
+        max_steps: stepsEl ? parseInt(stepsEl.value || '30', 10) : 30
     };
 
     try {
@@ -7810,19 +7957,21 @@ function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approv
 
     let badgeStatus = overrideStatus || (approvalEvent ? 'awaiting_approval' : 'running');
     const badgeLabels = {
-        planning: 'Merencanakan',
-        running: 'Menjalankan',
-        awaiting_approval: 'Menunggu Persetujuan',
-        completed: 'Selesai',
-        rejected: 'Dibatalkan'
+        planning: currentLang === 'en' ? 'Planning' : 'Merencanakan',
+        running: currentLang === 'en' ? 'Running' : 'Menjalankan',
+        awaiting_approval: currentLang === 'en' ? 'Awaiting Approval' : 'Menunggu Persetujuan',
+        completed: currentLang === 'en' ? 'Completed' : 'Selesai',
+        failed: currentLang === 'en' ? 'Failed' : 'Gagal',
+        rejected: currentLang === 'en' ? 'Cancelled' : 'Dibatalkan'
     };
     if (badgeEl) {
         badgeEl.className = `ag-plan-badge status-${badgeStatus}`;
-        badgeEl.textContent = badgeLabels[badgeStatus] || 'Menjalankan';
+        badgeEl.textContent = badgeLabels[badgeStatus] || badgeLabels.running;
     }
 
     if (plan && Array.isArray(plan.steps) && listEl) {
-        listEl.innerHTML = plan.steps.map((st, idx) => {
+        listEl.innerHTML = plan.steps.map((rawSt, idx) => {
+            const st = typeof rawSt === 'string' ? { title: rawSt, status: 'pending', risk: 'exec' } : (rawSt || {});
             const stStatus = st.status || 'pending';
             let icon = 'ph-circle';
             if (stStatus === 'done') icon = 'ph-check-circle';
@@ -7833,10 +7982,11 @@ function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approv
 
             const risk = st.risk || 'exec';
             const riskLabel = risk === 'admin' ? 'ADMIN / UAC' : risk;
+            const titleTxt = st.title || st.name || st.step || `Step ${idx + 1}`;
             return `
                 <li class="ag-step-item step-${escapeHtml(stStatus)}">
                     <i class="ph ${icon}"></i>
-                    <span>${idx + 1}. ${escapeHtml(st.title || '')}</span>
+                    <span>${idx + 1}. ${escapeHtml(titleTxt)}</span>
                     <span class="ag-risk-badge risk-${escapeHtml(risk)}">${escapeHtml(riskLabel)}</span>
                 </li>
             `;
@@ -8527,11 +8677,8 @@ async function loadAuthSession() {
         if (!res.ok) return;
         const data = await res.json();
         const acc = data.account;
-        const cidInput = document.getElementById('google-oauth-client-id');
-        if (cidInput && data.google_client_id) cidInput.value = data.google_client_id;
-
-        const nameTxt = acc ? acc.name : 'Sign in with Google';
-        const emailTxt = acc ? (acc.email || 'Authenticated') : 'Sinkronkan sesi & project';
+        const nameTxt = acc ? acc.name : t('sign_in_google');
+        const emailTxt = acc ? (acc.email || 'Authenticated') : t('sync_sessions_projects');
         const initial = acc && acc.name ? acc.name[0].toUpperCase() : 'G';
         const picHtml = acc && acc.picture ? `<img src="${escapeHtml(acc.picture)}" alt="${escapeHtml(nameTxt)}">` : escapeHtml(initial);
 
@@ -8550,9 +8697,11 @@ async function loadAuthSession() {
         const pName = document.getElementById('auth-panel-name');
         const pEmail = document.getElementById('auth-panel-email');
         const btnOut = document.getElementById('btn-google-logout');
-        if (pName) pName.textContent = acc ? acc.name : 'Not Signed In';
-        if (pEmail) pEmail.textContent = acc ? acc.email : 'Sign in to bind projects and sessions to your Google account';
+        const devSuffix = data.is_developer ? ' · Developer Unlimited' : '';
+        if (pName) pName.textContent = acc ? (acc.name + devSuffix) : 'Not Signed In';
+        if (pEmail) pEmail.textContent = acc ? acc.email : 'Click Sign in with Google to connect your account';
         if (btnOut) btnOut.classList.toggle('hidden', !acc);
+        if (data.quota) renderUsageQuotaUI(data.quota);
     } catch (e) {
         console.warn('Auth session check error:', e);
     }
@@ -8566,15 +8715,12 @@ async function startGoogleLogin() {
             body: JSON.stringify({ open_browser: true })
         });
         const data = await res.json();
-        if (data.needs_client_id) {
-            showToast(data.message || 'Isi Google OAuth Client ID atau gunakan Quick Account Profile.');
-            return;
-        }
         if (data.success && data.auth_url) {
             if (window.shiroDesktop && typeof window.shiroDesktop.openExternal === 'function') {
                 window.shiroDesktop.openExternal(data.auth_url);
+            } else {
+                window.open(data.auth_url, '_blank');
             }
-            showToast('Lanjutkan login Google pada jendela browser yang terbuka...');
             const poll = setInterval(async () => {
                 const sRes = await fetch('/api/auth/session');
                 const sData = await sRes.json();
@@ -8582,52 +8728,75 @@ async function startGoogleLogin() {
                     clearInterval(poll);
                     loadAuthSession();
                     loadProjectsList();
-                    showToast(`Selamat datang, ${sData.account.name}`);
+                    loadUsageQuota();
+                    loadSessions();
+                    showToast(`Signed in: ${sData.account.email || sData.account.name}`);
                 }
-            }, 2000);
+            }, 1500);
             setTimeout(() => clearInterval(poll), 120000);
         }
     } catch (e) {
-        showToast('Gagal memulai Google login: ' + e.message);
-    }
-}
-
-async function saveGoogleOAuthConfig() {
-    const cid = document.getElementById('google-oauth-client-id')?.value.trim() || '';
-    const res = await fetch('/api/auth/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ google_client_id: cid })
-    });
-    if (res.ok) {
-        showToast('Google OAuth Client ID disimpan');
-        loadAuthSession();
-    }
-}
-
-async function saveQuickAccountProfile() {
-    const name = document.getElementById('quick-auth-name')?.value.trim() || '';
-    const email = document.getElementById('quick-auth-email')?.value.trim() || '';
-    if (!name && !email) { showToast('Isi nama atau email terlebih dahulu'); return; }
-    const res = await fetch('/api/auth/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email })
-    });
-    if (res.ok) {
-        loadAuthSession();
-        loadProjectsList();
-        showToast('Profil akun aktif diperbarui');
+        showToast('Failed to start Google sign-in: ' + e.message);
     }
 }
 
 async function logoutGoogleAccount() {
     await fetch('/api/auth/logout', { method: 'POST' });
     loadAuthSession();
-    showToast('Akun telah keluar');
+    loadUsageQuota();
+    loadProjectsList();
+    loadSessions();
+    showToast('Signed out');
 }
 
-// --- Multi-Project Workspace Manager ---
+// --- Usage Quota (5-Hour + 7-Day Weekly + Developer Unlimited) ---
+async function loadUsageQuota() {
+    try {
+        const res = await fetch('/api/usage');
+        if (!res.ok) return;
+        const quota = await res.json();
+        renderUsageQuotaUI(quota);
+    } catch (_) {}
+}
+
+function renderUsageQuotaUI(q) {
+    if (!q) return;
+    const badge = document.getElementById('quota-plan-badge');
+    const fhVal = document.getElementById('quota-5h-value');
+    const fhFill = document.getElementById('quota-5h-fill');
+    const fhReset = document.getElementById('quota-5h-reset');
+    const wkVal = document.getElementById('quota-7d-value');
+    const wkFill = document.getElementById('quota-7d-fill');
+    const wkReset = document.getElementById('quota-7d-reset');
+
+    if (badge) {
+        badge.textContent = q.plan_label || (q.unlimited ? 'Developer · Unlimited' : 'Standard Plan');
+    }
+    if (q.unlimited) {
+        if (fhVal) fhVal.textContent = `${q.five_hour?.used || 0} / Unlimited`;
+        if (fhFill) fhFill.style.width = '100%';
+        if (fhReset) fhReset.textContent = 'Developer account verified — No 5-hour quota limit';
+        if (wkVal) wkVal.textContent = `${q.weekly?.used || 0} / Unlimited`;
+        if (wkFill) wkFill.style.width = '100%';
+        if (wkReset) wkReset.textContent = 'Developer account verified — No 7-day weekly limit';
+        return;
+    }
+
+    const fh = q.five_hour || { used: 0, limit: 40, reset_at: null };
+    const wk = q.weekly || { used: 0, limit: 250, reset_at: null };
+    const fhPct = fh.limit ? Math.min(100, Math.round((fh.used / fh.limit) * 100)) : 0;
+    const wkPct = wk.limit ? Math.min(100, Math.round((wk.used / wk.limit) * 100)) : 0;
+
+    if (fhVal) fhVal.textContent = `${fh.used} / ${fh.limit}`;
+    if (fhFill) fhFill.style.width = `${fhPct}%`;
+    if (fhReset) fhReset.textContent = fh.reset_at ? `Resets at ${new Date(fh.reset_at).toLocaleTimeString()}` : 'Resets every 5 hours';
+
+    if (wkVal) wkVal.textContent = `${wk.used} / ${wk.limit}`;
+    if (wkFill) wkFill.style.width = `${wkPct}%`;
+    if (wkReset) wkReset.textContent = wk.reset_at ? `Resets on ${new Date(wk.reset_at).toLocaleDateString()}` : 'Resets every 7 days';
+}
+
+// --- Multi-Project Workspace Manager (With Delete Button) ---
 async function loadProjectsList() {
     try {
         const res = await fetch('/api/projects');
@@ -8638,29 +8807,81 @@ async function loadProjectsList() {
         const activeProj = projects.find(p => p.id === activeId) || projects[0];
 
         const activeNameEl = document.getElementById('active-project-name');
-        if (activeNameEl && activeProj) activeNameEl.textContent = activeProj.name;
+        if (activeNameEl) activeNameEl.textContent = activeProj ? activeProj.name : 'Home';
 
         const sidebarList = document.getElementById('sidebar-projects-list');
         if (sidebarList) {
-            sidebarList.innerHTML = projects.map(p => `
-                <button type="button" class="sidebar-project-item ${p.id === activeId ? 'active' : ''}" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
-                    <i class="ph ph-folder-simple"></i>
-                    <span class="sidebar-project-name">${escapeHtml(p.name)}</span>
-                </button>
-            `).join('');
+            sidebarList.innerHTML = projects.length
+                ? projects.map(p => `
+                    <div class="sidebar-project-row ${p.id === activeId ? 'active' : ''}">
+                        <button type="button" class="sidebar-project-item ${p.id === activeId ? 'active' : ''}" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+                            <i class="ph ph-folder-simple"></i>
+                            <span class="sidebar-project-name">${escapeHtml(p.name)}</span>
+                        </button>
+                        <button type="button" class="sidebar-project-delete" onclick="deleteProject('${escapeHtml(p.id)}', '${escapeHtml(p.name)}')" title="Remove Project">
+                            <i class="ph ph-trash"></i>
+                        </button>
+                    </div>
+                `).join('')
+                : `<div class="session-empty" style="padding:6px 10px;">No projects pinned</div>`;
         }
 
         const settingsList = document.getElementById('settings-projects-nav');
         if (settingsList) {
             settingsList.innerHTML = projects.map(p => `
-                <button type="button" class="ag-settings-proj-btn ${p.id === activeId ? 'active' : ''}" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
-                    <i class="ph ph-folder-simple"></i>
-                    <span>${escapeHtml(p.name)}</span>
-                </button>
+                <div class="ag-settings-proj-row ${p.id === activeId ? 'active' : ''}">
+                    <button type="button" class="ag-settings-proj-btn ${p.id === activeId ? 'active' : ''}" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+                        <i class="ph ph-folder-simple"></i>
+                        <span>${escapeHtml(p.name)}</span>
+                    </button>
+                    <button type="button" class="ag-settings-proj-del" onclick="deleteProject('${escapeHtml(p.id)}', '${escapeHtml(p.name)}')" title="Remove Project">
+                        <i class="ph ph-trash"></i>
+                    </button>
+                </div>
             `).join('');
         }
     } catch (e) {
         console.warn('Error loading projects:', e);
+    }
+}
+
+async function deleteProject(projectId, projectName) {
+    if (!projectId) return;
+    try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
+        if (res.ok) {
+            await loadProjectsList();
+            await loadAgentSettings();
+            refreshWorkspaceTree();
+            showToast(`Removed project: ${projectName || projectId}`);
+        }
+    } catch (e) {
+        showToast('Failed to remove project: ' + e.message);
+    }
+}
+
+async function clearAllSessionsConfirm() {
+    const ok = await showConfirmDialog({
+        title: currentLang === 'en' ? 'Delete all conversations?' : 'Hapus semua percakapan?',
+        subtitle: currentLang === 'en' ? 'Clear conversation history' : 'Bersihkan riwayat sesi',
+        message: currentLang === 'en' ? 'All conversations in the active account will be permanently deleted.' : 'Seluruh percakapan di akun aktif akan dihapus permanen.',
+        confirmText: currentLang === 'en' ? 'Delete All' : 'Hapus Semua',
+        cancelText: t('cancel'),
+        isDanger: true,
+        icon: 'ph-trash'
+    });
+    if (!ok) return;
+    try {
+        const res = await fetch('/api/sessions/clear-all', { method: 'POST' });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            activeSessionId = data.active_session_id;
+            renderMessagesList([]);
+            applySessionsListUI(data.sessions || [], [], activeSessionId);
+            showToast(currentLang === 'en' ? 'All conversations deleted' : 'Semua percakapan telah dihapus');
+        }
+    } catch (e) {
+        showToast('Error: ' + e.message);
     }
 }
 
@@ -8669,7 +8890,7 @@ async function promptAddProject() {
     if (window.shiroDesktop && typeof window.shiroDesktop.selectFolder === 'function') {
         chosenPath = await window.shiroDesktop.selectFolder();
     } else {
-        chosenPath = window.prompt('Masukkan path lengkap folder project (contoh: D:\\Projects\\MyApp):', '');
+        chosenPath = window.prompt('Enter full folder path (e.g., D:\\Projects\\MyApp):', '');
     }
     if (!chosenPath || !chosenPath.trim()) return;
     try {
@@ -8682,12 +8903,13 @@ async function promptAddProject() {
         if (res.ok && data.success) {
             loadProjectsList();
             loadAgentSettings();
-            showToast(`Project aktif: ${data.active_project.name}`);
+            refreshWorkspaceTree();
+            showToast(`Active project: ${data.active_project.name}`);
         } else {
-            showToast(data.error || 'Gagal membuka folder project');
+            showToast(data.error || 'Failed to open project folder');
         }
     } catch (e) {
-        showToast('Error membuka project: ' + e.message);
+        showToast('Error opening project: ' + e.message);
     }
 }
 
@@ -8703,6 +8925,7 @@ async function browseAgentWorkspace() {
                 body: JSON.stringify({ path: picked })
             });
             loadProjectsList();
+            refreshWorkspaceTree();
         }
     } else {
         promptAddProject();
@@ -8720,10 +8943,11 @@ async function switchActiveProject(projectId) {
         if (res.ok && data.success) {
             loadProjectsList();
             loadAgentSettings();
-            showToast(`Berpindah ke project: ${data.active_project.name}`);
+            refreshWorkspaceTree();
+            showToast(`Active project: ${data.active_project.name}`);
         }
     } catch (e) {
-        showToast('Gagal mengganti project');
+        showToast('Failed to switch project');
     }
 }
 
@@ -8736,7 +8960,7 @@ async function loadSkillsList() {
         const data = await res.json();
         cachedSkillsList = data.skills || [];
         if (!cachedSkillsList.length) {
-            box.innerHTML = '<div class="ag-row-desc">Belum ada skill ditemukan di ~/.shiroharu/skills atau ~/.agents/skills.</div>';
+            box.innerHTML = '<div class="ag-row-desc">No skills found in ~/.shiroharu/skills or ~/.agents/skills.</div>';
             return;
         }
         box.innerHTML = cachedSkillsList.map(sk => `
@@ -8749,18 +8973,362 @@ async function loadSkillsList() {
             </div>
         `).join('');
     } catch (e) {
-        box.innerHTML = '<div class="ag-row-desc">Gagal memuat daftar skills.</div>';
+        box.innerHTML = '<div class="ag-row-desc">Failed to load skills list.</div>';
     }
 }
 
-// Inisialisasi Antigravity Desktop Controller saat halaman siap
+// --- Automations Manager ---
+async function loadAutomationsList() {
+    const box = document.getElementById('automations-list');
+    if (!box) return;
+    try {
+        const res = await fetch('/api/automations');
+        const data = await res.json();
+        const items = data.automations || [];
+        if (!items.length) {
+            box.innerHTML = '<div class="ag-row-desc">No automations scheduled yet. Create one above to run background agent checks automatically.</div>';
+            return;
+        }
+        box.innerHTML = items.map(it => `
+            <div class="automation-card">
+                <div class="automation-card-head">
+                    <div>
+                        <div class="automation-card-title">${escapeHtml(it.name)}</div>
+                        <div class="automation-card-meta">Every ${it.interval_minutes}m · Status: ${escapeHtml(it.last_status || 'idle')} ${it.last_run_at ? '· Last: ' + new Date(it.last_run_at).toLocaleTimeString() : ''}</div>
+                    </div>
+                    <label class="shiro-switch">
+                        <input type="checkbox" ${it.enabled ? 'checked' : ''} onchange="toggleAutomationEnabled('${escapeHtml(it.id)}', this.checked)">
+                        <span class="shiro-slider"></span>
+                    </label>
+                </div>
+                <div class="ag-row-desc">${escapeHtml(it.prompt || '')}</div>
+                <div class="ag-btn-row">
+                    <button type="button" class="btn-secondary btn-sm" onclick="runAutomationNow('${escapeHtml(it.id)}', this)">Run Now</button>
+                    <button type="button" class="btn-secondary btn-sm" onclick="deleteAutomationTask('${escapeHtml(it.id)}')">Delete</button>
+                </div>
+            </div>
+        `).join('');
+    } catch (_) {}
+}
+
+async function createAutomationTask() {
+    const name = document.getElementById('auto-name-input')?.value.trim() || 'Scheduled Task';
+    const interval = parseInt(document.getElementById('auto-interval-input')?.value || '60', 10);
+    const prompt = document.getElementById('auto-prompt-input')?.value.trim() || '';
+    if (!prompt) { showToast('Enter an instruction for the automation'); return; }
+    const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, interval_minutes: interval, prompt })
+    });
+    if (res.ok) {
+        document.getElementById('auto-name-input').value = '';
+        document.getElementById('auto-prompt-input').value = '';
+        loadAutomationsList();
+        showToast('Automation created');
+    }
+}
+
+async function toggleAutomationEnabled(id, enabled) {
+    await fetch(`/api/automations/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled) })
+    });
+    loadAutomationsList();
+}
+
+async function runAutomationNow(id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Running...'; }
+    try {
+        await fetch(`/api/automations/${encodeURIComponent(id)}/run`, { method: 'POST' });
+        await loadAutomationsList();
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Run Now'; }
+    }
+}
+
+async function deleteAutomationTask(id) {
+    await fetch(`/api/automations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    loadAutomationsList();
+}
+
+// --- Extended Agent Capabilities Preferences ---
+window.nativeOsNotificationsEnabled = true;
+
+async function loadAgentPrefs() {
+    try {
+        const res = await fetch('/api/agent/prefs');
+        if (!res.ok) return;
+        const p = await res.json();
+        const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v !== false; };
+        setChk('pref-auto-verify', p.auto_verify_self_heal);
+        setChk('pref-auto-snapshots', p.auto_file_snapshots);
+        setChk('pref-auto-compact', p.auto_compact_context);
+        setChk('pref-deep-index', p.deep_workspace_index);
+        setChk('pref-auto-artifacts', p.auto_open_artifacts);
+        setChk('pref-native-notifs', p.native_os_notifications);
+        window.nativeOsNotificationsEnabled = p.native_os_notifications !== false;
+        const tmEl = document.getElementById('pref-term-timeout');
+        if (tmEl && p.terminal_timeout_sec) tmEl.value = p.terminal_timeout_sec;
+    } catch (_) {}
+}
+
+async function saveAgentPrefs() {
+    const getChk = (id) => Boolean(document.getElementById(id)?.checked);
+    window.nativeOsNotificationsEnabled = getChk('pref-native-notifs');
+    const payload = {
+        auto_verify_self_heal: getChk('pref-auto-verify'),
+        auto_file_snapshots: getChk('pref-auto-snapshots'),
+        auto_compact_context: getChk('pref-auto-compact'),
+        deep_workspace_index: getChk('pref-deep-index'),
+        auto_open_artifacts: getChk('pref-auto-artifacts'),
+        native_os_notifications: window.nativeOsNotificationsEnabled,
+        terminal_timeout_sec: parseInt(document.getElementById('pref-term-timeout')?.value || '120', 10)
+    };
+    await fetch('/api/agent/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+}
+
+// --- Frameless Titlebar Menus, Theme Quick Toggle & Right View Panel ---
+function closeTitleMenus() {
+    document.querySelectorAll('.dt-menu-dropdown').forEach(d => d.classList.add('hidden'));
+    document.querySelectorAll('.dt-menu-btn').forEach(b => b.classList.remove('is-open'));
+}
+
+function initTitlebarMenus() {
+    document.querySelectorAll('.dt-menu-btn').forEach(btn => {
+        btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const menuId = 'dt-menu-' + btn.dataset.menu;
+            const drop = document.getElementById(menuId);
+            const wasOpen = drop && !drop.classList.contains('hidden');
+            closeTitleMenus();
+            if (drop && !wasOpen) {
+                drop.classList.remove('hidden');
+                btn.classList.add('is-open');
+            }
+        });
+    });
+    document.addEventListener('click', closeTitleMenus);
+
+    if (window.shiroDesktop && typeof window.shiroDesktop.onMaximizeChange === 'function') {
+        window.shiroDesktop.onMaximizeChange((isMax) => {
+            const btn = document.getElementById('dt-max-btn');
+            if (btn) btn.innerHTML = `<i class="ph ${isMax ? 'ph-browsers' : 'ph-square'}"></i>`;
+        });
+    }
+}
+
+function toggleLightDarkPreset() {
+    if (!window.ShiroTheme) return;
+    const isLight = window.ShiroTheme.isLightActive();
+    const cur = window.ShiroTheme.get();
+    window.ShiroTheme.set({ ...cur, preset: isLight ? 'default' : 'shiro' });
+    const ic = document.getElementById('dt-theme-icon');
+    if (ic) ic.className = isLight ? 'ph ph-moon' : 'ph ph-sun';
+}
+
+function toggleSidebarDesktop() {
+    const sb = document.getElementById('chat-sidebar');
+    if (sb) sb.classList.toggle('collapsed');
+}
+
+let alwaysOnTopState = false;
+async function toggleAlwaysOnTopDesktop() {
+    alwaysOnTopState = !alwaysOnTopState;
+    if (window.shiroDesktop && typeof window.shiroDesktop.windowAlwaysOnTop === 'function') {
+        await window.shiroDesktop.windowAlwaysOnTop(alwaysOnTopState);
+    }
+    showToast(`Always on Top: ${alwaysOnTopState ? 'ON' : 'OFF'}`);
+}
+
+function toggleRightViewPanel(forceState) {
+    const panel = document.getElementById('right-view-panel');
+    const btn = document.getElementById('dt-view-toggle-btn');
+    if (!panel) return;
+    const show = forceState !== undefined ? Boolean(forceState) : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !show);
+    if (btn) btn.classList.toggle('active', show);
+    if (show) refreshWorkspaceTree();
+}
+
+function openRightViewTab(tabName) {
+    toggleRightViewPanel(true);
+    document.querySelectorAll('.rvp-tab').forEach(b => b.classList.toggle('active', b.dataset.rvpTab === tabName));
+    document.querySelectorAll('.rvp-pane').forEach(p => p.classList.remove('active'));
+    const pane = document.getElementById(`rvp-pane-${tabName}`);
+    if (pane) pane.classList.add('active');
+    if (tabName === 'explorer') refreshWorkspaceTree();
+}
+
+async function refreshWorkspaceTree() {
+    const list = document.getElementById('rvp-tree-list');
+    const pathEl = document.getElementById('rvp-ws-path');
+    if (!list) return;
+    try {
+        const res = await fetch('/api/workspace/tree?depth=2');
+        const data = await res.json();
+        if (pathEl) pathEl.textContent = data.workspace_root || 'Workspace';
+        const renderNodes = (nodes, depth = 0) => nodes.map(n => {
+            const pad = 8 + depth * 14;
+            if (n.type === 'folder') {
+                return `
+                    <div class="rvp-tree-folder">
+                        <div class="rvp-tree-item" style="padding-left:${pad}px;"><i class="ph ph-folder-simple"></i><span>${escapeHtml(n.name)}</span></div>
+                        ${n.children ? renderNodes(n.children, depth + 1) : ''}
+                    </div>
+                `;
+            }
+            return `<button type="button" class="rvp-tree-item" style="padding-left:${pad}px;" onclick="openFileInInspector('${escapeHtml(n.path.replace(/\\/g, '\\\\'))}')"><i class="ph ph-file-code"></i><span>${escapeHtml(n.name)}</span></button>`;
+        }).join('');
+        list.innerHTML = renderNodes(data.tree || []);
+    } catch (_) {}
+}
+
+async function openFileInInspector(filePath) {
+    try {
+        const res = await fetch(`/api/workspace/file?path=${encodeURIComponent(filePath)}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) return;
+        const nameEl = document.getElementById('rvp-preview-filename');
+        const codeEl = document.getElementById('rvp-preview-code');
+        if (nameEl) nameEl.textContent = data.path;
+        if (codeEl) codeEl.textContent = data.content || '';
+        openRightViewTab('preview');
+    } catch (_) {}
+}
+
+async function runRightPanelCommand() {
+    const inp = document.getElementById('rvp-term-cmd');
+    const log = document.getElementById('rvp-term-log');
+    if (!inp || !log) return;
+    const cmd = inp.value.trim();
+    if (!cmd) return;
+    inp.value = '';
+    log.textContent += `\nPS> ${cmd}\n`;
+    try {
+        const res = await fetch('/api/terminal/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: cmd })
+        });
+        const data = await res.json();
+        log.textContent += (data.output || '') + '\n';
+        log.scrollTop = log.scrollHeight;
+    } catch (e) {
+        log.textContent += `Error: ${e.message}\n`;
+    }
+}
+
+function useStarterPrompt(text) {
+    if (!userInput) return;
+    userInput.value = text;
+    adjustInputHeight();
+    userInput.focus();
+}
+
+// --- Startup Intro Splash & Google-AI Mouse-Reactive Abstract Wave ---
+let waveRafId = null;
+
+function syncChatHeroVisibility(hasMsgs) {
+    const hero = document.getElementById('chat-start-hero');
+    if (!hero) return;
+    const msgCount = chatMessages ? chatMessages.querySelectorAll('.message:not(#typing-indicator)').length : 0;
+    const show = hasMsgs === false ? true : (hasMsgs === true ? false : msgCount === 0);
+    hero.classList.toggle('hidden', !show);
+}
+
+function initStartupAndWaveHero() {
+    const splash = document.getElementById('startup-splash');
+    if (splash) {
+        setTimeout(() => splash.classList.add('is-hidden'), 650);
+    }
+
+    const canvas = document.getElementById('hero-wave-canvas');
+    const hero = document.getElementById('chat-start-hero');
+    if (!canvas || !hero) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let targetX = 0.5, targetY = 0.5, curX = 0.5, curY = 0.5, phase = 0;
+
+    function resize() {
+        const rect = hero.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    hero.addEventListener('mousemove', (ev) => {
+        const r = hero.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+            targetX = (ev.clientX - r.left) / r.width;
+            targetY = (ev.clientY - r.top) / r.height;
+        }
+    });
+
+    function drawFrame() {
+        if (!hero.classList.contains('hidden')) {
+            const w = hero.clientWidth || 800;
+            const h = hero.clientHeight || 420;
+            curX += (targetX - curX) * 0.06;
+            curY += (targetY - curY) * 0.06;
+            phase += 0.015;
+            ctx.clearRect(0, 0, w, h);
+
+            const isLight = window.ShiroTheme && window.ShiroTheme.isLightActive();
+            const ribbons = [
+                { color: isLight ? 'rgba(122, 102, 242, 0.16)' : 'rgba(183, 155, 255, 0.18)', amp: 28, freq: 0.0045, speed: 1.0, offset: 0.48 },
+                { color: isLight ? 'rgba(69, 180, 255, 0.14)' : 'rgba(95, 196, 255, 0.15)', amp: 22, freq: 0.0058, speed: 1.35, offset: 0.54 },
+                { color: isLight ? 'rgba(183, 155, 255, 0.12)' : 'rgba(143, 128, 255, 0.14)', amp: 34, freq: 0.0036, speed: 0.78, offset: 0.60 },
+            ];
+
+            for (const rb of ribbons) {
+                ctx.beginPath();
+                const baseY = h * rb.offset + (curY - 0.5) * 32;
+                ctx.moveTo(0, h);
+                for (let x = 0; x <= w; x += 18) {
+                    const distMouse = Math.abs(x / w - curX);
+                    const mouseLift = Math.max(0, 1 - distMouse * 2.2) * (curY - 0.5) * 58;
+                    const y = baseY + Math.sin(x * rb.freq + phase * rb.speed) * rb.amp + Math.cos(x * 0.0022 - phase) * 14 + mouseLift;
+                    ctx.lineTo(x, y);
+                }
+                ctx.lineTo(w, h);
+                ctx.closePath();
+                ctx.fillStyle = rb.color;
+                ctx.fill();
+            }
+        }
+        waveRafId = requestAnimationFrame(drawFrame);
+    }
+    if (waveRafId) cancelAnimationFrame(waveRafId);
+    waveRafId = requestAnimationFrame(drawFrame);
+}
+
+// Inisialisasi ShiroHaru Desktop Controller v2.0 saat halaman siap
 document.addEventListener('DOMContentLoaded', () => {
     loadFeatureFlags();
     setInterfaceLayout(currentInterfaceLayout);
     setQueuedBehavior(queuedBehavior);
     setSendKeyBehavior(sendKeyBehavior);
+    initTitlebarMenus();
+    initStartupAndWaveHero();
+    if (window.ShiroTheme) {
+        const ic = document.getElementById('dt-theme-icon');
+        if (ic) ic.className = window.ShiroTheme.isLightActive() ? 'ph ph-sun' : 'ph ph-moon';
+    }
     loadAuthSession();
+    loadUsageQuota();
     loadProjectsList();
     loadProviderSettings();
     loadAgentSettings();
+    loadAgentPrefs();
+    applyI18nToDOM();
 });
