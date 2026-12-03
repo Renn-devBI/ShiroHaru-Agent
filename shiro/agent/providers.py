@@ -40,6 +40,7 @@ DEFAULT_PROVIDERS_CONFIG: Dict[str, Any] = {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "model": "gemini-3.8-flash",
         "custom_model": "",
+        "auto_switch_model": True,
     },
     "shiroharu_key": {
         "api_key": "",
@@ -286,9 +287,11 @@ class ProviderLLMWrapper:
             try:
                 return _open_req(url, body_payload)
             except urllib.error.HTTPError as he:
-                if self.spec.get("provider") == "google_studio" and he.code in (400, 404):
+                cfg_now = load_providers_config().get("google_studio", {})
+                allow_auto = bool(cfg_now.get("auto_switch_model", True))
+                if allow_auto and self.spec.get("provider") == "google_studio" and he.code in (400, 404, 429, 503):
                     live = fetch_gemini_available_models(self.spec.get("api_key"))
-                    cand = next((m for m in live if m != body_payload.get("model")), "gemini-3.8-flash")
+                    cand = next((m for m in live if m != body_payload.get("model")), "gemini-2.5-flash-lite")
                     body_payload["model"] = cand
                     save_providers_config({"google_studio": {"model": cand, "custom_model": ""}})
                     return _open_req(url, body_payload)

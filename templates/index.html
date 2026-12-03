@@ -9,11 +9,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=5.0.0">
+    <link rel="stylesheet" href="/static/style.css?v=6.0.0">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-    <script src="/static/theme.js?v=5.0.0"></script>
+    <script src="/static/theme.js?v=6.0.0"></script>
 </head>
 <body class="desktop-shell">
     <!-- Startup Splash Animation -->
@@ -389,6 +389,82 @@
                                 <i class="ph ph-shield-check" id="composer-security-icon"></i>
                                 <span id="composer-security-label">Default</span>
                             </button>
+                            <!-- Antigravity Model Picker & View Usage Popover -->
+                            <div id="ag-model-picker" class="ag-model-picker">
+                                <button type="button" id="ag-model-picker-btn" class="ag-model-picker-btn" onclick="toggleAgModelMenu()" aria-haspopup="true" aria-expanded="false">
+                                    <span id="ag-model-picker-label">ShiroHaru-Lyra-Agent</span>
+                                    <i class="ph ph-caret-down"></i>
+                                </button>
+                                <div id="ag-model-menu" class="ag-model-menu hidden" role="menu">
+                                    <div class="ag-mm-header">Model</div>
+                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-2.5-flash-lite" data-auto="true" onclick="selectComposerModel('google_studio', 'gemini-2.5-flash-lite', true)">
+                                        <span class="ag-mm-name">Gemini Auto <span class="ag-mm-badge">Free / High-Quota</span></span>
+                                        <i class="ph ph-check ag-mm-check"></i>
+                                    </button>
+                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-2.5-flash" onclick="selectComposerModel('google_studio', 'gemini-2.5-flash')">
+                                        <span class="ag-mm-name">Gemini 2.5 Flash</span>
+                                        <i class="ph ph-check ag-mm-check"></i>
+                                    </button>
+                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-3.8-flash" onclick="selectComposerModel('google_studio', 'gemini-3.8-flash')">
+                                        <span class="ag-mm-name">Gemini 3.8 Flash <span class="ag-mm-badge">New</span></span>
+                                        <i class="ph ph-check ag-mm-check"></i>
+                                    </button>
+                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-2.5-pro" onclick="selectComposerModel('google_studio', 'gemini-2.5-pro')">
+                                        <span class="ag-mm-name">Gemini 2.5 Pro</span>
+                                        <i class="ph ph-check ag-mm-check"></i>
+                                    </button>
+                                    <button type="button" class="ag-mm-item" data-provider="shiroharu_key" data-model="ShiroHaru-Lyra-Agent" onclick="selectComposerModel('shiroharu_key', 'ShiroHaru-Lyra-Agent')">
+                                        <span class="ag-mm-name">ShiroHaru-Lyra-Agent</span>
+                                        <i class="ph ph-check ag-mm-check"></i>
+                                    </button>
+                                    <button type="button" class="ag-mm-item" data-provider="sandbase" data-model="sandbase-pro" onclick="selectComposerModel('sandbase', 'sandbase-pro')">
+                                        <span class="ag-mm-name">Sandbase AI</span>
+                                        <i class="ph ph-check ag-mm-check"></i>
+                                    </button>
+                                    <div class="ag-mm-sep"></div>
+                                    <button type="button" class="ag-mm-item ag-mm-usage-trigger" id="ag-view-usage-btn" onmouseenter="toggleAgUsagePopover(true)" onclick="toggleAgUsagePopover()">
+                                        <span class="ag-mm-name"><i class="ph ph-gauge"></i> <span data-i18n="view_usage_btn">View Usage</span></span>
+                                        <i class="ph ph-caret-right"></i>
+                                    </button>
+                                    <div class="ag-mm-footer">
+                                        <span class="ag-mm-plan" id="ag-mm-plan-label">ShiroHaru Standard</span>
+                                        <button type="button" class="btn-secondary btn-xs" onclick="openSettings('model'); closeAgModelMenu()" data-i18n="configure_keys_btn">API Keys</button>
+                                    </div>
+                                </div>
+                                <!-- Antigravity Usage Popover -->
+                                <div id="ag-usage-popover" class="ag-usage-popover hidden">
+                                    <div class="ag-mm-header" data-i18n="usage_popover_title">Usage</div>
+                                    <div class="ag-up-group-title">Gemini &amp; Agent Models</div>
+                                    <div class="ag-up-row">
+                                        <div>
+                                            <div class="ag-up-label" data-i18n="weekly_limit_label">Weekly limit</div>
+                                            <div class="ag-up-reset" id="ag-up-weekly-reset">Resets in 7d</div>
+                                        </div>
+                                        <div class="ag-up-right">
+                                            <span class="ag-up-pct" id="ag-up-weekly-pct">100% left</span>
+                                            <svg class="usage-donut-svg" viewBox="0 0 24 24"><circle class="donut-bg" cx="12" cy="12" r="9"/><circle class="donut-fg" id="ag-up-weekly-ring" cx="12" cy="12" r="9" stroke-dasharray="56.55" stroke-dashoffset="0"/></svg>
+                                        </div>
+                                    </div>
+                                    <div class="ag-up-row">
+                                        <div>
+                                            <div class="ag-up-label" data-i18n="five_hour_limit_label">5h limit</div>
+                                            <div class="ag-up-reset" id="ag-up-5h-reset">Resets in 5h</div>
+                                        </div>
+                                        <div class="ag-up-right">
+                                            <span class="ag-up-pct" id="ag-up-5h-pct">100% left</span>
+                                            <svg class="usage-donut-svg" viewBox="0 0 24 24"><circle class="donut-bg" cx="12" cy="12" r="9"/><circle class="donut-fg" id="ag-up-5h-ring" cx="12" cy="12" r="9" stroke-dasharray="56.55" stroke-dashoffset="0"/></svg>
+                                        </div>
+                                    </div>
+                                    <div class="ag-mm-sep"></div>
+                                    <div class="ag-up-row" style="padding-top:4px;">
+                                        <div>
+                                            <div class="ag-up-label" id="ag-up-plan-title">ShiroHaru Standard</div>
+                                            <div class="ag-up-reset" id="ag-up-account-sub">Local Workspace</div>
+                                        </div>
+                                        <button type="button" class="btn-secondary btn-xs" onclick="openSettings('account'); closeAgModelMenu()" data-i18n="account_btn">Account</button>
+                                    </div>
+                                </div>
+                            </div>
                             <div id="lyra-tier-picker" class="lyra-tier-picker hidden">
                                 <button
                                     type="button"
@@ -997,6 +1073,16 @@
                                         <input type="text" id="prov-google-custom-model" placeholder="e.g. gemini-3-pro or any version">
                                     </div>
                                 </div>
+                                <div class="ag-list-row" style="padding:10px 0 0;border-bottom:none;margin-top:8px;border-top:1px solid var(--border-subtle);">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="gemini_auto_switch_title">Auto-Switch Free / High-Quota Gemini Model</div>
+                                        <div class="ag-row-desc" data-i18n="gemini_auto_switch_desc">Automatically switch to an available free or higher-quota Gemini version if the selected model hits rate limits (429) or is unavailable (404).</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="prov-google-auto-switch" checked onchange="saveProviderSettings()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
                             </div>
                         </div>
 
@@ -1118,7 +1204,7 @@
                                         <div class="account-avatar-badge lg" id="auth-panel-avatar">G</div>
                                         <div>
                                             <div class="ag-provider-title" id="auth-panel-name">Not Signed In</div>
-                                            <div class="ag-provider-sub" id="auth-panel-email">Click Sign in with Google to connect your account</div>
+                                            <div class="ag-provider-sub" id="auth-panel-email">Sign in directly with Google (accounts.google.com)</div>
                                         </div>
                                     </div>
                                     <div class="ag-btn-row">
@@ -1126,6 +1212,26 @@
                                         <button type="button" class="btn-secondary btn-sm hidden" id="btn-google-logout" onclick="logoutGoogleAccount()">Sign Out</button>
                                     </div>
                                 </div>
+                                <details class="ag-advanced-details" id="oauth-setup-box" style="margin-top:12px;">
+                                    <summary data-i18n="oauth_setup_summary">Google Cloud OAuth 2.0 Desktop Client Setup</summary>
+                                    <div class="ag-advanced-body">
+                                        <div class="ag-row-desc" style="margin-bottom:10px;" data-i18n="oauth_setup_guide">
+                                            To open the official accounts.google.com sign-in screen directly, create a free OAuth Desktop Client ID in Google Cloud Console (APIs &amp; Services &rarr; Credentials &rarr; Create OAuth Client ID &rarr; Application type: Desktop app) and paste it below once.
+                                        </div>
+                                        <div class="form-field">
+                                            <label for="google-oauth-client-id">Desktop OAuth Client ID</label>
+                                            <input type="text" id="google-oauth-client-id" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+                                        </div>
+                                        <div class="form-field">
+                                            <label for="google-oauth-client-secret">Client Secret (Optional for Desktop App)</label>
+                                            <input type="password" id="google-oauth-client-secret" placeholder="GOCSPX-..." autocomplete="off">
+                                        </div>
+                                        <div class="ag-btn-row">
+                                            <button type="button" class="btn-primary btn-sm" onclick="saveGoogleOAuthConfig()" data-i18n="save_oauth_btn">Save &amp; Enable Direct Google Login</button>
+                                            <button type="button" class="btn-secondary btn-sm" onclick="window.shiroDesktop?.openExternal?.('https://console.cloud.google.com/apis/credentials') || window.open('https://console.cloud.google.com/apis/credentials', '_blank')" data-i18n="open_console_btn">Open Google Cloud Console</button>
+                                        </div>
+                                    </div>
+                                </details>
                             </div>
                         </div>
 
@@ -1409,6 +1515,6 @@
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
-    <script src="/static/script.js?v=5.0.0"></script>
+    <script src="/static/script.js?v=6.0.0"></script>
 </body>
 </html>

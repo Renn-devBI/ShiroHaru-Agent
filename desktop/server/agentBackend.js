@@ -22,7 +22,7 @@ const {
     listAllSkills,
     resolveSkillsContext,
     classifyToolRisk,
-    executeLocalTool,
+    executeLocalToolAsync,
 } = require('./pcTools');
 
 const AGENT_TOOLS = [
@@ -384,6 +384,7 @@ function createAgentBackend({
             history: messages,
             count: messages.length,
             active_session_id: sState.active_session_id,
+            active_project_id: sState.active_project_id,
             metadata: {},
             user_profile: readProfileFile('user'),
             agent_persona: readProfileFile('ai'),
@@ -397,25 +398,30 @@ function createAgentBackend({
         res.json(store.getUsageQuota());
     });
 
-    // --- Sessions Routes ---
+    // --- Per-Project Isolated Sessions Routes ---
     app.get('/api/sessions', (req, res) => {
-        const sState = store.loadSessionsState();
+        const projectId = req.query.project_id ? String(req.query.project_id) : null;
+        const sState = store.loadSessionsState(projectId);
         res.json({
             sessions: sState.sessions,
             running_sessions: [],
             active_session_id: sState.active_session_id,
+            active_project_id: sState.active_project_id,
             messages: store.getSessionMessages(sState.active_session_id),
         });
     });
 
     app.post('/api/sessions/new', (req, res) => {
-        const created = store.createSession(req.body && req.body.title);
+        const title = req.body && req.body.title;
+        const projectId = req.body && req.body.project_id;
+        const created = store.createSession(title, projectId);
         res.json({
             success: true,
             session_id: created.session.id,
             sessions: created.state.sessions,
             running_sessions: [],
             active_session_id: created.session.id,
+            active_project_id: created.state.active_project_id,
             messages: [],
         });
     });
@@ -424,10 +430,11 @@ function createAgentBackend({
         const sessionId = req.body && req.body.session_id;
         const found = store.switchSession(sessionId);
         if (!found) return res.status(404).json({ error: 'Session not found' });
-        const sState = store.loadSessionsState();
+        const sState = store.loadSessionsState(found.project_id);
         res.json({
             success: true,
             active_session_id: sessionId,
+            active_project_id: sState.active_project_id,
             messages: store.getSessionMessages(sessionId),
             sessions: sState.sessions,
             running_sessions: [],
@@ -446,6 +453,7 @@ function createAgentBackend({
         res.json({
             success: true,
             active_session_id: sState.active_session_id,
+            active_project_id: sState.active_project_id,
             messages: store.getSessionMessages(sState.active_session_id),
             sessions: sState.sessions,
             running_sessions: [],
@@ -457,6 +465,7 @@ function createAgentBackend({
         res.json({
             success: true,
             active_session_id: sState.active_session_id,
+            active_project_id: sState.active_project_id,
             messages: store.getSessionMessages(sState.active_session_id),
             sessions: sState.sessions,
             running_sessions: [],
@@ -464,10 +473,12 @@ function createAgentBackend({
     });
 
     app.post('/api/sessions/clear-all', (req, res) => {
-        const sState = store.clearAllSessions();
+        const projectId = req.body && req.body.project_id;
+        const sState = store.clearAllSessions(projectId);
         res.json({
             success: true,
             active_session_id: sState.active_session_id,
+            active_project_id: sState.active_project_id,
             messages: [],
             sessions: sState.sessions,
             running_sessions: [],
@@ -500,9 +511,15 @@ function createAgentBackend({
         res.json({ success: true, session_id: id, pinned: Boolean(found && found.pinned), sessions: sState.sessions });
     });
 
-    // --- One-Click Zero-Setup Google Auth & Account Sync ---
+    // --- Direct Google OAuth 2.0 PKCE Flow Only (No manual email-input form!) ---
     app.get('/api/auth/session', (req, res) => {
-        res.json({ ...store.getAuthSession(), quota: store.getUsageQuota() });
+        const bundled = readBundledOAuthClient();
+        const sess = store.getAuthSession();
+        res.json({
+            ...sess,
+            has_client_id: Boolean(sess.has_client_id || bundled.client_id),
+            quota: store.getUsageQuota(),
+        });
     });
 
     app.post('/api/auth/config', (req, res) => {
@@ -539,13 +556,22 @@ function createAgentBackend({
         const clientId = storedOAuth.client_id || bundledOAuth.client_id;
         const clientSecret = storedOAuth.client_secret || bundledOAuth.client_secret;
 
+        if (!clientId) {
+            return res.json({
+                success: false,
+                needs_oauth_setup: true,
+                console_url: 'https://console.cloud.google.com/apis/credentials',
+                message: 'Google Desktop OAuth Client ID belum dikonfigurasi. Tambahkan Desktop Client ID Anda sekali agar tombol langsung membuka accounts.google.com.',
+            });
+        }
+
         const verifier = crypto.randomBytes(32).toString('base64url');
         const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
         const oauthState = crypto.randomBytes(16).toString('hex');
 
         const donePageHtml = (title, subtitle) => (
             '<!doctype html><html><body style="background:#f8f9fc;color:#14161b;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">' +
-            '<div style="border:1px solid #e2e6f0;background:#ffffff;border-radius:14px;padding:30px 34px;max-width:420px;text-align:center;box-shadow:0 12px 32px rgba(15,23,42,0.08);">' +
+            '<div style="border:1px solid #e2e6f0;background:#ffffff;border-radius:14px;padding:30px 34px;max-width:440px;text-align:center;box-shadow:0 12px 32px rgba(15,23,42,0.08);">' +
             `<h2 style="margin:0 0 8px;font-size:19px;">${title}</h2>` +
             `<p style="margin:0;color:#5f6675;font-size:14px;line-height:1.5;">${subtitle}</p>` +
             '</div></body></html>'
@@ -555,101 +581,58 @@ function createAgentBackend({
             const server = http.createServer(async (cbReq, cbRes) => {
                 try {
                     const reqUrl = new URL(cbReq.url, 'http://127.0.0.1');
-                    if (reqUrl.pathname === '/auth/signin') {
-                        cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-                        cbRes.end(`<!doctype html><html><head><title>Sign in - ShiroHaru</title></head>
-<body style="background:#f8f9fc;color:#14161b;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
-<form method="GET" action="/auth/complete" style="border:1px solid #e2e6f0;background:#ffffff;border-radius:14px;padding:30px 32px;width:390px;box-shadow:0 12px 32px rgba(15,23,42,0.08);">
-  <div style="font-weight:700;font-size:18px;margin-bottom:4px;">Sign in to ShiroHaru</div>
-  <div style="font-size:13px;color:#5f6675;margin-bottom:18px;">Continue with your Google email to sync sessions, projects, and quota.</div>
-  <input type="hidden" name="state" value="${oauthState}" />
-  <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Google Email</label>
-  <input name="email" type="email" required placeholder="name@gmail.com" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d4d9e5;border-radius:8px;margin-bottom:14px;font-size:14px;" />
-  <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Display Name</label>
-  <input name="name" type="text" placeholder="Haru" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d4d9e5;border-radius:8px;margin-bottom:18px;font-size:14px;" />
-  <button type="submit" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#1d4ed8;color:#ffffff;font-weight:600;font-size:14px;cursor:pointer;">Continue to ShiroHaru</button>
-</form></body></html>`);
+                    if (reqUrl.pathname !== '/oauth2callback') {
+                        cbRes.writeHead(404);
+                        cbRes.end();
                         return;
                     }
-
-                    if (reqUrl.pathname === '/auth/complete') {
-                        const returnedState = reqUrl.searchParams.get('state');
-                        const email = (reqUrl.searchParams.get('email') || '').trim();
-                        const name = (reqUrl.searchParams.get('name') || '').trim();
-                        if (!email || returnedState !== oauthState) {
-                            cbRes.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-                            cbRes.end(donePageHtml('Sign In Cancelled', 'Permintaan login tidak valid atau dibatalkan.'));
-                            server.close();
-                            return;
-                        }
-                        const id = crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 16);
-                        store.setActiveAccount({
-                            id,
-                            name: name || email.split('@')[0],
-                            email,
-                            picture: '',
-                            provider: 'google',
-                        });
-                        cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-                        cbRes.end(donePageHtml('Signed in to ShiroHaru', `Akun <strong>${email}</strong> telah aktif. Silakan kembali ke aplikasi ShiroHaru.`));
-                        notifyDesktop('ShiroHaru Account Connected', `Signed in as ${email}`);
+                    const code = reqUrl.searchParams.get('code');
+                    const returnedState = reqUrl.searchParams.get('state');
+                    if (!code || returnedState !== oauthState) {
+                        cbRes.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+                        cbRes.end(donePageHtml('Google Sign In Cancelled', 'Login Google dibatalkan atau state tidak cocok.'));
                         server.close();
                         return;
                     }
+                    const addr = server.address();
+                    const redirectUri = `http://127.0.0.1:${addr.port}/oauth2callback`;
+                    const tokenParams = new URLSearchParams({
+                        client_id: clientId,
+                        code,
+                        code_verifier: verifier,
+                        grant_type: 'authorization_code',
+                        redirect_uri: redirectUri,
+                    });
+                    if (clientSecret) tokenParams.set('client_secret', clientSecret);
 
-                    if (reqUrl.pathname === '/oauth2callback') {
-                        const code = reqUrl.searchParams.get('code');
-                        const returnedState = reqUrl.searchParams.get('state');
-                        if (!code || returnedState !== oauthState) {
-                            cbRes.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-                            cbRes.end(donePageHtml('Google Sign In Cancelled', 'Login dibatalkan atau state tidak cocok.'));
-                            server.close();
-                            return;
-                        }
-                        const addr = server.address();
-                        const redirectUri = `http://127.0.0.1:${addr.port}/oauth2callback`;
-                        const tokenParams = new URLSearchParams({
-                            client_id: clientId,
-                            code,
-                            code_verifier: verifier,
-                            grant_type: 'authorization_code',
-                            redirect_uri: redirectUri,
-                        });
-                        if (clientSecret) tokenParams.set('client_secret', clientSecret);
-
-                        const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                            body: tokenParams.toString(),
-                        });
-                        const tokenJson = await tokenResp.json();
-                        if (!tokenResp.ok || !tokenJson.access_token) {
-                            cbRes.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-                            cbRes.end(donePageHtml('Google Auth Error', String(tokenJson.error_description || tokenJson.error || 'Token exchange failed')));
-                            server.close();
-                            return;
-                        }
-                        const uiResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-                            headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-                        });
-                        const profile = await uiResp.json();
-                        const accId = String(profile.sub || profile.email || crypto.randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '_');
-                        store.setActiveAccount({
-                            id: accId,
-                            name: profile.name || profile.email || 'Google User',
-                            email: profile.email || '',
-                            picture: profile.picture || '',
-                            provider: 'google',
-                        });
-                        cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-                        cbRes.end(donePageHtml('Google Sign In Successful', `Akun <strong>${profile.email || profile.name}</strong> terhubung ke ShiroHaru.`));
-                        notifyDesktop('Google Sign In', `Signed in as ${profile.email || profile.name}`);
+                    const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: tokenParams.toString(),
+                    });
+                    const tokenJson = await tokenResp.json();
+                    if (!tokenResp.ok || !tokenJson.access_token) {
+                        cbRes.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+                        cbRes.end(donePageHtml('Google Auth Error', String(tokenJson.error_description || tokenJson.error || 'Token exchange failed')));
                         server.close();
                         return;
                     }
-
-                    cbRes.writeHead(404);
-                    cbRes.end();
+                    const uiResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+                        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+                    });
+                    const profile = await uiResp.json();
+                    const accId = String(profile.sub || profile.email || crypto.randomBytes(6).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '_');
+                    store.setActiveAccount({
+                        id: accId,
+                        name: profile.name || profile.email || 'Google User',
+                        email: profile.email || '',
+                        picture: profile.picture || '',
+                        provider: 'google',
+                    });
+                    cbRes.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                    cbRes.end(donePageHtml('Google Sign In Successful', `Akun <strong>${profile.email || profile.name}</strong> terhubung ke ShiroHaru. Silakan tutup tab ini.`));
+                    notifyDesktop('Google Sign In', `Signed in as ${profile.email || profile.name}`);
+                    server.close();
                 } catch (_) {
                     try { cbRes.writeHead(500); cbRes.end(); } catch (__) {}
                     server.close();
@@ -660,31 +643,27 @@ function createAgentBackend({
             const port = server.address().port;
             setTimeout(() => { try { server.close(); } catch (_) {} }, 180000);
 
-            let launchUrl = `http://127.0.0.1:${port}/auth/signin`;
-            if (clientId) {
-                const redirectUri = `http://127.0.0.1:${port}/oauth2callback`;
-                const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-                authUrl.searchParams.set('client_id', clientId);
-                authUrl.searchParams.set('redirect_uri', redirectUri);
-                authUrl.searchParams.set('response_type', 'code');
-                authUrl.searchParams.set('scope', 'openid email profile');
-                authUrl.searchParams.set('code_challenge', challenge);
-                authUrl.searchParams.set('code_challenge_method', 'S256');
-                authUrl.searchParams.set('state', oauthState);
-                authUrl.searchParams.set('prompt', 'select_account');
-                launchUrl = authUrl.toString();
-            }
+            const redirectUri = `http://127.0.0.1:${port}/oauth2callback`;
+            const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+            authUrl.searchParams.set('client_id', clientId);
+            authUrl.searchParams.set('redirect_uri', redirectUri);
+            authUrl.searchParams.set('response_type', 'code');
+            authUrl.searchParams.set('scope', 'openid email profile');
+            authUrl.searchParams.set('code_challenge', challenge);
+            authUrl.searchParams.set('code_challenge_method', 'S256');
+            authUrl.searchParams.set('state', oauthState);
+            authUrl.searchParams.set('prompt', 'select_account');
 
             if (req.body && req.body.open_browser !== false && typeof onOpenExternal === 'function') {
-                onOpenExternal(launchUrl);
+                onOpenExternal(authUrl.toString());
             }
-            res.json({ success: true, auth_url: launchUrl });
+            res.json({ success: true, auth_url: authUrl.toString(), opened_by_host: Boolean(onOpenExternal) });
         } catch (err) {
             res.status(500).json({ success: false, error: err.message });
         }
     });
 
-    // --- Providers (Sandbase AI, Google AI Studio, ShiroHaru-KEY) ---
+    // --- Providers (Sandbase AI, Google AI Studio + Auto-Switch, ShiroHaru-KEY) ---
     app.get('/api/providers', (req, res) => {
         res.json(store.getPublicProviders());
     });
@@ -709,7 +688,7 @@ function createAgentBackend({
         res.json({ success: true, models });
     });
 
-    // --- Projects, Workspace Tree, File Preview, @ Index, / Skills ---
+    // --- Projects (Returns Per-Project Isolated Sessions!) ---
     app.get('/api/projects', (req, res) => {
         res.json(store.loadProjects());
     });
@@ -718,7 +697,16 @@ function createAgentBackend({
         try {
             const result = store.addOrActivateProject(req.body?.path || '', req.body?.name);
             store.saveAgentSettings({ workspace_root: result.active_project.path });
-            res.json({ success: true, ...result });
+            const sess = result.sessions_state;
+            res.json({
+                success: true,
+                projects: result.projects,
+                active_project_id: result.active_project_id,
+                active_project: result.active_project,
+                sessions: sess.sessions,
+                active_session_id: sess.active_session_id,
+                messages: store.getSessionMessages(sess.active_session_id),
+            });
         } catch (err) {
             res.status(400).json({ success: false, error: err.message });
         }
@@ -728,7 +716,16 @@ function createAgentBackend({
         try {
             const result = store.switchProject(req.body?.project_id || '');
             store.saveAgentSettings({ workspace_root: result.active_project.path });
-            res.json({ success: true, ...result });
+            const sess = result.sessions_state;
+            res.json({
+                success: true,
+                projects: result.projects,
+                active_project_id: result.active_project_id,
+                active_project: result.active_project,
+                sessions: sess.sessions,
+                active_session_id: sess.active_session_id,
+                messages: store.getSessionMessages(sess.active_session_id),
+            });
         } catch (err) {
             res.status(400).json({ success: false, error: err.message });
         }
@@ -737,7 +734,15 @@ function createAgentBackend({
     app.delete('/api/projects/:id', (req, res) => {
         const result = store.removeProject(req.params.id);
         store.saveAgentSettings({ workspace_root: store.getActiveProjectRoot() });
-        res.json({ success: true, ...result });
+        const sess = result.sessions_state;
+        res.json({
+            success: true,
+            projects: result.projects,
+            active_project_id: result.active_project_id,
+            sessions: sess.sessions,
+            active_session_id: sess.active_session_id,
+            messages: store.getSessionMessages(sess.active_session_id),
+        });
     });
 
     app.get('/api/workspace/index', (req, res) => {
@@ -749,7 +754,7 @@ function createAgentBackend({
 
     app.get('/api/workspace/tree', (req, res) => {
         const ws = store.getActiveProjectRoot();
-        const depth = Math.min(4, Math.max(1, parseInt(req.query.depth || '2', 10) || 2));
+        const depth = Math.min(3, Math.max(1, parseInt(req.query.depth || '2', 10) || 2));
         res.json({ workspace_root: ws, tree: getWorkspaceTree(ws, depth) });
     });
 
@@ -764,18 +769,18 @@ function createAgentBackend({
         }
     });
 
-    app.post('/api/workspace/restore', (req, res) => {
+    app.post('/api/workspace/restore', async (req, res) => {
         const backupDir = path.join(store.getAccountDir(), 'snapshots');
-        const out = executeLocalTool('restore_file_backup', { backup_id: req.body?.backup_id }, store.getActiveProjectRoot(), { backupDir });
+        const out = await executeLocalToolAsync('restore_file_backup', { backup_id: req.body?.backup_id }, store.getActiveProjectRoot(), { backupDir });
         res.json({ success: out.ok, output: out.output });
     });
 
-    app.post('/api/terminal/run', (req, res) => {
+    app.post('/api/terminal/run', async (req, res) => {
         const cmd = String(req.body?.command || '').trim();
         if (!cmd) return res.status(400).json({ success: false, output: 'Command empty' });
         const ws = store.getActiveProjectRoot();
         const prefs = store.getAgentPrefs();
-        const out = executeLocalTool('run_command', { command: cmd }, ws, {
+        const out = await executeLocalToolAsync('run_command', { command: cmd }, ws, {
             timeoutSec: prefs.terminal_timeout_sec,
             commandDenylist: prefs.command_denylist,
         });
@@ -821,7 +826,7 @@ function createAgentBackend({
         res.json({ success: true, ...store.saveAgentPrefs(req.body || {}) });
     });
 
-    // --- Unified Native Tool-Calling Agent Loop ---
+    // --- Async Native Tool-Calling Agent Loop ---
     async function runNativeAgentLoop({ res, taskState }) {
         const settings = store.getAgentSettings();
         const prefs = store.getAgentPrefs();
@@ -836,19 +841,19 @@ function createAgentBackend({
         };
 
         const personaBlock = priv.roleplay_enabled
-            ? 'Identitas: Shiro (ShiroHaru-Lyra-Agent), asisten teknik ramah dan ceria.'
-            : 'Identitas: ShiroHaru (ShiroHaru-Lyra-Agent), Autonomous Desktop AI Software & Windows Engineer. Berkomunikasi langsung, ringkas, profesional (bukan roleplay).';
+            ? 'Identitas: Shiro (ShiroHaru-Lyra-Agent), asisten teknik ramah.'
+            : 'Identitas: ShiroHaru (ShiroHaru-Lyra-Agent), Autonomous Desktop AI Software & Windows Engineer. Berkomunikasi profesional dan akurat (bukan roleplay).';
 
         const systemPrompt = [
             personaBlock,
             `Lingkungan PC Nyata: Windows (${os.release()}) | User Home ($USER / %USERPROFILE%): ${os.homedir()} | Workspace Aktif: ${taskState.workspace}`,
             `Status Admin UAC: ${checkIsOsAdmin() ? 'Elevated Administrator' : 'Standard User (tersedia tool run_admin_command untuk hak Administrator)'}.`,
-            `KEMAMPUAN NYATA:`,
-            `- Kamu memiliki akses langsung ke filesystem dan Windows PowerShell melalui function/tool calls (${AGENT_TOOLS.map(t => t.name).join(', ')}).`,
-            `- JANGAN PERNAH mengaku tidak bisa mengakses file lokal, folder $USER, atau menjalankan terminal. Langsung panggil tool yang sesuai!`,
-            `- Jika pengguna menyapa atau bertanya hal konseptual biasa tanpa aksi sistem, jawab langsung dengan jelas dan cepat dalam bahasa pengguna.`,
-            `- Jika pengguna meminta inspeksi project, membuat/mengedit/menghapus file (termasuk di $USER / %USERPROFILE%), atau menjalankan skrip/perintah: lakukan dengan tool hingga tuntas dan terverifikasi.`,
-            `- WAJIB SELF-FIX: Jika hasil tool gagal (ok=false), analisis penyebab error lalu perbaiki dan uji ulang sebelum memberi ringkasan akhir.`,
+            `ATURAN EKSEKUSI:`,
+            `- Kamu memiliki akses langsung ke filesystem dan Windows PowerShell melalui tool calls (${AGENT_TOOLS.map(t => t.name).join(', ')}).`,
+            `- Jangan pernah bilang tidak punya akses ke file lokal, folder $USER, atau terminal.`,
+            `- Jika pertanyaan bersifat percakapan biasa, jawab langsung dengan jelas dalam bahasa pengguna.`,
+            `- Jika diminta membaca/membuat/mengubah file atau menjalankan PowerShell: eksekusi lewat tool lalu berikan ringkasan jawaban yang lengkap berdasarkan hasil nyata.`,
+            `- Jika tool gagal, analisis penyebab error lalu coba perbaiki.`,
         ].join('\n');
 
         let lastToolFailed = false;
@@ -865,7 +870,7 @@ function createAgentBackend({
             if (lastToolFailed && prefs.auto_verify_self_heal !== false) {
                 llmMessages.push({
                     role: 'system',
-                    content: 'TOOL_FAILURE_DETECTED: Eksekusi tool terakhir gagal. Jangan menyerah — periksa path/perintah lalu panggil tool perbaikan untuk menyelesaikannya.',
+                    content: 'TOOL_FAILURE_DETECTED: Eksekusi tool terakhir gagal. Periksa path atau sintaks perintah, lalu jalankan tool perbaikan atau beri penjelasan akurat.',
                 });
             }
 
@@ -877,6 +882,17 @@ function createAgentBackend({
                     tools: settings.enabled ? AGENT_TOOLS : [],
                     maxTokens: 4096,
                     temperature: 0.2,
+                    onModelSwitch: ({ from, to, reason }) => {
+                        sendSse(res, {
+                            type: 'agent_trace_step',
+                            step: {
+                                id: 'msw-' + Date.now(),
+                                title: `Auto-switching Gemini model -> ${to}`,
+                                detail: `${from} (${reason})`,
+                                status: 'done',
+                            },
+                        });
+                    },
                 });
             } catch (err) {
                 if (taskState.hasEmittedPlan) {
@@ -887,26 +903,64 @@ function createAgentBackend({
                 }
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step: { id: 'llm-err', title: 'Koneksi Model Gagal', detail: err.message, status: 'error' },
+                    step: { id: 'llm-err', title: 'Model Request Error', detail: err.message, status: 'error' },
                 });
                 sendSse(res, { type: 'error', error: err.message });
-                sendSse(res, { type: 'done', status: 'error', reply: `Error menjalankan Agent: ${err.message}`, plan: taskState.hasEmittedPlan ? taskState.plan : null });
+                sendSse(res, {
+                    type: 'done',
+                    status: 'error',
+                    reply: `Error: ${err.message}`,
+                    plan: taskState.hasEmittedPlan ? taskState.plan : null,
+                    elapsed_ms: Date.now() - taskState.startedAt,
+                });
                 return;
+            }
+
+            if (turnResult.thoughtText) {
+                sendSse(res, { type: 'thought', token: turnResult.thoughtText });
             }
 
             const toolCalls = Array.isArray(turnResult.toolCalls) ? turnResult.toolCalls : [];
 
             if (toolCalls.length === 0) {
-                if (lastToolFailed && taskState.selfFixRetries < 2 && prefs.auto_verify_self_heal !== false) {
+                if (lastToolFailed && taskState.selfFixRetries < 2 && prefs.auto_verify_self_heal !== false && !turnResult.text.trim()) {
                     taskState.selfFixRetries++;
-                    taskState.agentMessages.push({ role: 'assistant', content: turnResult.text || '' });
+                    taskState.agentMessages.push({
+                        role: 'assistant',
+                        content: turnResult.text || '',
+                        rawGeminiParts: turnResult.rawGeminiParts,
+                    });
                     taskState.agentMessages.push({
                         role: 'user',
-                        content: 'Verifikasi otomatis mendeteksi tool sebelumnya masih error. Silakan panggil tool perbaikan atau verifikasi sebelum mengakhiri.',
+                        content: 'Tolong selesaikan atau berikan ringkasan hasil akhir untuk pengguna.',
                     });
                     continue;
                 }
-                const finalReply = turnResult.text || 'Selesai.';
+
+                let finalReply = (turnResult.text || '').trim();
+                if (!finalReply && taskState.toolLogs.length > 0) {
+                    // Forced synthesis call without tools so model never returns empty output after running tools!
+                    try {
+                        const synth = await callLLMAgentTurn({
+                            store,
+                            messages: [
+                                { role: 'system', content: 'Summarize the completed tool results clearly and accurately for the user in their language using Markdown.' },
+                                ...taskState.agentMessages,
+                            ],
+                            tools: [],
+                            maxTokens: 2048,
+                            temperature: 0.2,
+                        });
+                        finalReply = (synth.text || '').trim();
+                    } catch (_) {}
+                    if (!finalReply) {
+                        finalReply = taskState.toolLogs
+                            .map(lg => `### \`${lg.tool}\`\n\`\`\`\n${lg.output.slice(0, 2000)}\n\`\`\``)
+                            .join('\n\n');
+                    }
+                }
+                if (!finalReply) finalReply = 'Task completed.';
+
                 taskState.finalReply = finalReply;
                 if (taskState.hasEmittedPlan) {
                     taskState.plan.steps = taskState.plan.steps.map(st =>
@@ -916,31 +970,32 @@ function createAgentBackend({
                 }
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step: { id: 'synth', title: 'Menyusun Jawaban Akhir', detail: `${turnResult.modelUsed || 'Active Model'}`, status: 'done' },
+                    step: { id: 'synth', title: 'Response Ready', detail: `${turnResult.modelUsed || 'Active Model'}`, status: 'done' },
                 });
-                sendSse(res, { type: 'thought_done' });
+                sendSse(res, { type: 'thought_done', elapsed_ms: Date.now() - taskState.startedAt });
                 sendSse(res, { type: 'token', token: finalReply });
                 sendSse(res, {
                     type: 'done',
                     status: 'completed',
                     reply: finalReply,
                     plan: taskState.hasEmittedPlan ? taskState.plan : null,
+                    elapsed_ms: Date.now() - taskState.startedAt,
                     quota: store.getUsageQuota(),
                 });
                 if (taskState.stepCount > 0) {
-                    notifyDesktop('ShiroHaru Agent Selesai', `${taskState.stepCount} aksi selesai dijalankan.`);
+                    notifyDesktop('ShiroHaru Task Complete', `Completed ${taskState.stepCount} action(s) in ${Math.max(1, Math.round((Date.now() - taskState.startedAt) / 1000))}s.`);
                 }
                 return;
             }
 
-            // Record assistant tool_call turn
+            // Record assistant tool_call turn WITH exact rawGeminiParts for thought_signature fidelity!
             taskState.agentMessages.push({
                 role: 'assistant',
                 content: turnResult.text || '',
                 tool_calls: toolCalls,
+                rawGeminiParts: turnResult.rawGeminiParts,
             });
 
-            // Execute each requested tool call sequentially
             for (const tc of toolCalls) {
                 if (tc.name === 'update_plan') {
                     taskState.hasEmittedPlan = true;
@@ -968,17 +1023,16 @@ function createAgentBackend({
                     return true;
                 })();
 
+                const stepDesc = `${tc.name}: ${String(tc.args?.path || tc.args?.command || tc.args?.pattern || tc.args?.target || '').slice(0, 72)}`.replace(/:\s*$/, '');
                 if (!taskState.hasEmittedPlan) {
                     taskState.hasEmittedPlan = true;
-                    taskState.plan = {
-                        goal: taskState.goalTitle,
-                        steps: [{ title: riskInfo.reason, status: 'in_progress', risk: riskInfo.risk }],
-                    };
-                    sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
+                    taskState.plan = { goal: taskState.goalTitle, steps: [] };
                 }
 
                 if (needsAsk) {
-                    taskState.pendingTool = { id: tc.id, tool: tc.name, args: tc.args || {}, risk: riskInfo.risk, reason: riskInfo.reason };
+                    const stepIdx = taskState.plan.steps.length;
+                    taskState.plan.steps.push({ title: stepDesc, status: 'awaiting_approval', risk: riskInfo.risk });
+                    taskState.pendingTool = { id: tc.id, tool: tc.name, args: tc.args || {}, risk: riskInfo.risk, reason: riskInfo.reason, stepIdx };
                     pendingTasks.set(taskState.taskId, taskState);
                     sendSse(res, {
                         type: 'approval_required',
@@ -991,34 +1045,32 @@ function createAgentBackend({
                             reason: riskInfo.reason,
                         },
                     });
-                    notifyDesktop('ShiroHaru Memerlukan Persetujuan', `${tc.name}: ${riskInfo.reason}`);
+                    notifyDesktop('ShiroHaru Requires Approval', `${tc.name}: ${riskInfo.reason}`);
                     return;
                 }
 
                 taskState.stepCount++;
                 const traceId = `exec-${taskState.stepCount}`;
+                const stepIdx = taskState.plan.steps.length;
+                taskState.plan.steps.push({ title: stepDesc, status: 'in_progress', risk: riskInfo.risk });
+
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step: { id: traceId, title: `Menjalankan ${tc.name}`, detail: riskInfo.reason, status: 'running' },
+                    step: { id: traceId, title: `Running ${tc.name}`, detail: riskInfo.reason, status: 'running' },
                 });
 
-                const toolRes = executeLocalTool(tc.name, tc.args || {}, taskState.workspace, toolOpts);
+                const toolRes = await executeLocalToolAsync(tc.name, tc.args || {}, taskState.workspace, toolOpts);
                 lastToolFailed = !toolRes.ok;
+                taskState.toolLogs.push({ tool: tc.name, ok: toolRes.ok, output: toolRes.output });
 
-                if (taskState.hasEmittedPlan && Array.isArray(taskState.plan.steps)) {
-                    taskState.plan.steps.push({
-                        title: `${tc.name}: ${String(tc.args?.path || tc.args?.command || tc.args?.pattern || '').slice(0, 60)}`.replace(/:\s*$/, ''),
-                        status: toolRes.ok ? 'done' : 'failed',
-                        risk: riskInfo.risk,
-                    });
-                }
+                taskState.plan.steps[stepIdx].status = toolRes.ok ? 'done' : 'failed';
 
                 sendSse(res, {
                     type: 'agent_trace_step',
                     step: {
                         id: traceId,
-                        title: `Menjalankan ${tc.name}`,
-                        detail: toolRes.ok ? 'Berhasil' : `Gagal: ${String(toolRes.output || '').slice(0, 90)}`,
+                        title: `Executed ${tc.name}`,
+                        detail: toolRes.ok ? 'Completed' : `Failed: ${String(toolRes.output || '').slice(0, 90)}`,
                         status: toolRes.ok ? 'done' : 'error',
                     },
                 });
@@ -1044,17 +1096,27 @@ function createAgentBackend({
             }
         }
 
-        const capMsg = 'Batas maksimum langkah otonom tercapai. Kirim pesan lanjutan untuk meneruskan tugas ini.';
-        taskState.finalReply = capMsg;
-        sendSse(res, { type: 'token', token: capMsg });
-        sendSse(res, { type: 'done', status: 'completed', reply: capMsg, plan: taskState.hasEmittedPlan ? taskState.plan : null, quota: store.getUsageQuota() });
+        const fallbackOut = taskState.toolLogs.length
+            ? taskState.toolLogs.slice(-3).map(l => `**${l.tool}**\n\`\`\`\n${l.output.slice(0, 1400)}\n\`\`\``).join('\n\n')
+            : 'Reached maximum autonomous step limit.';
+        taskState.finalReply = fallbackOut;
+        sendSse(res, { type: 'thought_done', elapsed_ms: Date.now() - taskState.startedAt });
+        sendSse(res, { type: 'token', token: fallbackOut });
+        sendSse(res, {
+            type: 'done',
+            status: 'completed',
+            reply: fallbackOut,
+            plan: taskState.hasEmittedPlan ? taskState.plan : null,
+            elapsed_ms: Date.now() - taskState.startedAt,
+            quota: store.getUsageQuota(),
+        });
     }
 
     app.post('/api/agent/approve', async (req, res) => {
         const { task_id, decision } = req.body || {};
         const taskState = pendingTasks.get(task_id);
         if (!taskState || !taskState.pendingTool) {
-            return res.status(404).json({ error: 'Task persetujuan tidak ditemukan atau sudah kedaluwarsa.' });
+            return res.status(404).json({ error: 'Task approval not found or expired.' });
         }
 
         initSse(res);
@@ -1063,9 +1125,12 @@ function createAgentBackend({
 
         if (decision === 'reject') {
             pendingTasks.delete(task_id);
-            const msg = `Aksi \`${pending.tool}\` dibatalkan oleh pengguna.`;
+            if (taskState.plan.steps[pending.stepIdx]) {
+                taskState.plan.steps[pending.stepIdx].status = 'skipped';
+            }
+            const msg = `Action \`${pending.tool}\` was cancelled by user.`;
             sendSse(res, { type: 'token', token: msg });
-            sendSse(res, { type: 'done', status: 'rejected', reply: msg, plan: taskState.plan });
+            sendSse(res, { type: 'done', status: 'rejected', reply: msg, plan: taskState.plan, elapsed_ms: Date.now() - taskState.startedAt });
             res.end();
             return;
         }
@@ -1076,12 +1141,17 @@ function createAgentBackend({
         taskState.stepCount++;
         const prefs = store.getAgentPrefs();
         const backupDir = path.join(store.getAccountDir(), 'snapshots');
-        const toolRes = executeLocalTool(pending.tool, pending.args, taskState.workspace, {
+        const toolRes = await executeLocalToolAsync(pending.tool, pending.args, taskState.workspace, {
             autoSnapshots: prefs.auto_file_snapshots !== false,
             backupDir,
             timeoutSec: prefs.terminal_timeout_sec || 120,
             commandDenylist: prefs.command_denylist || [],
         });
+
+        taskState.toolLogs.push({ tool: pending.tool, ok: toolRes.ok, output: toolRes.output });
+        if (taskState.plan.steps[pending.stepIdx]) {
+            taskState.plan.steps[pending.stepIdx].status = toolRes.ok ? 'done' : 'failed';
+        }
 
         sendSse(res, {
             type: 'agent_step',
@@ -1094,7 +1164,6 @@ function createAgentBackend({
             status: toolRes.ok ? 'done' : 'error',
             output: toolRes.output,
         });
-
         taskState.agentMessages.push({
             role: 'tool',
             tool_call_id: pending.id || ('fc_' + pending.tool),
@@ -1127,7 +1196,7 @@ function createAgentBackend({
 
         if (/^\/turbo\b/i.test(message)) {
             store.saveAgentSettings({ approval_mode: 'auto_all' });
-            const reply = 'Mode keamanan **Turbo (`auto_all`)** diaktifkan.';
+            const reply = 'Security mode switched to **Turbo (`auto_all`)**.';
             history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
             history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
             store.saveSessionMessages(sessionId, history);
@@ -1138,7 +1207,7 @@ function createAgentBackend({
         }
         if (/^\/default\b/i.test(message)) {
             store.saveAgentSettings({ approval_mode: 'ask' });
-            const reply = 'Mode keamanan **Default (`ask`)** diaktifkan.';
+            const reply = 'Security mode switched to **Default (`ask`)**.';
             history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
             history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
             store.saveSessionMessages(sessionId, history);
@@ -1148,7 +1217,6 @@ function createAgentBackend({
             return;
         }
 
-        // Enforce 5-hour / 7-day Usage Quota (Unlimited for Developer Email)
         const quotaRes = store.consumeUsageQuota();
         if (!quotaRes.allowed) {
             sendSse(res, { type: 'error', error: quotaRes.reason });
@@ -1157,13 +1225,7 @@ function createAgentBackend({
             return;
         }
 
-        const userMsgObj = {
-            id: 'u-' + Date.now(),
-            role: 'user',
-            content: message,
-            timestamp: new Date().toISOString(),
-        };
-        history.push(userMsgObj);
+        history.push({ id: 'u-' + Date.now(), role: 'user', content: message, timestamp: new Date().toISOString() });
         store.saveSessionMessages(sessionId, history);
 
         const workspace = store.getActiveProjectRoot();
@@ -1190,10 +1252,12 @@ function createAgentBackend({
             taskId,
             sessionId,
             workspace,
+            startedAt: Date.now(),
             goalTitle: message.slice(0, 120),
             hasEmittedPlan: false,
             stepCount: 0,
             selfFixRetries: 0,
+            toolLogs: [],
             sessionAutoAll: store.getAgentSettings().approval_mode === 'auto_all',
             sessionAutoAdmin: Boolean(store.getAgentSettings().allow_admin),
             plan: { goal: message.slice(0, 120), steps: [] },
@@ -1219,7 +1283,7 @@ function createAgentBackend({
         res.end();
     });
 
-    // --- Automations CRUD & Background Scheduler ---
+    // --- Automations CRUD & Async Scheduler ---
     async function executeAutomationItem(autoItem) {
         if (!autoItem || activeAutoRuns.has(autoItem.id)) return autoItem;
         activeAutoRuns.add(autoItem.id);
@@ -1228,7 +1292,7 @@ function createAgentBackend({
             const turn = await callLLMAgentTurn({
                 store,
                 messages: [
-                    { role: 'system', content: `You are running scheduled automation "${autoItem.name}" inside Windows workspace "${ws}". Use tools to complete the task cleanly.` },
+                    { role: 'system', content: `You are running scheduled automation "${autoItem.name}" inside Windows workspace "${ws}".` },
                     { role: 'user', content: autoItem.prompt },
                 ],
                 tools: AGENT_TOOLS,
@@ -1239,7 +1303,7 @@ function createAgentBackend({
             if (Array.isArray(turn.toolCalls) && turn.toolCalls.length > 0) {
                 const logs = [];
                 for (const tc of turn.toolCalls.slice(0, 6)) {
-                    const tr = executeLocalTool(tc.name, tc.args || {}, ws, { autoSnapshots: true, backupDir: path.join(store.getAccountDir(), 'snapshots') });
+                    const tr = await executeLocalToolAsync(tc.name, tc.args || {}, ws, { autoSnapshots: true, backupDir: path.join(store.getAccountDir(), 'snapshots') });
                     logs.push(`[${tc.name}] ${tr.output}`);
                 }
                 outText = logs.join('\n') || outText;
@@ -1285,8 +1349,7 @@ function createAgentBackend({
     });
 
     app.delete('/api/automations/:id', (req, res) => {
-        const list = store.deleteAutomation(req.params.id);
-        res.json({ success: true, automations: list });
+        res.json({ success: true, automations: store.deleteAutomation(req.params.id) });
     });
 
     app.post('/api/automations/:id/run', async (req, res) => {

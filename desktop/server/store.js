@@ -155,6 +155,7 @@ function createStore({ userDataDir, safeStorage }) {
         const auth = getAuthSession();
         const emailLower = String(auth.account?.email || '').trim().toLowerCase();
         const isDev = DEV_EMAILS.has(emailLower);
+        const now = Date.now();
         if (isDev) {
             return {
                 is_developer: true,
@@ -165,34 +166,44 @@ function createStore({ userDataDir, safeStorage }) {
                     used: cur.five_hour_used || 0,
                     limit: null,
                     remaining: null,
+                    percent_left: 100,
                     reset_at: null,
+                    resets_in_ms: 0,
                 },
                 weekly: {
                     used: cur.weekly_used || 0,
                     limit: null,
                     remaining: null,
+                    percent_left: 100,
                     reset_at: null,
+                    resets_in_ms: 0,
                 },
             };
         }
         const fhUsed = cur.five_hour_used || 0;
         const wkUsed = cur.weekly_used || 0;
+        const fhRem = Math.max(0, FIVE_HOUR_LIMIT - fhUsed);
+        const wkRem = Math.max(0, WEEKLY_LIMIT - wkUsed);
         return {
             is_developer: false,
             unlimited: false,
             account_email: auth.account?.email || '',
-            plan_label: auth.authenticated ? 'Standard Plan' : 'Guest Plan',
+            plan_label: auth.authenticated ? 'ShiroHaru Standard' : 'Guest Plan',
             five_hour: {
                 used: fhUsed,
                 limit: FIVE_HOUR_LIMIT,
-                remaining: Math.max(0, FIVE_HOUR_LIMIT - fhUsed),
+                remaining: fhRem,
+                percent_left: Math.round((fhRem / FIVE_HOUR_LIMIT) * 100),
                 reset_at: cur.five_hour_reset_at,
+                resets_in_ms: Math.max(0, (cur.five_hour_reset_at || now) - now),
             },
             weekly: {
                 used: wkUsed,
                 limit: WEEKLY_LIMIT,
-                remaining: Math.max(0, WEEKLY_LIMIT - wkUsed),
+                remaining: wkRem,
+                percent_left: Math.round((wkRem / WEEKLY_LIMIT) * 100),
                 reset_at: cur.weekly_reset_at,
+                resets_in_ms: Math.max(0, (cur.weekly_reset_at || now) - now),
             },
         };
     }
@@ -232,14 +243,14 @@ function createStore({ userDataDir, safeStorage }) {
         return { allowed: true, quota: formatQuotaView(cur) };
     }
 
-    // --- API Keys (Sandbase AI, Google AI Studio, ShiroHaru-KEY) ---
+    // --- API Keys (Sandbase AI, Google AI Studio + Auto-Switch, ShiroHaru-KEY) ---
     function getProvidersRaw() {
         const accDir = getAccountDir();
         const file = path.join(accDir, 'providers.json');
         const fallback = {
             active_provider: 'shiroharu_key',
             sandbase: { api_key_enc: '', base_url: 'https://api.sandbase.ai/v1', model: 'sandbase-pro' },
-            google_studio: { api_key_enc: '', model: 'gemini-3.8-flash', custom_model: '' },
+            google_studio: { api_key_enc: '', model: 'gemini-3.8-flash', custom_model: '', auto_switch_model: true },
             shiroharu_key: { api_key_enc: '', endpoint_url: '', model: DEFAULT_MODEL_DISPLAY },
         };
         const raw = readJsonSafe(file, fallback);
@@ -254,6 +265,7 @@ function createStore({ userDataDir, safeStorage }) {
                 api_key: decryptSecret(raw.google_studio?.api_key_enc || raw.google_studio?.api_key || ''),
                 model: (raw.google_studio?.model || 'gemini-3.8-flash').trim(),
                 custom_model: (raw.google_studio?.custom_model || '').trim(),
+                auto_switch_model: raw.google_studio?.auto_switch_model !== false,
             },
             shiroharu_key: {
                 api_key: decryptSecret(raw.shiroharu_key?.api_key_enc || raw.shiroharu_key?.api_key || ''),
@@ -278,6 +290,7 @@ function createStore({ userDataDir, safeStorage }) {
                 api_key_masked: maskSecret(raw.google_studio.api_key),
                 model: raw.google_studio.model,
                 custom_model: raw.google_studio.custom_model,
+                auto_switch_model: raw.google_studio.auto_switch_model !== false,
             },
             shiroharu_key: {
                 has_key: Boolean(raw.shiroharu_key.api_key),
@@ -327,6 +340,9 @@ function createStore({ userDataDir, safeStorage }) {
             if (typeof payload.google_studio.custom_model === 'string') {
                 current.google_studio.custom_model = payload.google_studio.custom_model.trim();
             }
+            if (typeof payload.google_studio.auto_switch_model === 'boolean') {
+                current.google_studio.auto_switch_model = payload.google_studio.auto_switch_model;
+            }
         }
         if (payload.shiroharu_key) {
             const newK = mergeKey(payload.shiroharu_key.api_key, current.shiroharu_key.api_key);
@@ -363,6 +379,7 @@ function createStore({ userDataDir, safeStorage }) {
                 api_key_enc: encryptSecret(current.google_studio.api_key),
                 model: current.google_studio.model,
                 custom_model: current.google_studio.custom_model,
+                auto_switch_model: current.google_studio.auto_switch_model,
             },
             shiroharu_key: {
                 api_key_enc: encryptSecret(current.shiroharu_key.api_key),
@@ -373,7 +390,7 @@ function createStore({ userDataDir, safeStorage }) {
         return getPublicProviders();
     }
 
-    // --- Projects (Full CRUD including deleting any/last project) ---
+    // --- Projects (Strict Per-Project Session Isolation) ---
     function loadProjects() {
         const accDir = getAccountDir();
         const file = path.join(accDir, 'projects.json');
@@ -406,14 +423,210 @@ function createStore({ userDataDir, safeStorage }) {
         writeJsonSafe(path.join(accDir, 'projects.json'), data);
     }
 
+    function getActiveProjectId() {
+        const data = loadProjects();
+        return data.active_project_id || 'unassigned';
+    }
+
+    function getActiveProjectRoot() {
+        const data = loadProjects();
+        const active = data.projects.find(p => p.id === data.active_project_id) || data.projects[0];
+        return active && active.path && fs.existsSync(active.path) ? active.path : os.homedir();
+    }
+
+    // --- Per-Project Sessions & History ---
+    function getSessionsIndexPath() {
+        return path.join(getAccountDir(), 'sessions_index.json');
+    }
+
+    function getSessionsDir() {
+        return ensureDir(path.join(getAccountDir(), 'sessions'));
+    }
+
+    function loadRawSessionsStore() {
+        const idxPath = getSessionsIndexPath();
+        let data = readJsonSafe(idxPath, null);
+        if (!data || !Array.isArray(data.sessions)) {
+            data = { active_session_id: null, active_by_project: {}, sessions: [] };
+        }
+        if (!data.active_by_project || typeof data.active_by_project !== 'object') {
+            data.active_by_project = {};
+        }
+        const curProjId = getActiveProjectId();
+        let migrated = false;
+        for (const s of data.sessions) {
+            if (!s.project_id) {
+                s.project_id = curProjId;
+                migrated = true;
+            }
+        }
+        if (migrated) writeJsonSafe(idxPath, data);
+        return data;
+    }
+
+    function saveRawSessionsStore(data) {
+        writeJsonSafe(getSessionsIndexPath(), data);
+    }
+
+    function loadSessionsState(projectIdOverride = null) {
+        const targetProjId = projectIdOverride || getActiveProjectId();
+        const raw = loadRawSessionsStore();
+        let projSessions = raw.sessions.filter(s => s.project_id === targetProjId);
+
+        if (projSessions.length === 0) {
+            const id = 'sess-' + crypto.randomBytes(6).toString('hex');
+            const fresh = {
+                id,
+                project_id: targetProjId,
+                title: 'New Conversation',
+                created_at: Date.now(),
+                updated_at: Date.now(),
+                pinned: false,
+                message_count: 0,
+            };
+            raw.sessions.unshift(fresh);
+            raw.active_by_project[targetProjId] = id;
+            raw.active_session_id = id;
+            saveRawSessionsStore(raw);
+            saveSessionMessages(id, []);
+            projSessions = [fresh];
+        }
+
+        let activeId = raw.active_by_project[targetProjId];
+        if (!activeId || !projSessions.some(s => s.id === activeId)) {
+            activeId = projSessions[0].id;
+            raw.active_by_project[targetProjId] = activeId;
+            raw.active_session_id = activeId;
+            saveRawSessionsStore(raw);
+        }
+
+        return {
+            active_project_id: targetProjId,
+            active_session_id: activeId,
+            sessions: projSessions,
+        };
+    }
+
+    function getSessionMessages(sessionId) {
+        if (!sessionId) return [];
+        const file = path.join(getSessionsDir(), `${sessionId}.json`);
+        return readJsonSafe(file, []);
+    }
+
+    function saveSessionMessages(sessionId, messages) {
+        const file = path.join(getSessionsDir(), `${sessionId}.json`);
+        writeJsonSafe(file, messages);
+        const raw = loadRawSessionsStore();
+        const item = raw.sessions.find(s => s.id === sessionId);
+        if (item) {
+            item.updated_at = Date.now();
+            item.message_count = messages.length;
+            if ((!item.title || item.title === 'New Conversation' || item.title === 'Obrolan Baru') && messages.length > 0) {
+                const firstUser = messages.find(m => m.role === 'user');
+                if (firstUser && firstUser.content) {
+                    item.title = firstUser.content.replace(/\s+/g, ' ').trim().slice(0, 44) || 'New Conversation';
+                }
+            }
+            saveRawSessionsStore(raw);
+        }
+    }
+
+    function createSession(title, projectIdOverride = null) {
+        const targetProjId = projectIdOverride || getActiveProjectId();
+        const raw = loadRawSessionsStore();
+        const id = 'sess-' + crypto.randomBytes(6).toString('hex');
+        const entry = {
+            id,
+            project_id: targetProjId,
+            title: (title || 'New Conversation').trim(),
+            created_at: Date.now(),
+            updated_at: Date.now(),
+            pinned: false,
+            message_count: 0,
+        };
+        raw.sessions.unshift(entry);
+        raw.active_by_project[targetProjId] = id;
+        raw.active_session_id = id;
+        saveRawSessionsStore(raw);
+        saveSessionMessages(id, []);
+        return { session: entry, state: loadSessionsState(targetProjId) };
+    }
+
+    function switchSession(sessionId) {
+        const raw = loadRawSessionsStore();
+        const found = raw.sessions.find(s => s.id === sessionId);
+        if (!found) return null;
+        const projId = found.project_id || getActiveProjectId();
+        raw.active_by_project[projId] = sessionId;
+        raw.active_session_id = sessionId;
+        saveRawSessionsStore(raw);
+        return found;
+    }
+
+    function deleteSession(sessionId) {
+        const raw = loadRawSessionsStore();
+        const target = raw.sessions.find(s => s.id === sessionId);
+        const projId = (target && target.project_id) || getActiveProjectId();
+        raw.sessions = raw.sessions.filter(s => s.id !== sessionId);
+        try {
+            const f = path.join(getSessionsDir(), `${sessionId}.json`);
+            if (fs.existsSync(f)) fs.unlinkSync(f);
+        } catch (_) {}
+        if (raw.active_by_project[projId] === sessionId) {
+            delete raw.active_by_project[projId];
+        }
+        saveRawSessionsStore(raw);
+        return loadSessionsState(projId);
+    }
+
+    function clearAllSessions(projectIdOverride = null) {
+        const targetProjId = projectIdOverride || getActiveProjectId();
+        const raw = loadRawSessionsStore();
+        const toDelete = raw.sessions.filter(s => s.project_id === targetProjId);
+        for (const s of toDelete) {
+            try {
+                const f = path.join(getSessionsDir(), `${s.id}.json`);
+                if (fs.existsSync(f)) fs.unlinkSync(f);
+            } catch (_) {}
+        }
+        raw.sessions = raw.sessions.filter(s => s.project_id !== targetProjId);
+        delete raw.active_by_project[targetProjId];
+        saveRawSessionsStore(raw);
+        return loadSessionsState(targetProjId);
+    }
+
+    function renameSession(sessionId, title) {
+        const raw = loadRawSessionsStore();
+        const found = raw.sessions.find(s => s.id === sessionId);
+        const projId = (found && found.project_id) || getActiveProjectId();
+        if (found && title) {
+            found.title = String(title).trim().slice(0, 80);
+            saveRawSessionsStore(raw);
+        }
+        return loadSessionsState(projId);
+    }
+
+    function pinSession(sessionId, pinned) {
+        const raw = loadRawSessionsStore();
+        const found = raw.sessions.find(s => s.id === sessionId);
+        const projId = (found && found.project_id) || getActiveProjectId();
+        if (found) {
+            found.pinned = pinned !== undefined ? Boolean(pinned) : !found.pinned;
+            saveRawSessionsStore(raw);
+        }
+        return loadSessionsState(projId);
+    }
+
     function addOrActivateProject(folderPath, customName) {
         const resolved = path.resolve(folderPath);
         if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-            throw new Error(`Folder tidak ditemukan: ${folderPath}`);
+            throw new Error(`Folder not found: ${folderPath}`);
         }
         const data = loadProjects();
         let found = data.projects.find(p => path.resolve(p.path).toLowerCase() === resolved.toLowerCase());
+        let isBrandNew = false;
         if (!found) {
+            isBrandNew = true;
             found = {
                 id: 'proj-' + crypto.randomBytes(4).toString('hex'),
                 name: (customName || path.basename(resolved) || resolved).trim(),
@@ -424,16 +637,30 @@ function createStore({ userDataDir, safeStorage }) {
         }
         data.active_project_id = found.id;
         saveProjects(data);
-        return { ...data, active_project: found };
+
+        // Isolated per-project session: newly opened project always creates a brand-new conversation!
+        const sessState = isBrandNew
+            ? createSession('New Conversation', found.id).state
+            : loadSessionsState(found.id);
+
+        return {
+            ...data,
+            active_project: found,
+            sessions_state: sessState,
+        };
     }
 
     function switchProject(projectId) {
         const data = loadProjects();
         const found = data.projects.find(p => p.id === projectId);
-        if (!found) throw new Error('Project tidak ditemukan');
+        if (!found) throw new Error('Project not found');
         data.active_project_id = found.id;
         saveProjects(data);
-        return { ...data, active_project: found };
+        return {
+            ...data,
+            active_project: found,
+            sessions_state: loadSessionsState(found.id),
+        };
     }
 
     function removeProject(projectId) {
@@ -445,13 +672,8 @@ function createStore({ userDataDir, safeStorage }) {
             data.active_project_id = data.projects[0].id;
         }
         saveProjects(data);
-        return data;
-    }
-
-    function getActiveProjectRoot() {
-        const data = loadProjects();
-        const active = data.projects.find(p => p.id === data.active_project_id) || data.projects[0];
-        return active && active.path && fs.existsSync(active.path) ? active.path : os.homedir();
+        const sessState = loadSessionsState(data.active_project_id || 'unassigned');
+        return { ...data, sessions_state: sessState };
     }
 
     // --- Agent Settings & Extended Agent Capabilities ---
@@ -631,163 +853,6 @@ function createStore({ userDataDir, safeStorage }) {
         return cur;
     }
 
-    // --- Sessions & History ---
-    function getSessionsIndexPath() {
-        return path.join(getAccountDir(), 'sessions_index.json');
-    }
-
-    function getSessionsDir() {
-        return ensureDir(path.join(getAccountDir(), 'sessions'));
-    }
-
-    function loadSessionsState() {
-        const idxPath = getSessionsIndexPath();
-        let data = readJsonSafe(idxPath, null);
-        if (!data || !Array.isArray(data.sessions) || data.sessions.length === 0) {
-            const id = 'sess-' + crypto.randomBytes(6).toString('hex');
-            data = {
-                active_session_id: id,
-                sessions: [{
-                    id,
-                    title: 'New Conversation',
-                    created_at: Date.now(),
-                    updated_at: Date.now(),
-                    pinned: false,
-                    message_count: 0,
-                }],
-            };
-            writeJsonSafe(idxPath, data);
-        }
-        if (!data.sessions.some(s => s.id === data.active_session_id)) {
-            data.active_session_id = data.sessions[0].id;
-            writeJsonSafe(idxPath, data);
-        }
-        return data;
-    }
-
-    function saveSessionsState(data) {
-        writeJsonSafe(getSessionsIndexPath(), data);
-    }
-
-    function getSessionMessages(sessionId) {
-        const file = path.join(getSessionsDir(), `${sessionId}.json`);
-        return readJsonSafe(file, []);
-    }
-
-    function saveSessionMessages(sessionId, messages) {
-        const file = path.join(getSessionsDir(), `${sessionId}.json`);
-        writeJsonSafe(file, messages);
-        const state = loadSessionsState();
-        const item = state.sessions.find(s => s.id === sessionId);
-        if (item) {
-            item.updated_at = Date.now();
-            item.message_count = messages.length;
-            if ((!item.title || item.title === 'New Conversation' || item.title === 'Obrolan Baru') && messages.length > 0) {
-                const firstUser = messages.find(m => m.role === 'user');
-                if (firstUser && firstUser.content) {
-                    item.title = firstUser.content.replace(/\s+/g, ' ').trim().slice(0, 44) || 'New Conversation';
-                }
-            }
-            saveSessionsState(state);
-        }
-    }
-
-    function createSession(title) {
-        const state = loadSessionsState();
-        const id = 'sess-' + crypto.randomBytes(6).toString('hex');
-        const entry = {
-            id,
-            title: (title || 'New Conversation').trim(),
-            created_at: Date.now(),
-            updated_at: Date.now(),
-            pinned: false,
-            message_count: 0,
-        };
-        state.sessions.unshift(entry);
-        state.active_session_id = id;
-        saveSessionsState(state);
-        saveSessionMessages(id, []);
-        return { session: entry, state };
-    }
-
-    function switchSession(sessionId) {
-        const state = loadSessionsState();
-        const found = state.sessions.find(s => s.id === sessionId);
-        if (!found) return null;
-        state.active_session_id = sessionId;
-        saveSessionsState(state);
-        return found;
-    }
-
-    function deleteSession(sessionId) {
-        const state = loadSessionsState();
-        state.sessions = state.sessions.filter(s => s.id !== sessionId);
-        try {
-            const f = path.join(getSessionsDir(), `${sessionId}.json`);
-            if (fs.existsSync(f)) fs.unlinkSync(f);
-        } catch (_) {}
-        if (state.sessions.length === 0) {
-            const id = 'sess-' + crypto.randomBytes(6).toString('hex');
-            state.sessions.push({
-                id,
-                title: 'New Conversation',
-                created_at: Date.now(),
-                updated_at: Date.now(),
-                pinned: false,
-                message_count: 0,
-            });
-            state.active_session_id = id;
-        } else if (!state.sessions.some(s => s.id === state.active_session_id)) {
-            state.active_session_id = state.sessions[0].id;
-        }
-        saveSessionsState(state);
-        return state;
-    }
-
-    function clearAllSessions() {
-        const dir = getSessionsDir();
-        try {
-            for (const f of fs.readdirSync(dir)) {
-                fs.unlinkSync(path.join(dir, f));
-            }
-        } catch (_) {}
-        const id = 'sess-' + crypto.randomBytes(6).toString('hex');
-        const state = {
-            active_session_id: id,
-            sessions: [{
-                id,
-                title: 'New Conversation',
-                created_at: Date.now(),
-                updated_at: Date.now(),
-                pinned: false,
-                message_count: 0,
-            }],
-        };
-        saveSessionsState(state);
-        saveSessionMessages(id, []);
-        return state;
-    }
-
-    function renameSession(sessionId, title) {
-        const state = loadSessionsState();
-        const found = state.sessions.find(s => s.id === sessionId);
-        if (found && title) {
-            found.title = String(title).trim().slice(0, 80);
-            saveSessionsState(state);
-        }
-        return state;
-    }
-
-    function pinSession(sessionId, pinned) {
-        const state = loadSessionsState();
-        const found = state.sessions.find(s => s.id === sessionId);
-        if (found) {
-            found.pinned = pinned !== undefined ? Boolean(pinned) : !found.pinned;
-            saveSessionsState(state);
-        }
-        return state;
-    }
-
     function getLocalApiKey() {
         if (fs.existsSync(keyFile)) {
             const existing = fs.readFileSync(keyFile, 'utf8').trim();
@@ -821,6 +886,7 @@ function createStore({ userDataDir, safeStorage }) {
         addOrActivateProject,
         switchProject,
         removeProject,
+        getActiveProjectId,
         getActiveProjectRoot,
         getAgentSettings,
         saveAgentSettings,

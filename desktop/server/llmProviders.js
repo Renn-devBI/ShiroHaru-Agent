@@ -1,8 +1,8 @@
 const DEFAULT_GEMINI_MODELS = [
     'gemini-3.8-flash',
     'gemini-2.5-flash',
-    'gemini-2.5-pro',
     'gemini-2.5-flash-lite',
+    'gemini-2.5-pro',
 ];
 
 function buildOpenAICompletionsUrl(baseUrl) {
@@ -14,8 +14,8 @@ function buildOpenAICompletionsUrl(baseUrl) {
 }
 
 function isGeminiModelUnavailableError(status, bodyText) {
-    if (status === 404) return true;
-    if (status === 400 && /no longer available|not found|not supported for generateContent/i.test(bodyText || '')) {
+    if (status === 404 || status === 429 || status === 503) return true;
+    if (status === 400 && /no longer available|not found|not supported for generateContent|quota|rate limit/i.test(bodyText || '')) {
         return true;
     }
     return false;
@@ -27,8 +27,8 @@ function scoreGeminiModelName(name) {
     const min = m && m[2] ? parseInt(m[2], 10) : 0;
     let bonus = 0;
     if (name.includes('flash') && !name.includes('lite')) bonus = 30;
-    else if (name.includes('pro')) bonus = 25;
-    else if (name.includes('lite')) bonus = 15;
+    else if (name.includes('lite')) bonus = 25;
+    else if (name.includes('pro')) bonus = 20;
     if (name.includes('exp') || name.includes('preview')) bonus -= 5;
     return maj * 1000 + min * 100 + bonus;
 }
@@ -51,10 +51,17 @@ async function fetchGeminiModels(apiKey) {
     }
 }
 
-async function pickBestLiveGeminiModel(apiKey, currentFailedModel = '') {
+async function getGeminiFallbackChain(apiKey, selectedModel) {
     const live = await fetchGeminiModels(apiKey);
-    const candidate = live.find(m => m && m !== currentFailedModel);
-    return candidate || 'gemini-3.8-flash';
+    const highQuotaPreferred = [
+        selectedModel,
+        'gemini-2.5-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-3.8-flash',
+        'gemini-2.5-pro',
+        ...live,
+    ].filter(Boolean);
+    return Array.from(new Set(highQuotaPreferred));
 }
 
 async function testProviderConnection(store, providerId, overrideCfg) {
@@ -170,11 +177,22 @@ function toGeminiContents(messages) {
             continue;
         }
         if (m.role === 'assistant') {
+            // Preserve exact Gemini model parts (including thoughtSignature / thought tokens!)
+            if (Array.isArray(m.rawGeminiParts) && m.rawGeminiParts.length) {
+                contents.push({ role: 'model', parts: m.rawGeminiParts });
+                continue;
+            }
             const parts = [];
             if (m.content) parts.push({ text: String(m.content) });
             if (Array.isArray(m.tool_calls)) {
                 for (const tc of m.tool_calls) {
-                    parts.push({ functionCall: { name: tc.name, args: tc.args || {} } });
+                    const fcPart = { functionCall: { name: tc.name, args: tc.args || {} } };
+                    if (tc.thoughtSignature) {
+                        fcPart.thoughtSignature = tc.thoughtSignature;
+                    } else {
+                        fcPart.thoughtSignature = 'skip_thought_signature_validator';
+                    }
+                    parts.push(fcPart);
                 }
             }
             if (parts.length) contents.push({ role: 'model', parts });
@@ -244,14 +262,18 @@ function parsePromptToolCalls(text) {
     return { calls, text: cleaned };
 }
 
-async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096, temperature = 0.2 }) {
+async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096, temperature = 0.2, onModelSwitch = null }) {
     const active = getActiveProviderConfig(store);
     if (!active) {
         throw new Error('Belum ada API Key aktif. Buka Settings -> Models & API Keys untuk mengisi API Key Anda.');
     }
 
     if (active.id === 'google_studio') {
-        let model = active.custom_model || active.model || 'gemini-3.8-flash';
+        const primaryModel = active.custom_model || active.model || 'gemini-3.8-flash';
+        const allowAuto = active.auto_switch_model !== false;
+        const candidates = allowAuto
+            ? (await getGeminiFallbackChain(active.api_key, primaryModel)).slice(0, 4)
+            : [primaryModel];
         const { sysParts, contents } = toGeminiContents(messages);
 
         const buildBody = () => {
@@ -273,9 +295,12 @@ async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096,
             return body;
         };
 
-        let attempt = 0;
-        while (attempt < 2) {
-            attempt++;
+        let lastErr = '';
+        for (let idx = 0; idx < candidates.length; idx++) {
+            const model = candidates[idx];
+            if (idx > 0 && typeof onModelSwitch === 'function') {
+                onModelSwitch({ from: candidates[idx - 1], to: model, reason: lastErr.slice(0, 120) });
+            }
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(active.api_key)}`;
             const res = await fetch(url, {
                 method: 'POST',
@@ -284,29 +309,41 @@ async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096,
             });
             if (!res.ok) {
                 const errTxt = await res.text();
-                if (attempt === 1 && isGeminiModelUnavailableError(res.status, errTxt)) {
-                    const nextModel = await pickBestLiveGeminiModel(active.api_key, model);
-                    store.saveProviders({ google_studio: { model: nextModel, custom_model: '' } });
-                    model = nextModel;
+                lastErr = `HTTP ${res.status}: ${errTxt.slice(0, 260)}`;
+                if (allowAuto && idx + 1 < candidates.length && isGeminiModelUnavailableError(res.status, errTxt)) {
+                    store.saveProviders({ google_studio: { model: candidates[idx + 1], custom_model: '' } });
                     continue;
                 }
-                throw new Error(`Google AI Studio (${model}) HTTP ${res.status}: ${errTxt.slice(0, 260)}`);
+                throw new Error(`Google AI Studio (${model}) ${lastErr}`);
             }
             const data = await res.json();
             const parts = data?.candidates?.[0]?.content?.parts || [];
             let textOut = '';
+            let thoughtOut = '';
             const toolCalls = [];
             for (const p of parts) {
-                if (p.text) textOut += p.text;
+                if (p.thought && p.text) {
+                    thoughtOut += p.text;
+                } else if (p.text) {
+                    textOut += p.text;
+                }
                 if (p.functionCall && p.functionCall.name) {
                     toolCalls.push({
                         id: 'fc_' + Date.now() + '_' + toolCalls.length,
                         name: p.functionCall.name,
                         args: p.functionCall.args || {},
+                        thoughtSignature: p.thoughtSignature || p.thought_signature || null,
                     });
                 }
             }
-            return { text: textOut, toolCalls, modelUsed: model, providerId: 'google_studio' };
+            return {
+                text: textOut,
+                thoughtText: thoughtOut,
+                toolCalls,
+                rawGeminiParts: parts,
+                modelUsed: model,
+                providerId: 'google_studio',
+            };
         }
     }
 
@@ -339,7 +376,6 @@ async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096,
 
     let res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
     if (!res.ok && payload.tools && (res.status === 400 || res.status === 422)) {
-        // Endpoint does not support native OpenAI tools schema -> fallback to <tool_call> protocol
         const toolSpecText = tools.map(t => `- ${t.name}(${JSON.stringify(t.parameters)}): ${t.description}`).join('\n');
         const fallbackMsgs = [
             {
@@ -363,7 +399,7 @@ async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096,
         const fbData = await res.json();
         const rawText = fbData?.choices?.[0]?.message?.content || '';
         const parsed = parsePromptToolCalls(rawText);
-        return { text: parsed.text, toolCalls: parsed.calls, modelUsed: model, providerId: active.id };
+        return { text: parsed.text, thoughtText: '', toolCalls: parsed.calls, modelUsed: model, providerId: active.id };
     }
 
     if (!res.ok) {
@@ -394,9 +430,9 @@ async function callLLMAgentTurn({ store, messages, tools = [], maxTokens = 4096,
     const rawContent = msg.content || '';
     if (!toolCalls.length && rawContent.includes('<tool_call>')) {
         const parsed = parsePromptToolCalls(rawContent);
-        return { text: parsed.text, toolCalls: parsed.calls, modelUsed: model, providerId: active.id };
+        return { text: parsed.text, thoughtText: '', toolCalls: parsed.calls, modelUsed: model, providerId: active.id };
     }
-    return { text: rawContent, toolCalls, modelUsed: model, providerId: active.id };
+    return { text: rawContent, thoughtText: '', toolCalls, modelUsed: model, providerId: active.id };
 }
 
 async function callLLMChat({ store, messages, maxTokens = 4096, temperature = 0.2, onToken = null }) {
@@ -406,14 +442,17 @@ async function callLLMChat({ store, messages, maxTokens = 4096, temperature = 0.
     }
 
     if (active.id === 'google_studio') {
-        let model = active.custom_model || active.model || 'gemini-3.8-flash';
+        const primaryModel = active.custom_model || active.model || 'gemini-3.8-flash';
+        const allowAuto = active.auto_switch_model !== false;
+        const candidates = allowAuto
+            ? (await getGeminiFallbackChain(active.api_key, primaryModel)).slice(0, 4)
+            : [primaryModel];
         const { sysParts, contents } = toGeminiContents(messages);
         const body = { contents, generationConfig: { temperature, maxOutputTokens: maxTokens } };
         if (sysParts.length) body.systemInstruction = { parts: sysParts };
 
-        let attempt = 0;
-        while (attempt < 2) {
-            attempt++;
+        for (let idx = 0; idx < candidates.length; idx++) {
+            const model = candidates[idx];
             if (typeof onToken === 'function') {
                 const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(active.api_key)}`;
                 const res = await fetch(url, {
@@ -423,10 +462,8 @@ async function callLLMChat({ store, messages, maxTokens = 4096, temperature = 0.
                 });
                 if (!res.ok) {
                     const errText = await res.text();
-                    if (attempt === 1 && isGeminiModelUnavailableError(res.status, errText)) {
-                        const nextModel = await pickBestLiveGeminiModel(active.api_key, model);
-                        store.saveProviders({ google_studio: { model: nextModel, custom_model: '' } });
-                        model = nextModel;
+                    if (allowAuto && idx + 1 < candidates.length && isGeminiModelUnavailableError(res.status, errText)) {
+                        store.saveProviders({ google_studio: { model: candidates[idx + 1], custom_model: '' } });
                         continue;
                     }
                     throw new Error(`Google AI Studio (${model}) HTTP ${res.status}: ${errText.slice(0, 260)}`);
@@ -450,7 +487,7 @@ async function callLLMChat({ store, messages, maxTokens = 4096, temperature = 0.
                             const obj = JSON.parse(rawJson);
                             const parts = obj?.candidates?.[0]?.content?.parts || [];
                             for (const p of parts) {
-                                if (p.text) {
+                                if (!p.thought && p.text) {
                                     fullText += p.text;
                                     onToken(p.text);
                                 }
@@ -469,17 +506,15 @@ async function callLLMChat({ store, messages, maxTokens = 4096, temperature = 0.
             });
             if (!res.ok) {
                 const errText = await res.text();
-                if (attempt === 1 && isGeminiModelUnavailableError(res.status, errText)) {
-                    const nextModel = await pickBestLiveGeminiModel(active.api_key, model);
-                    store.saveProviders({ google_studio: { model: nextModel, custom_model: '' } });
-                    model = nextModel;
+                if (allowAuto && idx + 1 < candidates.length && isGeminiModelUnavailableError(res.status, errText)) {
+                    store.saveProviders({ google_studio: { model: candidates[idx + 1], custom_model: '' } });
                     continue;
                 }
                 throw new Error(`Google AI Studio (${model}) HTTP ${res.status}: ${errText.slice(0, 260)}`);
             }
             const data = await res.json();
             const parts = data?.candidates?.[0]?.content?.parts || [];
-            return parts.map(p => p.text || '').join('');
+            return parts.filter(p => !p.thought).map(p => p.text || '').join('');
         }
     }
 
@@ -537,7 +572,8 @@ async function callLLMChat({ store, messages, maxTokens = 4096, temperature = 0.
 module.exports = {
     DEFAULT_GEMINI_MODELS,
     fetchGeminiModels,
-    pickBestLiveGeminiModel,
+    getGeminiFallbackChain,
+    toGeminiContents,
     testProviderConnection,
     getActiveProviderConfig,
     callLLMAgentTurn,

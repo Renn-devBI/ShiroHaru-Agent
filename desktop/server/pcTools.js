@@ -1,11 +1,17 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync, spawnSync } = require('child_process');
+const { exec, spawn } = require('child_process');
 
 const IGNORE_DIRS = new Set([
     '.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build',
     '.next', '.nuxt', '.cache', '.pytest_cache', '.mypy_cache', 'target', 'bin', 'obj',
+]);
+
+const HOME_PRUNE_DIRS = new Set([
+    'AppData', 'OneDrive', 'Videos', 'Music', 'Pictures', 'Saved Games',
+    'Contacts', 'Favorites', 'Links', 'Searches', '3D Objects', 'IntelGraphicsProfiles',
+    '.cache', '.gradle', '.m2', '.cargo', '.rustup', '.npm', '.nuget',
 ]);
 
 const SKIP_BINARY_EXT = new Set([
@@ -23,14 +29,17 @@ const DANGEROUS_COMMAND_PATTERNS = [
     /\breg\s+delete\s+hklm\\system/i,
 ];
 
+let cachedIsOsAdmin = false;
+if (process.platform === 'win32') {
+    exec('net session', { windowsHide: true }, (err) => {
+        cachedIsOsAdmin = !err;
+    });
+} else if (process.getuid) {
+    cachedIsOsAdmin = process.getuid() === 0;
+}
+
 function checkIsOsAdmin() {
-    if (process.platform !== 'win32') return process.getuid ? process.getuid() === 0 : false;
-    try {
-        execSync('net session', { stdio: 'ignore' });
-        return true;
-    } catch (_) {
-        return false;
-    }
+    return cachedIsOsAdmin;
 }
 
 function expandUserVariables(rawPath) {
@@ -60,14 +69,27 @@ function resolveWorkspacePath(workspaceRoot, targetPath) {
     return path.resolve(root, expanded);
 }
 
-// --- Universal Project Indexer (@ mentions) & Explorer Tree ---
-function walkProject(rootDir, maxFiles = 5000) {
-    const root = path.resolve(rootDir);
-    const items = [];
-    const stack = [root];
+// --- Cached Universal Project Indexer (@ mentions) & Explorer Tree ---
+const walkCache = new Map();
+const WALK_CACHE_TTL_MS = 15000;
 
-    while (stack.length > 0 && items.length < maxFiles) {
-        const cur = stack.pop();
+function walkProject(rootDir, maxFiles = 1500, maxDepth = 5) {
+    const root = path.resolve(rootDir || os.homedir());
+    const isHome = root.toLowerCase() === path.resolve(os.homedir()).toLowerCase();
+    const effMaxFiles = isHome ? Math.min(maxFiles, 500) : maxFiles;
+    const effMaxDepth = isHome ? Math.min(maxDepth, 3) : maxDepth;
+
+    const cacheKey = `${root}|${effMaxFiles}|${effMaxDepth}`;
+    const hit = walkCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < WALK_CACHE_TTL_MS) {
+        return hit.items;
+    }
+
+    const items = [];
+    const stack = [{ dir: root, depth: 0 }];
+
+    while (stack.length > 0 && items.length < effMaxFiles) {
+        const { dir: cur, depth } = stack.pop();
         let entries;
         try {
             entries = fs.readdirSync(cur, { withFileTypes: true });
@@ -76,8 +98,9 @@ function walkProject(rootDir, maxFiles = 5000) {
         }
         entries.sort((a, b) => a.name.localeCompare(b.name));
         for (const ent of entries) {
-            if (items.length >= maxFiles) break;
+            if (items.length >= effMaxFiles) break;
             if (IGNORE_DIRS.has(ent.name)) continue;
+            if (isHome && (HOME_PRUNE_DIRS.has(ent.name) || ent.name.startsWith('.'))) continue;
             const full = path.join(cur, ent.name);
             const rel = path.relative(root, full).replace(/\\/g, '/');
             if (ent.isDirectory()) {
@@ -89,7 +112,9 @@ function walkProject(rootDir, maxFiles = 5000) {
                     size: 0,
                     description: 'Folder project',
                 });
-                stack.push(full);
+                if (depth < effMaxDepth) {
+                    stack.push({ dir: full, depth: depth + 1 });
+                }
             } else if (ent.isFile()) {
                 let sz = 0;
                 try { sz = fs.statSync(full).size; } catch (_) {}
@@ -104,12 +129,15 @@ function walkProject(rootDir, maxFiles = 5000) {
             }
         }
     }
+    walkCache.set(cacheKey, { ts: Date.now(), items });
     return items;
 }
 
-function getWorkspaceTree(rootDir, maxDepth = 3, currentDepth = 0) {
+function getWorkspaceTree(rootDir, maxDepth = 2, currentDepth = 0) {
     const root = path.resolve(rootDir || os.homedir());
-    if (!fs.existsSync(root) || currentDepth > maxDepth) return [];
+    const isHome = root.toLowerCase() === path.resolve(os.homedir()).toLowerCase();
+    const effMaxDepth = isHome ? Math.min(maxDepth, 1) : maxDepth;
+    if (!fs.existsSync(root) || currentDepth > effMaxDepth) return [];
     let entries = [];
     try {
         entries = fs.readdirSync(root, { withFileTypes: true });
@@ -121,15 +149,16 @@ function getWorkspaceTree(rootDir, maxDepth = 3, currentDepth = 0) {
         return a.name.localeCompare(b.name);
     });
     const out = [];
-    for (const ent of entries.slice(0, 120)) {
+    for (const ent of entries.slice(0, 100)) {
         if (IGNORE_DIRS.has(ent.name)) continue;
+        if (isHome && (HOME_PRUNE_DIRS.has(ent.name) || ent.name.startsWith('.'))) continue;
         const full = path.join(root, ent.name);
         if (ent.isDirectory()) {
             out.push({
                 name: ent.name,
                 path: full,
                 type: 'folder',
-                children: currentDepth < maxDepth ? getWorkspaceTree(full, maxDepth, currentDepth + 1) : [],
+                children: currentDepth < effMaxDepth ? getWorkspaceTree(full, effMaxDepth, currentDepth + 1) : [],
             });
         } else if (ent.isFile()) {
             let size = 0;
@@ -163,7 +192,7 @@ function indexProjectItems(workspaceRoot, query = '', limit = 40) {
         { type: 'special', tag: 'project', label: 'Entire Project Workspace', path: workspaceRoot, size: 0, description: 'Project structure and key configuration files' },
         { type: 'special', tag: 'terminal', label: 'Terminal / Shell Environment', path: workspaceRoot, size: 0, description: 'Windows & PowerShell runtime context' },
     ];
-    const walked = walkProject(workspaceRoot, 5000);
+    const walked = walkProject(workspaceRoot, 1500, 4);
     const combined = [...special, ...walked];
     const filtered = q
         ? combined.filter(it => it.tag.toLowerCase().includes(q) || it.label.toLowerCase().includes(q))
@@ -171,9 +200,9 @@ function indexProjectItems(workspaceRoot, query = '', limit = 40) {
     return filtered.slice(0, limit);
 }
 
-function buildProjectOverview(workspaceRoot, maxChars = 14000) {
-    const items = walkProject(workspaceRoot, 5000);
-    const lines = items.slice(0, 260).map(it => (it.type === 'folder' ? `[DIR] ${it.path}` : it.path));
+function buildProjectOverview(workspaceRoot, maxChars = 10000) {
+    const items = walkProject(workspaceRoot, 800, 4);
+    const lines = items.slice(0, 200).map(it => (it.type === 'folder' ? `[DIR] ${it.path}` : it.path));
     let out = `Workspace Root: ${workspaceRoot}\nUser Home ($USER / %USERPROFILE%): ${os.homedir()}\nTotal Indexed Entries: ${items.length}\n\nFile Tree:\n${lines.join('\n')}`;
 
     const keyFiles = ['package.json', 'requirements.txt', 'pyproject.toml', 'Cargo.toml', 'README.md', 'AGENTS.md'];
@@ -181,7 +210,7 @@ function buildProjectOverview(workspaceRoot, maxChars = 14000) {
         const full = path.join(workspaceRoot, kf);
         if (fs.existsSync(full) && out.length < maxChars) {
             try {
-                const txt = fs.readFileSync(full, 'utf8').slice(0, 2500);
+                const txt = fs.readFileSync(full, 'utf8').slice(0, 2000);
                 out += `\n\n--- ${kf} ---\n${txt}`;
             } catch (_) {}
         }
@@ -203,7 +232,7 @@ function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = ''
         const tag = String(tagRaw || '').trim();
         if (!tag) continue;
         if (tag.toLowerCase() === 'project') {
-            chunks.push(`### @project Context\n${buildProjectOverview(workspaceRoot, 14000)}`);
+            chunks.push(`### @project Context\n${buildProjectOverview(workspaceRoot, 10000)}`);
             continue;
         }
         if (tag.toLowerCase() === 'terminal') {
@@ -214,7 +243,7 @@ function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = ''
         if (!fs.existsSync(resolved)) continue;
         const st = fs.statSync(resolved);
         if (st.isDirectory()) {
-            const sub = walkProject(resolved, 250).slice(0, 120).map(x => x.path).join('\n');
+            const sub = walkProject(resolved, 250, 3).slice(0, 120).map(x => x.path).join('\n');
             chunks.push(`### @${tag} (Folder)\n${sub}`);
         } else if (st.isFile()) {
             const ext = path.extname(resolved).toLowerCase();
@@ -309,7 +338,7 @@ function resolveSkillsContext(workspaceRoot, skills = [], userMessage = '') {
     return blocks.join('\n\n');
 }
 
-// --- Local PC & PowerShell Tool Execution ---
+// --- Async Non-Blocking Local PC & PowerShell Tool Execution ---
 function classifyToolRisk(tool, args = {}) {
     if (tool === 'run_admin_command') return { risk: 'admin', reason: 'Elevated Administrator PowerShell (UAC)' };
     if (tool === 'run_command') return { risk: 'exec', reason: `Run command: ${String(args.command || '').slice(0, 100)}` };
@@ -333,81 +362,124 @@ function createBackupSnapshot(filePath, backupDir) {
     }
 }
 
-function runPowerShell(command, cwd, timeoutMs = 120000, extraDeny = []) {
-    if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
-        return { ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' };
-    }
-    if (Array.isArray(extraDeny) && extraDeny.some(pat => pat && command.toLowerCase().includes(String(pat).toLowerCase()))) {
-        return { ok: false, returncode: -1, output: 'Blocked by user command denylist.' };
-    }
-    const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
-    if (process.platform === 'win32') {
-        const res = spawnSync(
-            'powershell.exe',
-            ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
-                `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $USER = $env:USERPROFILE; ${command}`],
-            { cwd: workdir, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }
-        );
-        const combined = ((res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim();
-        return {
-            ok: res.status === 0,
-            returncode: res.status ?? -1,
-            output: combined.slice(0, 12000) || (res.error ? String(res.error.message) : '(completed with empty output)'),
-        };
-    }
-    const res = spawnSync('sh', ['-c', command], { cwd: workdir, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
-    return {
-        ok: res.status === 0,
-        returncode: res.status ?? -1,
-        output: (((res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim()).slice(0, 12000) || '(completed)',
-    };
-}
-
-function runAdminPowerShell(command, cwd) {
-    if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
-        return { ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' };
-    }
-    if (process.platform !== 'win32') {
-        return { ok: false, returncode: -1, output: 'UAC Administrator elevation is only supported on Windows.' };
-    }
-    const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
-    const stamp = `${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
-    const tmpDir = os.tmpdir();
-    const ps1 = path.join(tmpDir, `sh_admin_${stamp}.ps1`);
-    const out = path.join(tmpDir, `sh_admin_${stamp}.out`);
-    const code = path.join(tmpDir, `sh_admin_${stamp}.code`);
-
-    const scriptBody = [
-        '$ErrorActionPreference = "Continue"',
-        '$USER = $env:USERPROFILE',
-        `Set-Location -LiteralPath '${workdir.replace(/'/g, "''")}'`,
-        'try {',
-        `    $res = (& { ${command} } *>&1 | Out-String)`,
-        `    [System.IO.File]::WriteAllText('${out.replace(/'/g, "''")}', $res, [System.Text.Encoding]::UTF8)`,
-        '    $ec = if ($LASTEXITCODE -ne $null) { $LASTEXITCODE } else { 0 }',
-        `    [System.IO.File]::WriteAllText('${code.replace(/'/g, "''")}', "$ec")`,
-        '} catch {',
-        `    [System.IO.File]::WriteAllText('${out.replace(/'/g, "''")}', ($_ | Out-String), [System.Text.Encoding]::UTF8)`,
-        `    [System.IO.File]::WriteAllText('${code.replace(/'/g, "''")}', "1")`,
-        '}',
-    ].join('\r\n');
-
-    fs.writeFileSync(ps1, scriptBody, 'utf8');
-    try {
-        const launch = `Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${ps1.replace(/'/g, "''")}'`;
-        const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', launch], { timeout: 180000, encoding: 'utf8' });
-        if (res.status !== 0 && !fs.existsSync(code)) {
-            return { ok: false, returncode: -1, output: 'Administrator UAC prompt cancelled or denied by user.' };
+function runPowerShellAsync(command, cwd, timeoutMs = 120000, extraDeny = []) {
+    return new Promise((resolve) => {
+        if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
+            return resolve({ ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' });
         }
-        const output = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '(completed with empty output)';
-        const rc = fs.existsSync(code) ? parseInt(fs.readFileSync(code, 'utf8').trim(), 10) : 0;
-        return { ok: rc === 0, returncode: Number.isNaN(rc) ? 1 : rc, output: output.slice(0, 12000) };
-    } finally {
-        [ps1, out, code].forEach(f => { try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {} });
-    }
+        if (Array.isArray(extraDeny) && extraDeny.some(pat => pat && command.toLowerCase().includes(String(pat).toLowerCase()))) {
+            return resolve({ ok: false, returncode: -1, output: 'Blocked by user command denylist.' });
+        }
+        const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
+        const exe = process.platform === 'win32' ? 'powershell.exe' : 'sh';
+        const args = process.platform === 'win32'
+            ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+                `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $USER = $env:USERPROFILE; ${command}`]
+            : ['-c', command];
+
+        const child = spawn(exe, args, { cwd: workdir, windowsHide: true });
+        let stdout = '';
+        let stderr = '';
+        let settled = false;
+
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                try { child.kill('SIGTERM'); } catch (_) {}
+                resolve({ ok: false, returncode: -1, output: (stdout + '\n' + stderr + '\n[Command timed out]').trim().slice(0, 12000) });
+            }
+        }, timeoutMs);
+
+        child.stdout.on('data', (d) => {
+            if (stdout.length < 32000) stdout += d.toString('utf8');
+        });
+        child.stderr.on('data', (d) => {
+            if (stderr.length < 16000) stderr += d.toString('utf8');
+        });
+        child.on('error', (err) => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve({ ok: false, returncode: -1, output: String(err.message) });
+            }
+        });
+        child.on('close', (code) => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                const combined = (stdout + (stderr ? '\n' + stderr : '')).trim();
+                resolve({
+                    ok: code === 0,
+                    returncode: code ?? -1,
+                    output: combined.slice(0, 12000) || '(completed with empty output)',
+                });
+            }
+        });
+    });
 }
 
-function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
+function runAdminPowerShellAsync(command, cwd) {
+    return new Promise((resolve) => {
+        if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
+            return resolve({ ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' });
+        }
+        if (process.platform !== 'win32') {
+            return resolve({ ok: false, returncode: -1, output: 'UAC Administrator elevation is only supported on Windows.' });
+        }
+        const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
+        const stamp = `${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+        const tmpDir = os.tmpdir();
+        const ps1 = path.join(tmpDir, `sh_admin_${stamp}.ps1`);
+        const out = path.join(tmpDir, `sh_admin_${stamp}.out`);
+        const codeFile = path.join(tmpDir, `sh_admin_${stamp}.code`);
+
+        const scriptBody = [
+            '$ErrorActionPreference = "Continue"',
+            '$USER = $env:USERPROFILE',
+            `Set-Location -LiteralPath '${workdir.replace(/'/g, "''")}'`,
+            'try {',
+            `    $res = (& { ${command} } *>&1 | Out-String)`,
+            `    [System.IO.File]::WriteAllText('${out.replace(/'/g, "''")}', $res, [System.Text.Encoding]::UTF8)`,
+            '    $ec = if ($LASTEXITCODE -ne $null) { $LASTEXITCODE } else { 0 }',
+            `    [System.IO.File]::WriteAllText('${codeFile.replace(/'/g, "''")}', "$ec")`,
+            '} catch {',
+            `    [System.IO.File]::WriteAllText('${out.replace(/'/g, "''")}', ($_ | Out-String), [System.Text.Encoding]::UTF8)`,
+            `    [System.IO.File]::WriteAllText('${codeFile.replace(/'/g, "''")}', "1")`,
+            '}',
+        ].join('\r\n');
+
+        fs.writeFileSync(ps1, scriptBody, 'utf8');
+        const launch = `Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${ps1.replace(/'/g, "''")}'`;
+        const child = spawn('powershell.exe', ['-NoProfile', '-Command', launch], { windowsHide: true });
+
+        const cleanup = () => {
+            [ps1, out, codeFile].forEach(f => { try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {} });
+        };
+
+        const timer = setTimeout(() => {
+            try { child.kill('SIGTERM'); } catch (_) {}
+            cleanup();
+            resolve({ ok: false, returncode: -1, output: 'Administrator command timed out.' });
+        }, 180000);
+
+        child.on('close', (status) => {
+            clearTimeout(timer);
+            try {
+                if (status !== 0 && !fs.existsSync(codeFile)) {
+                    resolve({ ok: false, returncode: -1, output: 'Administrator UAC prompt cancelled or denied by user.' });
+                    return;
+                }
+                const output = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '(completed with empty output)';
+                const rc = fs.existsSync(codeFile) ? parseInt(fs.readFileSync(codeFile, 'utf8').trim(), 10) : 0;
+                resolve({ ok: rc === 0, returncode: Number.isNaN(rc) ? 1 : rc, output: output.slice(0, 12000) });
+            } finally {
+                cleanup();
+            }
+        });
+    });
+}
+
+async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {}) {
     const backupDir = options.autoSnapshots ? options.backupDir : null;
     const timeoutMs = (options.timeoutSec || 120) * 1000;
     try {
@@ -421,7 +493,7 @@ function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
         if (tool === 'search_files') {
             const pattern = String(args.pattern || '').toLowerCase();
             const target = resolveWorkspacePath(workspaceRoot, args.path || '.');
-            const items = walkProject(target, 4000).filter(it => !pattern || it.path.toLowerCase().includes(pattern));
+            const items = walkProject(target, 2000, 5).filter(it => !pattern || it.path.toLowerCase().includes(pattern));
             return { ok: true, output: items.slice(0, 150).map(i => i.path).join('\n') || 'No matching files found.' };
         }
         if (tool === 'read_file') {
@@ -439,6 +511,7 @@ function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
             const backupId = createBackupSnapshot(target, backupDir);
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.writeFileSync(target, String(args.content ?? ''), 'utf8');
+            walkCache.clear();
             return { ok: true, backup_id: backupId, output: `Successfully wrote file: ${target}` };
         }
         if (tool === 'edit_file') {
@@ -459,6 +532,7 @@ function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
             if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
             const backupId = createBackupSnapshot(target, backupDir);
             fs.unlinkSync(target);
+            walkCache.clear();
             return { ok: true, backup_id: backupId, output: `Successfully deleted file: ${target}` };
         }
         if (tool === 'restore_file_backup') {
@@ -476,7 +550,7 @@ function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
         if (tool === 'open_app') {
             const target = resolveWorkspacePath(workspaceRoot, args.target || '');
             const safeTarget = String(target || args.target || '').replace(/'/g, "''");
-            return runPowerShell(`Start-Process -FilePath '${safeTarget}'`, workspaceRoot, timeoutMs);
+            return await runPowerShellAsync(`Start-Process -FilePath '${safeTarget}'`, workspaceRoot, timeoutMs);
         }
         if (tool === 'get_system_info') {
             const info = {
@@ -495,7 +569,7 @@ function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
             return { ok: true, output: JSON.stringify(info, null, 2) };
         }
         if (tool === 'run_command') {
-            return runPowerShell(
+            return await runPowerShellAsync(
                 String(args.command || ''),
                 args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot,
                 timeoutMs,
@@ -503,7 +577,7 @@ function executeLocalTool(tool, args = {}, workspaceRoot, options = {}) {
             );
         }
         if (tool === 'run_admin_command') {
-            return runAdminPowerShell(
+            return await runAdminPowerShellAsync(
                 String(args.command || ''),
                 args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot
             );
@@ -526,5 +600,5 @@ module.exports = {
     listAllSkills,
     resolveSkillsContext,
     classifyToolRisk,
-    executeLocalTool,
+    executeLocalToolAsync,
 };

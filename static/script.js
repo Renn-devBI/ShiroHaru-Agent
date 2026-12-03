@@ -549,6 +549,18 @@ const SHIRO_I18N = {
         workspace_profile_title: 'Profil Workspace',
         display_name_label: 'Nama Tampilan',
         assistant_name_label: 'Nama Asisten',
+        view_usage_btn: 'Lihat Kuota',
+        usage_popover_title: 'Pemakaian Kuota',
+        weekly_limit_label: 'Batas Mingguan',
+        five_hour_limit_label: 'Batas 5 Jam',
+        configure_keys_btn: 'API Keys',
+        account_btn: 'Akun',
+        gemini_auto_switch_title: 'Auto-Switch Model Gemini Free / Kuota Lebih Besar',
+        gemini_auto_switch_desc: 'Otomatis berpindah ke model Gemini yang tersedia jika model aktif terkena limit (429) atau tidak tersedia (404).',
+        oauth_setup_summary: 'Konfigurasi Google Cloud OAuth 2.0 Desktop Client',
+        oauth_setup_guide: 'Agar tombol langsung membuka layar login resmi accounts.google.com, buat Desktop OAuth Client ID gratis di Google Cloud Console lalu tempel di bawah ini.',
+        save_oauth_btn: 'Simpan & Aktifkan Login Google Langsung',
+        open_console_btn: 'Buka Google Cloud Console',
         doc_input_placeholder: "Ketik perintah (contoh: 'Rangkum isi berkas ini' atau 'Periksa kode ini')...",
         attach_file_tooltip: 'Lampirkan banyak berkas sekaligus (kode, video MP4/WebM/MOV, PDF, Word, ZIP, TXT, dll.)',
         files_btn: 'Berkas',
@@ -833,6 +845,18 @@ const SHIRO_I18N = {
         workspace_profile_title: 'Workspace Profile',
         display_name_label: 'Display Name',
         assistant_name_label: 'Assistant Name',
+        view_usage_btn: 'View Usage',
+        usage_popover_title: 'Usage',
+        weekly_limit_label: 'Weekly limit',
+        five_hour_limit_label: '5h limit',
+        configure_keys_btn: 'API Keys',
+        account_btn: 'Account',
+        gemini_auto_switch_title: 'Auto-Switch Free / High-Quota Gemini Model',
+        gemini_auto_switch_desc: 'Automatically switch to an available free or higher-quota Gemini version if the selected model hits rate limits (429) or is unavailable (404).',
+        oauth_setup_summary: 'Google Cloud OAuth 2.0 Desktop Client Setup',
+        oauth_setup_guide: 'To open the official accounts.google.com sign-in screen directly, create a free OAuth Desktop Client ID in Google Cloud Console and paste it below once.',
+        save_oauth_btn: 'Save & Enable Direct Google Login',
+        open_console_btn: 'Open Google Cloud Console',
         doc_input_placeholder: "Type instructions (e.g., 'Summarize this file' or 'Review this code')...",
         attach_file_tooltip: 'Attach multiple files at once (code, video MP4/WebM/MOV, PDF, Word, ZIP, TXT, etc.)',
         files_btn: 'Files',
@@ -1059,6 +1083,10 @@ function applyI18nToDOM() {
     renderPinnedDrawer();
     renderAttachmentPreviewBars();
     renderQueuedMessagesPanel();
+    if (typeof refreshActiveSettingsHeader === 'function') refreshActiveSettingsHeader();
+    if (typeof lastQuotaSnapshot !== 'undefined' && lastQuotaSnapshot && typeof updateUsagePopoverUI === 'function') {
+        updateUsagePopoverUI(lastQuotaSnapshot);
+    }
 }
 
 async function setUILanguage(lang, syncBackend = true) {
@@ -2417,19 +2445,28 @@ function _computeThoughtMetaLabels(meta) {
     const isRunning = Boolean(meta.is_running);
     const isOpen = isRunning || Boolean(meta.force_open);
     const dur = meta.thought_duration_sec;
-    let titleLabel = 'Analyzing request...';
+    const isEn = currentLang === 'en';
+    let titleLabel = isEn ? 'Working...' : 'Bekerja...';
     if (!isRunning) {
         if (dur !== null && dur !== undefined) {
-            titleLabel = `Thought for ${dur}s${steps.length ? ` · ${steps.length} steps` : ''}`;
+            const unit = isEn ? `${dur}s` : `${dur}d`;
+            const verb = isEn ? `Worked for ${unit}` : `Bekerja selama ${unit}`;
+            titleLabel = `${verb}${steps.length ? ` · ${steps.length} ${isEn ? (steps.length > 1 ? 'steps' : 'step') : 'langkah'}` : ''}`;
         } else if (steps.length) {
-            titleLabel = `Agent analysis · ${steps.length} step${steps.length > 1 ? 's' : ''}`;
+            titleLabel = isEn
+                ? `Worked · ${steps.length} step${steps.length > 1 ? 's' : ''}`
+                : `Selesai · ${steps.length} langkah`;
         } else {
-            titleLabel = 'Agent analysis';
+            titleLabel = isEn ? 'Completed' : 'Selesai';
         }
-    } else if (steps.length) {
-        const runningStep = steps.find(s => s.status === 'running') || steps[steps.length - 1];
-        if (runningStep && runningStep.title) {
-            titleLabel = runningStep.title + '...';
+    } else {
+        const liveSec = meta.live_elapsed_sec !== undefined ? ` ${meta.live_elapsed_sec}${isEn ? 's' : 'd'}` : '';
+        if (steps.length) {
+            const runningStep = steps.find(s => s.status === 'running') || steps[steps.length - 1];
+            const baseTitle = runningStep && runningStep.title ? runningStep.title : (isEn ? 'Working' : 'Memproses');
+            titleLabel = `${baseTitle}...${liveSec}`;
+        } else {
+            titleLabel = `${isEn ? 'Working...' : 'Bekerja...'}${liveSec}`;
         }
     }
     return { steps, thoughtText, isRunning, isOpen, titleLabel };
@@ -3662,6 +3699,7 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         startPipelineAnimation(displayMsg);
     }
 
+    run.startedAt = Date.now();
     let elapsedSec = 0;
     run.typingProgressInterval = setInterval(() => {
         elapsedSec++;
@@ -3669,14 +3707,24 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
             clearInterval(run.typingProgressInterval);
             return;
         }
+        if (isMounted() && run.assistantMsgEl) {
+            const thTitle = run.assistantMsgEl.querySelector('.ag-thought-title');
+            if (thTitle && run.assistantMsgEl.querySelector('.ag-thought-block.is-running')) {
+                const { titleLabel } = _computeThoughtMetaLabels({
+                    agent_steps: run.liveAgentSteps,
+                    thought_content: run.liveThoughtText,
+                    live_elapsed_sec: elapsedSec,
+                    is_running: true
+                });
+                thTitle.textContent = titleLabel;
+            }
+        }
         if (run.serverStatusReceived) return;
         let nextMsg = null;
         if (elapsedSec === 4) {
-            nextMsg = t('status_processing') || 'Shiro sedang menganalisis pesan...';
+            nextMsg = t('status_processing');
         } else if (elapsedSec === 8) {
-            nextMsg = 'Shiro sedang menyusun jawaban...';
-        } else if (elapsedSec === 15) {
-            nextMsg = 'Sedang memproses instruksi mendalam...';
+            nextMsg = currentLang === 'en' ? `Working... (${elapsedSec}s)` : `Memproses... (${elapsedSec}d)`;
         }
         if (nextMsg) {
             run.statusText = nextMsg;
@@ -4050,6 +4098,10 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                             }
                             if (evData.thought_duration_sec !== undefined && evData.thought_duration_sec !== null) {
                                 run.liveThoughtDuration = evData.thought_duration_sec;
+                            } else if (evData.elapsed_ms !== undefined && evData.elapsed_ms !== null) {
+                                run.liveThoughtDuration = Math.max(1, Math.round(evData.elapsed_ms / 1000));
+                            } else if (run.startedAt) {
+                                run.liveThoughtDuration = Math.max(1, Math.round((Date.now() - run.startedAt) / 1000));
                             }
                             if (Array.isArray(evData.agent_steps) && evData.agent_steps.length) {
                                 run.liveAgentSteps = evData.agent_steps;
@@ -5895,15 +5947,56 @@ const settingsBtn = document.getElementById('settings-btn');
 const closeSettingsBtn = document.getElementById('close-settings');
 
 const SETTINGS_TAB_META = {
-    general: { title: 'General', sub: 'Configure agent execution, permissions, and input behavior.' },
-    application: { title: 'Application', sub: 'Autonomous Agent capabilities, optional modules, language, and notifications.' },
-    theme: { title: 'Appearance', sub: 'Customize Light / Dark theme presets and surface accents.' },
-    model: { title: 'Models & API Keys', sub: 'Configure Sandbase AI, Google AI Studio (Gemini), and ShiroHaru-KEY.' },
-    skills: { title: 'Skills & Rules', sub: 'Inspect discovered global and project /skills and workspace rules.' },
-    automations: { title: 'Automations', sub: 'Schedule recurring autonomous agent tasks and background monitoring.' },
-    account: { title: 'Account & Sync', sub: 'Sign in with Google, manage usage quota, and workspace identity.' },
-    api: { title: 'Server Endpoints', sub: 'Local OpenAI-compatible REST gateway configuration.' }
+    general: {
+        en: { title: 'General', sub: 'Configure agent execution, permissions, and input behavior.' },
+        id: { title: 'Umum', sub: 'Atur eksekusi agen otonom, izin keamanan, dan perilaku input.' }
+    },
+    application: {
+        en: { title: 'Application', sub: 'Autonomous Agent capabilities, optional modules, language, and notifications.' },
+        id: { title: 'Aplikasi', sub: 'Kemampuan Agen otonom, modul opsional, bahasa antarmuka, dan notifikasi.' }
+    },
+    theme: {
+        en: { title: 'Appearance', sub: 'Customize Light / Dark theme presets and surface accents.' },
+        id: { title: 'Tampilan', sub: 'Sesuaikan tema Terang / Gelap dan aksen antarmuka.' }
+    },
+    model: {
+        en: { title: 'Models & API Keys', sub: 'Configure Sandbase AI, Google AI Studio (Gemini), and ShiroHaru-KEY.' },
+        id: { title: 'Model & Kunci API', sub: 'Atur Sandbase AI, Google AI Studio (Gemini), dan ShiroHaru-KEY.' }
+    },
+    skills: {
+        en: { title: 'Skills & Rules', sub: 'Inspect discovered global and project /skills and workspace rules.' },
+        id: { title: 'Skills & Aturan', sub: 'Lihat daftar /skills global maupun project dan aturan workspace.' }
+    },
+    automations: {
+        en: { title: 'Automations', sub: 'Schedule recurring autonomous agent tasks and background monitoring.' },
+        id: { title: 'Otomatisasi', sub: 'Jadwalkan tugas agen otonom berulang dan pemantauan latar.' }
+    },
+    account: {
+        en: { title: 'Account & Sync', sub: 'Sign in with Google, manage usage quota, and workspace identity.' },
+        id: { title: 'Akun & Sinkronisasi', sub: 'Masuk dengan Google, kelola kuota pemakaian, dan identitas workspace.' }
+    },
+    api: {
+        en: { title: 'Server Endpoints', sub: 'Local OpenAI-compatible REST gateway configuration.' },
+        id: { title: 'Endpoint Server', sub: 'Konfigurasi gateway REST lokal yang kompatibel OpenAI.' }
+    }
 };
+
+function getSettingsTabMeta(tab) {
+    const entry = SETTINGS_TAB_META[tab];
+    if (!entry) return { title: tab, sub: '' };
+    return entry[currentLang === 'id' ? 'id' : 'en'] || entry.en;
+}
+
+function refreshActiveSettingsHeader() {
+    const activeBtn = document.querySelector('#settings-modal .tab-btn.active');
+    if (!activeBtn) return;
+    const tab = activeBtn.getAttribute('data-tab') || 'general';
+    const meta = getSettingsTabMeta(tab);
+    const titleEl = document.getElementById('settings-title');
+    const subEl = document.getElementById('settings-pane-subtitle');
+    if (titleEl) titleEl.textContent = meta.title;
+    if (subEl) subEl.textContent = meta.sub;
+}
 
 function switchSettingsTab(tabName) {
     let tab = (tabName || 'general').trim();
@@ -5917,7 +6010,7 @@ function switchSettingsTab(tabName) {
         document.querySelectorAll('#settings-modal .tab-content').forEach(c => c.classList.remove('active'));
         targetBtn.classList.add('active');
         targetPanel.classList.add('active');
-        const meta = SETTINGS_TAB_META[tab] || { title: tab, sub: '' };
+        const meta = getSettingsTabMeta(tab);
         const titleEl = document.getElementById('settings-title');
         const subEl = document.getElementById('settings-pane-subtitle');
         if (titleEl) titleEl.textContent = meta.title;
@@ -8538,6 +8631,7 @@ async function loadProviderSettings() {
             const k = document.getElementById('prov-google-key');
             const m = document.getElementById('prov-google-model');
             const cm = document.getElementById('prov-google-custom-model');
+            const sw = document.getElementById('prov-google-auto-switch');
             if (k && data.google_studio.api_key_masked) k.value = data.google_studio.api_key_masked;
             if (m && data.google_studio.model) {
                 if (!Array.from(m.options).some(o => o.value === data.google_studio.model)) {
@@ -8549,6 +8643,7 @@ async function loadProviderSettings() {
                 m.value = data.google_studio.model;
             }
             if (cm && data.google_studio.custom_model) cm.value = data.google_studio.custom_model;
+            if (sw) sw.checked = data.google_studio.auto_switch_model !== false;
         }
         if (data.shiroharu_key) {
             const k = document.getElementById('prov-shiroharu-key');
@@ -8566,19 +8661,33 @@ async function loadProviderSettings() {
 
 function updateModelPillFromProvider(data) {
     const pill = document.querySelector('.model-pill');
-    if (!pill || !data) return;
-    if (data.active_provider === 'shiroharu_key') pill.textContent = 'ShiroHaru-Lyra-Agent';
-    else if (data.active_provider === 'google_studio') {
-        const gm = (data.google_studio && (data.google_studio.custom_model || data.google_studio.model)) || 'Gemini';
-        pill.textContent = `ShiroHaru-Lyra (${gm})`;
+    const pickerLabel = document.getElementById('ag-model-picker-label');
+    if (!data) return;
+    let displayTxt = 'ShiroHaru-Lyra-Agent';
+    if (data.active_provider === 'google_studio') {
+        const gm = (data.google_studio && (data.google_studio.custom_model || data.google_studio.model)) || 'gemini-3.8-flash';
+        displayTxt = data.google_studio?.auto_switch_model !== false && gm.includes('flash-lite')
+            ? 'Gemini Auto'
+            : gm;
     } else if (data.active_provider === 'sandbase') {
-        pill.textContent = 'ShiroHaru-Lyra';
+        displayTxt = (data.sandbase && data.sandbase.model) || 'Sandbase AI';
     }
+    if (pill) pill.textContent = data.active_provider === 'google_studio' ? `ShiroHaru-Lyra (${displayTxt})` : displayTxt;
+    if (pickerLabel) pickerLabel.textContent = displayTxt;
+
+    document.querySelectorAll('#ag-model-menu .ag-mm-item[data-provider]').forEach(btn => {
+        const matchesProv = btn.dataset.provider === data.active_provider;
+        const curModel = data.active_provider === 'google_studio'
+            ? (data.google_studio?.custom_model || data.google_studio?.model || '')
+            : (data.active_provider === 'sandbase' ? (data.sandbase?.model || '') : 'ShiroHaru-Lyra-Agent');
+        btn.classList.toggle('is-selected', matchesProv && (!btn.dataset.model || btn.dataset.model === curModel));
+    });
 }
 
 async function saveProviderSettings() {
+    const sw = document.getElementById('prov-google-auto-switch');
     const payload = {
-        active_provider: document.getElementById('active-provider-select')?.value || 'local',
+        active_provider: document.getElementById('active-provider-select')?.value || 'shiroharu_key',
         sandbase: {
             api_key: document.getElementById('prov-sandbase-key')?.value.trim() || '',
             base_url: document.getElementById('prov-sandbase-url')?.value.trim() || 'https://api.sandbase.ai/v1',
@@ -8586,8 +8695,9 @@ async function saveProviderSettings() {
         },
         google_studio: {
             api_key: document.getElementById('prov-google-key')?.value.trim() || '',
-            model: document.getElementById('prov-google-model')?.value || 'gemini-2.5-flash',
-            custom_model: document.getElementById('prov-google-custom-model')?.value.trim() || ''
+            model: document.getElementById('prov-google-model')?.value || 'gemini-3.8-flash',
+            custom_model: document.getElementById('prov-google-custom-model')?.value.trim() || '',
+            auto_switch_model: sw ? Boolean(sw.checked) : true
         },
         shiroharu_key: {
             api_key: document.getElementById('prov-shiroharu-key')?.value.trim() || '',
@@ -8699,15 +8809,28 @@ async function loadAuthSession() {
         const btnOut = document.getElementById('btn-google-logout');
         const devSuffix = data.is_developer ? ' · Developer Unlimited' : '';
         if (pName) pName.textContent = acc ? (acc.name + devSuffix) : 'Not Signed In';
-        if (pEmail) pEmail.textContent = acc ? acc.email : 'Click Sign in with Google to connect your account';
+        if (pEmail) pEmail.textContent = acc ? acc.email : 'Sign in directly with Google (accounts.google.com)';
         if (btnOut) btnOut.classList.toggle('hidden', !acc);
+        const setupBox = document.getElementById('oauth-setup-box');
+        if (setupBox) setupBox.open = Boolean(!data.has_client_id && !acc);
+        const cidInput = document.getElementById('google-oauth-client-id');
+        if (cidInput && data.google_client_id && !cidInput.value.trim()) {
+            cidInput.value = data.google_client_id;
+        }
         if (data.quota) renderUsageQuotaUI(data.quota);
     } catch (e) {
         console.warn('Auth session check error:', e);
     }
 }
 
+let googleLoginPollTimer = null;
+let lastAuthEmailToast = '';
+
 async function startGoogleLogin() {
+    if (googleLoginPollTimer) {
+        clearInterval(googleLoginPollTimer);
+        googleLoginPollTimer = null;
+    }
     try {
         const res = await fetch('/api/auth/google/start', {
             method: 'POST',
@@ -8715,28 +8838,95 @@ async function startGoogleLogin() {
             body: JSON.stringify({ open_browser: true })
         });
         const data = await res.json();
+        if (data.needs_oauth_setup) {
+            if (typeof openSettings === 'function') openSettings('account');
+            const setupBox = document.getElementById('oauth-setup-box');
+            if (setupBox) setupBox.open = true;
+            setTimeout(() => {
+                const cidEl = document.getElementById('google-oauth-client-id');
+                if (cidEl) cidEl.focus();
+            }, 100);
+            showToast(data.message || (currentLang === 'id'
+                ? 'Masukkan Google Desktop OAuth Client ID sekali untuk membuka accounts.google.com langsung.'
+                : 'Add a Google Desktop OAuth Client ID once to open accounts.google.com directly.'));
+            return;
+        }
         if (data.success && data.auth_url) {
-            if (window.shiroDesktop && typeof window.shiroDesktop.openExternal === 'function') {
-                window.shiroDesktop.openExternal(data.auth_url);
-            } else {
-                window.open(data.auth_url, '_blank');
-            }
-            const poll = setInterval(async () => {
-                const sRes = await fetch('/api/auth/session');
-                const sData = await sRes.json();
-                if (sData.authenticated) {
-                    clearInterval(poll);
-                    loadAuthSession();
-                    loadProjectsList();
-                    loadUsageQuota();
-                    loadSessions();
-                    showToast(`Signed in: ${sData.account.email || sData.account.name}`);
+            if (!data.opened_by_host) {
+                if (window.shiroDesktop && typeof window.shiroDesktop.openExternal === 'function') {
+                    window.shiroDesktop.openExternal(data.auth_url);
+                } else {
+                    window.open(data.auth_url, '_blank');
                 }
+            }
+            let pollCount = 0;
+            googleLoginPollTimer = setInterval(async () => {
+                pollCount += 1;
+                if (pollCount > 80) {
+                    clearInterval(googleLoginPollTimer);
+                    googleLoginPollTimer = null;
+                    return;
+                }
+                try {
+                    const sRes = await fetch('/api/auth/session');
+                    const sData = await sRes.json();
+                    if (sData.authenticated && sData.account) {
+                        clearInterval(googleLoginPollTimer);
+                        googleLoginPollTimer = null;
+                        loadAuthSession();
+                        loadProjectsList();
+                        loadUsageQuota();
+                        loadSessions();
+                        const signedEmail = sData.account.email || sData.account.name || 'Google';
+                        if (signedEmail !== lastAuthEmailToast) {
+                            lastAuthEmailToast = signedEmail;
+                            showToast(`Signed in: ${signedEmail}`);
+                        }
+                    }
+                } catch (err) {}
             }, 1500);
-            setTimeout(() => clearInterval(poll), 120000);
+        } else {
+            showToast(data.error || data.message || 'Failed to start Google sign-in');
         }
     } catch (e) {
         showToast('Failed to start Google sign-in: ' + e.message);
+    }
+}
+
+async function saveGoogleOAuthConfig() {
+    const cidEl = document.getElementById('google-oauth-client-id');
+    const secEl = document.getElementById('google-oauth-client-secret');
+    const clientId = (cidEl?.value || '').trim();
+    const clientSecret = (secEl?.value || '').trim();
+    if (!clientId || !clientId.includes('.apps.googleusercontent.com')) {
+        showToast(currentLang === 'id'
+            ? 'Masukkan Desktop OAuth Client ID yang valid (*.apps.googleusercontent.com).'
+            : 'Enter a valid Desktop OAuth Client ID (*.apps.googleusercontent.com).');
+        if (cidEl) cidEl.focus();
+        return;
+    }
+    try {
+        const res = await fetch('/api/auth/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                google_client_id: clientId,
+                google_client_secret: clientSecret
+            })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            if (secEl) secEl.value = '';
+            showToast(currentLang === 'id'
+                ? 'Konfigurasi Google OAuth disimpan. Membuka login Google...'
+                : 'Google OAuth Client saved. Launching Google Sign-In...');
+            await loadAuthSession();
+            await startGoogleLogin();
+        } else {
+            showToast(data.error || 'Failed to save Google OAuth config.');
+        }
+    } catch (e) {
+        showToast('Failed to save Google OAuth config: ' + e.message);
     }
 }
 
@@ -8794,7 +8984,138 @@ function renderUsageQuotaUI(q) {
     if (wkVal) wkVal.textContent = `${wk.used} / ${wk.limit}`;
     if (wkFill) wkFill.style.width = `${wkPct}%`;
     if (wkReset) wkReset.textContent = wk.reset_at ? `Resets on ${new Date(wk.reset_at).toLocaleDateString()}` : 'Resets every 7 days';
+    updateUsagePopoverUI(q);
 }
+
+function formatResetCountdown(ms, fallbackText) {
+    if (!ms || ms <= 0) return fallbackText;
+    const totalMin = Math.max(1, Math.round(ms / 60000));
+    const days = Math.floor(totalMin / 1440);
+    const hours = Math.floor((totalMin % 1440) / 60);
+    const mins = totalMin % 60;
+    const prefix = currentLang === 'id' ? 'Reset dalam ' : 'Resets in ';
+    if (days > 0) return `${prefix}${days}d ${hours}h`;
+    if (hours > 0) return `${prefix}${hours}h ${mins}m`;
+    return `${prefix}${mins}m`;
+}
+
+let lastQuotaSnapshot = null;
+
+function updateUsagePopoverUI(q) {
+    if (!q) return;
+    lastQuotaSnapshot = q;
+    const circumference = 56.55;
+    const planLabelEl = document.getElementById('ag-mm-plan-label');
+    const upPlanTitle = document.getElementById('ag-up-plan-title');
+    const upAccSub = document.getElementById('ag-up-account-sub');
+    const isDev = Boolean(q.unlimited || q.is_developer);
+    const planText = isDev
+        ? (currentLang === 'id' ? 'Developer · Tanpa Batas' : 'Developer · Unlimited')
+        : (currentLang === 'id' ? 'ShiroHaru Standar' : 'ShiroHaru Standard');
+
+    if (planLabelEl) planLabelEl.textContent = planText;
+    if (upPlanTitle) upPlanTitle.textContent = planText;
+    if (upAccSub) {
+        upAccSub.textContent = q.account_email || (currentLang === 'id' ? 'Workspace Lokal' : 'Local Workspace');
+    }
+
+    const wk = q.weekly || {};
+    const fh = q.five_hour || {};
+    const wkPct = isDev ? 100 : (typeof wk.percent_left === 'number' ? Math.max(0, Math.min(100, wk.percent_left)) : (wk.limit ? Math.max(0, Math.round(((wk.limit - (wk.used || 0)) / wk.limit) * 100)) : 100));
+    const fhPct = isDev ? 100 : (typeof fh.percent_left === 'number' ? Math.max(0, Math.min(100, fh.percent_left)) : (fh.limit ? Math.max(0, Math.round(((fh.limit - (fh.used || 0)) / fh.limit) * 100)) : 100));
+
+    const wkPctEl = document.getElementById('ag-up-weekly-pct');
+    const fhPctEl = document.getElementById('ag-up-5h-pct');
+    const wkRingEl = document.getElementById('ag-up-weekly-ring');
+    const fhRingEl = document.getElementById('ag-up-5h-ring');
+    const wkResetEl = document.getElementById('ag-up-weekly-reset');
+    const fhResetEl = document.getElementById('ag-up-5h-reset');
+
+    const leftSuffix = currentLang === 'id' ? '% tersisa' : '% left';
+    if (wkPctEl) wkPctEl.textContent = `${wkPct}${leftSuffix}`;
+    if (fhPctEl) fhPctEl.textContent = `${fhPct}${leftSuffix}`;
+    if (wkRingEl) wkRingEl.style.strokeDashoffset = (circumference * (1 - wkPct / 100)).toFixed(2);
+    if (fhRingEl) fhRingEl.style.strokeDashoffset = (circumference * (1 - fhPct / 100)).toFixed(2);
+
+    if (wkResetEl) {
+        wkResetEl.textContent = isDev
+            ? (currentLang === 'id' ? `Terpakai: ${wk.used || 0} · Tanpa batas` : `Used: ${wk.used || 0} · Unlimited`)
+            : formatResetCountdown(wk.resets_in_ms, currentLang === 'id' ? 'Reset setiap 7 hari' : 'Resets in 7d');
+    }
+    if (fhResetEl) {
+        fhResetEl.textContent = isDev
+            ? (currentLang === 'id' ? `Sesi 5j: ${fh.used || 0} · Tanpa batas` : `5h session: ${fh.used || 0} · Unlimited`)
+            : formatResetCountdown(fh.resets_in_ms, currentLang === 'id' ? 'Reset setiap 5 jam' : 'Resets in 5h');
+    }
+}
+
+function toggleAgModelMenu(forceOpen) {
+    const menu = document.getElementById('ag-model-menu');
+    const btn = document.getElementById('ag-model-picker-btn');
+    if (!menu) return;
+    const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !shouldOpen);
+    if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+    if (!shouldOpen) {
+        toggleAgUsagePopover(false);
+    } else {
+        const curText = (document.getElementById('ag-model-picker-label')?.textContent || '').trim().toLowerCase();
+        menu.querySelectorAll('.ag-mm-item[data-provider]').forEach(item => {
+            const p = (item.getAttribute('data-provider') || '').toLowerCase();
+            const m = (item.getAttribute('data-model') || '').toLowerCase();
+            const active = (m && curText.includes(m)) || (p === 'shiroharu_key' && curText.includes('shiroharu-lyra')) || (p === 'sandbase' && curText.includes('sandbase'));
+            item.classList.toggle('active', active);
+        });
+    }
+}
+
+function closeAgModelMenu() {
+    toggleAgModelMenu(false);
+}
+
+function toggleAgUsagePopover(forceOpen) {
+    const pop = document.getElementById('ag-usage-popover');
+    if (!pop) return;
+    const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
+    pop.classList.toggle('hidden', !shouldOpen);
+    if (shouldOpen && typeof loadUsageQuota === 'function') {
+        loadUsageQuota();
+    }
+}
+
+async function selectComposerModel(provider, model) {
+    closeAgModelMenu();
+    const body = { active_provider: provider };
+    if (provider === 'google_studio' && model) {
+        body.google_studio = { model };
+        const gmInput = document.getElementById('prov-google-model');
+        if (gmInput) gmInput.value = model;
+    } else if (provider === 'sandbase' && model) {
+        body.sandbase = { model };
+        const sbInput = document.getElementById('prov-sandbase-model');
+        if (sbInput) sbInput.value = model;
+    }
+    try {
+        const res = await fetch('/api/providers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        if (res.ok) {
+            if (typeof loadProviderSettings === 'function') await loadProviderSettings();
+            showToast(currentLang === 'id' ? `Model aktif: ${model}` : `Active model: ${model}`);
+        }
+    } catch (e) {
+        showToast('Failed to switch model: ' + e.message);
+    }
+}
+
+document.addEventListener('click', (e) => {
+    const picker = document.getElementById('ag-model-picker');
+    if (picker && !picker.contains(e.target)) {
+        closeAgModelMenu();
+    }
+});
 
 // --- Multi-Project Workspace Manager (With Delete Button) ---
 async function loadProjectsList() {
@@ -8845,11 +9166,20 @@ async function loadProjectsList() {
     }
 }
 
+function applyProjectSessionPayload(data) {
+    if (!data || !Array.isArray(data.sessions)) return;
+    if (data.active_session_id) activeSessionId = data.active_session_id;
+    if (typeof renderMessagesList === 'function') renderMessagesList(data.messages || []);
+    if (typeof applySessionsListUI === 'function') applySessionsListUI(data.sessions, [], activeSessionId);
+}
+
 async function deleteProject(projectId, projectName) {
     if (!projectId) return;
     try {
         const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
+            applyProjectSessionPayload(data);
             await loadProjectsList();
             await loadAgentSettings();
             refreshWorkspaceTree();
@@ -8901,6 +9231,7 @@ async function promptAddProject() {
         });
         const data = await res.json();
         if (res.ok && data.success) {
+            applyProjectSessionPayload(data);
             loadProjectsList();
             loadAgentSettings();
             refreshWorkspaceTree();
@@ -8919,11 +9250,13 @@ async function browseAgentWorkspace() {
         if (picked) {
             const wsInput = document.getElementById('agent-workspace-input');
             if (wsInput) wsInput.value = picked;
-            await fetch('/api/projects/add', {
+            const res = await fetch('/api/projects/add', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ path: picked })
             });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) applyProjectSessionPayload(data);
             loadProjectsList();
             refreshWorkspaceTree();
         }
@@ -8941,6 +9274,7 @@ async function switchActiveProject(projectId) {
         });
         const data = await res.json();
         if (res.ok && data.success) {
+            applyProjectSessionPayload(data);
             loadProjectsList();
             loadAgentSettings();
             refreshWorkspaceTree();
@@ -9275,41 +9609,59 @@ function initStartupAndWaveHero() {
     });
 
     function drawFrame() {
-        if (!hero.classList.contains('hidden')) {
-            const w = hero.clientWidth || 800;
-            const h = hero.clientHeight || 420;
-            curX += (targetX - curX) * 0.06;
-            curY += (targetY - curY) * 0.06;
-            phase += 0.015;
-            ctx.clearRect(0, 0, w, h);
+        if (hero.classList.contains('hidden') || document.hidden) {
+            waveRafId = 0;
+            return;
+        }
+        const w = hero.clientWidth || 800;
+        const h = hero.clientHeight || 420;
+        curX += (targetX - curX) * 0.06;
+        curY += (targetY - curY) * 0.06;
+        phase += 0.015;
+        ctx.clearRect(0, 0, w, h);
 
-            const isLight = window.ShiroTheme && window.ShiroTheme.isLightActive();
-            const ribbons = [
-                { color: isLight ? 'rgba(122, 102, 242, 0.16)' : 'rgba(183, 155, 255, 0.18)', amp: 28, freq: 0.0045, speed: 1.0, offset: 0.48 },
-                { color: isLight ? 'rgba(69, 180, 255, 0.14)' : 'rgba(95, 196, 255, 0.15)', amp: 22, freq: 0.0058, speed: 1.35, offset: 0.54 },
-                { color: isLight ? 'rgba(183, 155, 255, 0.12)' : 'rgba(143, 128, 255, 0.14)', amp: 34, freq: 0.0036, speed: 0.78, offset: 0.60 },
-            ];
+        const isLight = window.ShiroTheme && window.ShiroTheme.isLightActive();
+        const ribbons = [
+            { color: isLight ? 'rgba(122, 102, 242, 0.16)' : 'rgba(183, 155, 255, 0.18)', amp: 28, freq: 0.0045, speed: 1.0, offset: 0.48 },
+            { color: isLight ? 'rgba(69, 180, 255, 0.14)' : 'rgba(95, 196, 255, 0.15)', amp: 22, freq: 0.0058, speed: 1.35, offset: 0.54 },
+            { color: isLight ? 'rgba(183, 155, 255, 0.12)' : 'rgba(143, 128, 255, 0.14)', amp: 34, freq: 0.0036, speed: 0.78, offset: 0.60 },
+        ];
 
-            for (const rb of ribbons) {
-                ctx.beginPath();
-                const baseY = h * rb.offset + (curY - 0.5) * 32;
-                ctx.moveTo(0, h);
-                for (let x = 0; x <= w; x += 18) {
-                    const distMouse = Math.abs(x / w - curX);
-                    const mouseLift = Math.max(0, 1 - distMouse * 2.2) * (curY - 0.5) * 58;
-                    const y = baseY + Math.sin(x * rb.freq + phase * rb.speed) * rb.amp + Math.cos(x * 0.0022 - phase) * 14 + mouseLift;
-                    ctx.lineTo(x, y);
-                }
-                ctx.lineTo(w, h);
-                ctx.closePath();
-                ctx.fillStyle = rb.color;
-                ctx.fill();
+        for (const rb of ribbons) {
+            ctx.beginPath();
+            const baseY = h * rb.offset + (curY - 0.5) * 32;
+            ctx.moveTo(0, h);
+            for (let x = 0; x <= w; x += 18) {
+                const distMouse = Math.abs(x / w - curX);
+                const mouseLift = Math.max(0, 1 - distMouse * 2.2) * (curY - 0.5) * 58;
+                const y = baseY + Math.sin(x * rb.freq + phase * rb.speed) * rb.amp + Math.cos(x * 0.0022 - phase) * 14 + mouseLift;
+                ctx.lineTo(x, y);
             }
+            ctx.lineTo(w, h);
+            ctx.closePath();
+            ctx.fillStyle = rb.color;
+            ctx.fill();
         }
         waveRafId = requestAnimationFrame(drawFrame);
     }
-    if (waveRafId) cancelAnimationFrame(waveRafId);
-    waveRafId = requestAnimationFrame(drawFrame);
+
+    function startHeroWaveIfVisible() {
+        if (!hero.classList.contains('hidden') && !document.hidden) {
+            resizeCanvas();
+            if (!waveRafId) waveRafId = requestAnimationFrame(drawFrame);
+        } else if (waveRafId) {
+            cancelAnimationFrame(waveRafId);
+            waveRafId = 0;
+        }
+    }
+    window.startHeroWaveIfVisible = startHeroWaveIfVisible;
+
+    if (typeof MutationObserver !== 'undefined') {
+        const heroObs = new MutationObserver(startHeroWaveIfVisible);
+        heroObs.observe(hero, { attributes: true, attributeFilter: ['class'] });
+    }
+    document.addEventListener('visibilitychange', startHeroWaveIfVisible);
+    startHeroWaveIfVisible();
 }
 
 // Inisialisasi ShiroHaru Desktop Controller v2.0 saat halaman siap
