@@ -1,6 +1,6 @@
 {
   "name": "shiroharu-agent",
-  "version": "1.2.0",
+  "version": "1.7.1",
   "description": "ShiroHaru Autonomous AI Agent Desktop Application",
   "main": "main.js",
   "author": "Tim Renn ShiroHaru",
@@ -9,20 +9,30 @@
     "start": "electron .",
     "build-icon": "node build/makeIcon.cjs",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder --win nsis"
+    "dist": "node scripts/buildHardened.cjs",
+    "dist:hardened": "node scripts/buildHardened.cjs",
+    "dist:raw": "electron-builder --win nsis"
   },
   "dependencies": {
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "ssh2": "^1.17.0"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
     "electron": "^35.1.5",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "javascript-obfuscator": "^5.11.0"
   },
   "build": {
     "appId": "com.shiroharu.agent",
     "productName": "ShiroHaru",
     "copyright": "Copyright (c) 2026 Tim Renn ShiroHaru",
+    "asar": true,
+    "publish": {
+      "provider": "github",
+      "owner": "Renn-devBI",
+      "repo": "ShiroHaru-Agent"
+    },
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -49,6 +59,10 @@
       {
         "from": "../profile",
         "to": "profile"
+      },
+      {
+        "from": "bin",
+        "to": "bin"
       }
     ],
     "win": {

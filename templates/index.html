@@ -9,11 +9,47 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=6.0.0">
+    <link rel="stylesheet" href="/static/style.css?v=11.0.0">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
-    <script src="/static/theme.js?v=6.0.0"></script>
+    <script src="/static/theme.js?v=11.0.0"></script>
+
+    <style id="shiro-commercial-styles">
+        .sh-plan-header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+        .sh-plan-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 11px; border-radius:999px; font-size:11.5px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; }
+        .sh-plan-badge.is-owner { background:rgba(168,85,247,0.2); color:#d8b4fe; border:1px solid rgba(168,85,247,0.45); }
+        .sh-plan-badge.is-paid { background:rgba(34,197,94,0.18); color:#86efac; border:1px solid rgba(34,197,94,0.4); }
+        .sh-plan-badge.is-free { background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.3); }
+        .sh-plan-badge.is-banned { background:rgba(239,68,68,0.22); color:#fca5a5; border:1px solid rgba(239,68,68,0.55); }
+        .sh-sync-bar { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--text-secondary, #9aa4b2); }
+        .sh-model-access-list { display:flex; flex-direction:column; gap:8px; margin:10px 0 12px; }
+        .sh-model-access-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle, rgba(255,255,255,0.08)); }
+        .sh-model-access-name { font-size:13.5px; font-weight:600; display:flex; align-items:center; gap:8px; }
+        .sh-model-access-meta { font-size:12px; color:var(--text-secondary, #9aa4b2); text-align:right; }
+        .sh-status-active { color:#86efac; font-weight:600; }
+        .sh-status-warn { color:#fbbf24; font-weight:600; }
+        .sh-status-locked { color:#f87171; font-weight:600; }
+        .sh-subscribe-box { padding:10px 12px; border-radius:10px; background:rgba(79,124,255,0.08); border:1px solid rgba(79,124,255,0.22); font-size:12.5px; color:var(--text-secondary, #cbd5e1); line-height:1.5; }
+        .sh-offline-banner { display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.4); color:#fcd34d; font-size:12px; margin-bottom:10px; }
+        .sh-ban-banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 14px; border-radius:10px; background:rgba(239,68,68,0.16); border:1px solid rgba(239,68,68,0.5); color:#fecaca; font-size:12.5px; margin:0 0 10px; }
+        .sh-route-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:6px; font-size:10.5px; font-weight:600; margin-left:6px; }
+        .sh-route-badge.is-server { background:rgba(59,130,246,0.2); color:#93c5fd; }
+        .sh-route-badge.is-byok { background:rgba(34,197,94,0.18); color:#86efac; }
+        .sh-route-badge.is-locked { background:rgba(245,158,11,0.18); color:#fcd34d; }
+        .sh-route-badge.is-ban-lock { background:rgba(239,68,68,0.24); color:#fca5a5; border:1px solid rgba(239,68,68,0.45); }
+        .ag-mm-item.is-locked-model { opacity:0.82; }
+        .sh-tos-modal-card { max-width:480px; width:92%; background:var(--bg-elevated, #181b23); border:1px solid rgba(239,68,68,0.55); border-radius:16px; padding:24px; box-shadow:0 22px 60px rgba(0,0,0,0.65); color:var(--text-primary, #f1f5f9); }
+        .sh-tos-header { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+        .sh-tos-icon { width:38px; height:38px; border-radius:10px; background:rgba(239,68,68,0.2); color:#f87171; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:800; flex-shrink:0; }
+        .sh-tos-reason { padding:12px 14px; border-radius:10px; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); font-size:13.5px; line-height:1.55; margin:12px 0 16px; color:#fee2e2; white-space:pre-wrap; word-break:break-word; }
+        .sh-lock-modal-card { max-width:440px; width:92%; background:var(--bg-elevated, #181b23); border:1px solid var(--border-subtle, rgba(255,255,255,0.14)); border-radius:16px; padding:22px; box-shadow:0 20px 54px rgba(0,0,0,0.6); color:var(--text-primary, #f1f5f9); }
+        .sh-modal-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:16px; flex-wrap:wrap; }
+        .sh-toast-action-btn { margin-left:10px; padding:3px 9px; border-radius:6px; border:1px solid rgba(255,255,255,0.28); background:rgba(255,255,255,0.12); color:#fff; font-size:11.5px; font-weight:600; cursor:pointer; }
+        .sh-toast-action-btn:hover { background:rgba(255,255,255,0.22); }
+        .sh-spin { display:inline-block; animation: shSpin 0.9s linear infinite; }
+        @keyframes shSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    </style>
 </head>
 <body class="desktop-shell">
     <!-- Startup Splash Animation -->
@@ -39,6 +75,7 @@
                         <button type="button" class="dt-menu-item" onclick="openSettings('general'); closeTitleMenus()"><i class="ph ph-gear"></i><span data-i18n="settings">Settings</span></button>
                         <button type="button" class="dt-menu-item" onclick="openSettings('account'); closeTitleMenus()"><i class="ph ph-gauge"></i><span data-i18n="menu_quota">Usage Quota &amp; Account</span></button>
                         <button type="button" class="dt-menu-item" onclick="openSettings('automations'); closeTitleMenus()"><i class="ph ph-clock-clockwise"></i><span data-i18n="automations_title">Automations</span></button>
+                        <button type="button" class="dt-menu-item" onclick="manualCheckForUpdates(); closeTitleMenus()"><i class="ph ph-arrows-clockwise"></i><span>Check for Updates</span></button>
                         <div class="dt-menu-sep"></div>
                         <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowClose?.(); closeTitleMenus()"><i class="ph ph-sign-out"></i><span data-i18n="menu_quit">Quit ShiroHaru</span></button>
                     </div>
@@ -66,7 +103,7 @@
                         <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowZoom?.('out'); closeTitleMenus()"><i class="ph ph-magnifying-glass-minus"></i><span data-i18n="menu_zoom_out">Zoom Out</span></button>
                         <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowZoom?.('reset'); closeTitleMenus()"><i class="ph ph-arrows-in"></i><span data-i18n="menu_zoom_reset">Reset Zoom</span></button>
                         <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowFullscreen?.(); closeTitleMenus()"><i class="ph ph-corners-out"></i><span data-i18n="fullscreen">Toggle Fullscreen</span></button>
-                        <button type="button" class="dt-menu-item" onclick="window.shiroDesktop?.windowDevTools?.(); closeTitleMenus()"><i class="ph ph-code"></i><span>Toggle Developer Tools</span></button>
+                        <button type="button" class="dt-menu-item" onclick="openSystemDiagnosticsModal(); closeTitleMenus()"><i class="ph ph-pulse"></i><span>System Diagnostics</span></button>
                     </div>
                 </div>
                 <div class="dt-menu-wrap">
@@ -81,6 +118,10 @@
                     </div>
                 </div>
             </nav>
+            <button type="button" id="dt-update-pill" class="dt-update-pill hidden" onclick="handleUpdatePillClick()" title="Update tersedia">
+                <i class="ph ph-arrow-circle-up" id="dt-update-pill-icon"></i>
+                <span id="dt-update-pill-label">Restart to Update</span>
+            </button>
         </div>
         <div class="dt-right">
             <button type="button" class="dt-quick-btn" id="dt-view-toggle-btn" onclick="toggleRightViewPanel()" title="Toggle View Inspector">
@@ -102,36 +143,63 @@
     </header>
 
     <div class="app-layout">
-        <!-- Sidebar riwayat -->
+        <!-- Sidebar riwayat (Antigravity Project-Grouped Tree) -->
         <aside class="chat-sidebar" id="chat-sidebar" aria-label="Navigasi riwayat percakapan">
             <div class="sidebar-header">
                 <button id="sidebar-new-chat-btn" class="btn-sidebar-new-chat" type="button">
                     <i class="ph ph-plus"></i>
-                    <span data-i18n="new_chat">Chat baru</span>
+                    <span data-i18n="new_chat">New Conversation</span>
                 </button>
                 <button id="close-sidebar-btn" class="btn-icon btn-sidebar-toggle" title="Tutup sidebar" data-i18n-title="close_sidebar" aria-label="Tutup sidebar" type="button">
                     <i class="ph ph-sidebar-simple"></i>
                 </button>
             </div>
 
-            <div class="sidebar-section-head sidebar-projects-head">
-                <span data-i18n="projects_label">Projects</span>
-                <button type="button" class="btn-icon-xs" id="sidebar-add-project-btn" onclick="promptAddProject()" title="Add Project Folder">
-                    <i class="ph ph-folder-plus"></i>
+            <div class="sidebar-quick-nav">
+                <button id="sidebar-automations-btn" class="sidebar-quick-link" type="button" onclick="openSettings('automations')">
+                    <i class="ph ph-clock-clockwise"></i>
+                    <span data-i18n="automations_title">Automations</span>
                 </button>
-            </div>
-            <div class="sidebar-projects-list" id="sidebar-projects-list"></div>
-
-            <div class="sidebar-section-head">
-                <span data-i18n="chat_history">Conversations</span>
-                <button type="button" class="btn-icon-xs" id="sidebar-clear-chats-btn" onclick="clearAllSessionsConfirm()" title="Clear all conversations" data-i18n-title="clear_all_chats_tooltip">
-                    <i class="ph ph-trash"></i>
+                <button id="sidebar-customizations-btn" class="sidebar-quick-link" type="button" onclick="openSettings('skills')">
+                    <i class="ph ph-sliders-horizontal"></i>
+                    <span>Customizations</span>
                 </button>
             </div>
 
-            <div class="sidebar-session-list" id="sidebar-session-list">
-                <!-- Sesi percakapan di-render lewat script.js -->
+            <div class="sidebar-nav-scroll" id="sidebar-nav-scroll">
+                <div id="sidebar-pinned-section" class="sidebar-pinned-section hidden">
+                    <div class="sidebar-section-head sidebar-pinned-head">
+                        <span data-i18n="pinned_conversations_label">Pinned Conversations</span>
+                    </div>
+                    <div class="sidebar-pinned-list" id="sidebar-pinned-list"></div>
+                </div>
+
+                <div id="sidebar-standalone-section" class="sidebar-standalone-section">
+                    <div class="sidebar-section-head sidebar-standalone-head">
+                        <span>Conversations</span>
+                        <div style="display:flex;align-items:center;gap:2px;">
+                            <button type="button" class="btn-icon-xs" id="sidebar-new-standalone-btn" onclick="createNewStandaloneConversation()" title="New General Conversation (Non-Project)"><i class="ph ph-plus"></i></button>
+                        </div>
+                    </div>
+                    <div class="sidebar-standalone-list" id="sidebar-standalone-list"></div>
+                </div>
+
+                <div class="sidebar-section-head sidebar-projects-head">
+                    <span data-i18n="projects_label">Projects</span>
+                    <div style="display:flex;align-items:center;gap:2px;">
+                        <button type="button" class="btn-icon-xs" onclick="toggleSidebarTreeFilter()" title="Filter projects &amp; conversations"><i class="ph ph-funnel-simple"></i></button>
+                        <button type="button" class="btn-icon-xs" id="sidebar-add-project-btn" onclick="promptAddProject()" title="Add Project Folder"><i class="ph ph-folder-plus"></i></button>
+                        <button type="button" class="btn-icon-xs" id="sidebar-clear-chats-btn" onclick="clearAllSessionsConfirm()" title="Clear all conversations" data-i18n-title="clear_all_chats_tooltip"><i class="ph ph-trash"></i></button>
+                    </div>
+                </div>
+                <div id="sidebar-tree-filter-wrap" class="sidebar-tree-filter-wrap hidden">
+                    <input type="text" id="sidebar-tree-filter" class="sidebar-tree-filter" placeholder="Filter conversations..." oninput="filterSidebarProjectsTree(this.value)" autocomplete="off">
+                </div>
+
+                <div class="sidebar-projects-tree" id="sidebar-projects-tree"></div>
             </div>
+            <div class="hidden" id="sidebar-projects-list"></div>
+            <div class="hidden" id="sidebar-session-list"></div>
 
             <div class="sidebar-footer">
                 <div class="sidebar-footer-stat hidden" data-feature-flag="showMemoryBase" title="Jumlah fakta yang diingat" data-i18n-title="memory_facts_tooltip">
@@ -149,28 +217,25 @@
                         </span>
                         <span class="sidebar-item-hint" data-i18n="inspector">Inspektur</span>
                     </button>
-                    <button id="sidebar-automations-btn" class="btn-sidebar-footer" type="button" onclick="openSettings('automations')">
-                        <span class="btn-sidebar-footer-left">
-                            <i class="ph ph-clock-clockwise"></i>
-                            <span data-i18n="automations_title">Automations</span>
-                        </span>
-                        <span class="sidebar-item-hint" data-i18n="automations_hint">Jadwal</span>
-                    </button>
                     <button id="sidebar-settings-btn" class="btn-sidebar-footer" type="button">
                         <span class="btn-sidebar-footer-left">
                             <i class="ph ph-gear"></i>
                             <span data-i18n="settings">Settings</span>
                         </span>
-                        <span class="sidebar-item-hint" data-i18n="configuration">Konfigurasi</span>
                     </button>
                 </div>
-                <button type="button" class="sidebar-account-card" id="sidebar-account-card" onclick="openSettings('account')" title="Google Account &amp; Project Sync">
-                    <div class="account-avatar-badge" id="sidebar-account-avatar">G</div>
-                    <div class="account-meta">
-                        <span class="account-name" id="sidebar-account-name" data-i18n="sign_in_google">Sign in with Google</span>
-                        <span class="account-email" id="sidebar-account-email" data-i18n="sync_sessions_projects">Sync sessions &amp; projects</span>
-                    </div>
-                </button>
+                <div class="sidebar-account-wrap">
+                    <button type="button" class="sidebar-account-card" id="sidebar-account-card" onclick="openSettings('account')" title="Google Account &amp; Project Sync">
+                        <div class="account-avatar-badge" id="sidebar-account-avatar">G</div>
+                        <div class="account-meta">
+                            <span class="account-name" id="sidebar-account-name" data-i18n="sign_in_google">Sign in with Google</span>
+                            <span class="account-email" id="sidebar-account-email" data-i18n="sync_sessions_projects">Sync sessions &amp; projects</span>
+                        </div>
+                    </button>
+                    <button type="button" class="btn-google-signout-ui sidebar-google-logout-btn hidden" id="sidebar-google-logout-btn" onclick="logoutGoogleAccount()" data-i18n-title="google_logout_tooltip" title="Keluar Akun Google" aria-label="Keluar Akun Google">
+                        <i class="ph ph-sign-out"></i>
+                    </button>
+                </div>
             </div>
         </aside>
 
@@ -188,10 +253,11 @@
                         <div class="brand-text">
                             <span class="brand-title">ShiroHaru</span>
                             <span class="brand-sep" aria-hidden="true"></span>
-                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Pilih Model &amp; API Key" data-i18n-title="active_model_tooltip">ShiroHaru-Lyra-Agent</button>
-                            <button type="button" class="project-nav-pill" id="active-project-pill" onclick="promptAddProject()" title="Ganti / Tambah Project Aktif">
-                                <i class="ph ph-folder-simple"></i>
-                                <span id="active-project-name">Workspace</span>
+                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Pilih Model &amp; API Key" data-i18n-title="active_model_tooltip">Pilih Model</button>
+                            <button type="button" class="project-nav-pill" id="active-project-pill" onclick="toggleComposerProjectMenu(event, this)" title="Pilih Project / No Project">
+                                <i class="ph ph-desktop" id="active-project-icon"></i>
+                                <span id="active-project-name">No Project</span>
+                                <i class="ph ph-caret-down" style="font-size:11px;opacity:0.7;"></i>
                             </button>
                         </div>
                     </div>
@@ -319,6 +385,24 @@
             </button>
 
             <footer class="input-section">
+                <div id="ag-changed-files-bar" class="ag-changed-files-bar hidden">
+                    <button type="button" class="ag-cf-left" onclick="openRightViewTab('review')" title="Review modified files">
+                        <span id="ag-cf-summary">0 files changed</span>
+                        <span class="ag-cf-add" id="ag-cf-add">+0</span>
+                        <span class="ag-cf-del" id="ag-cf-del">-0</span>
+                        <i class="ph ph-caret-right"></i>
+                    </button>
+                    <div class="ag-btn-row">
+                        <button type="button" class="ag-cf-review-btn" onclick="openRightViewTab('review')">
+                            <i class="ph ph-file-diff"></i>
+                            <span data-i18n="review_btn">Review</span>
+                        </button>
+                        <button type="button" class="btn-icon-xs" onclick="dismissChangedFilesBar()" title="Close preview">
+                            <i class="ph ph-x"></i>
+                        </button>
+                    </div>
+                </div>
+
                 <div id="queued-messages-panel" class="queued-messages-panel hidden" aria-live="polite"></div>
 
                 <div id="document-preview-bar" class="image-preview-bar hidden">
@@ -349,89 +433,98 @@
 
                 <div id="video-preview-bar" class="image-preview-bar multi-attach-strip hidden"></div>
 
+                <div id="sh-chat-ban-banner" class="sh-ban-banner hidden" data-testid="chat-ban-banner">
+                    <div><strong><i class="ph ph-lock-key"></i> Terms of Service ShiroHaru:</strong> <span id="sh-chat-ban-banner-msg">Akun Anda diblokir.</span></div>
+                    <button type="button" class="btn-secondary btn-xs" onclick="openTosBanModal()">Detail</button>
+                </div>
+                <div id="sh-chat-offline-banner" class="sh-offline-banner hidden" data-testid="chat-offline-banner">
+                    <i class="ph ph-wifi-slash"></i>
+                    <span>Koneksi internet Anda terputus — periksa jaringan perangkat Anda untuk menggunakan model online.</span>
+                </div>
                 <div class="input-card" id="composer-input-card">
+                    <div class="composer-env-bar" id="composer-env-bar">
+                        <button type="button" class="composer-env-pill" id="composer-env-pill" onclick="toggleComposerEnvMenu(event, this)" title="Switch Environment: This Computer or SSH VPS">
+                            <i class="ph ph-desktop" id="composer-env-icon"></i>
+                            <span id="composer-env-label">This Computer</span>
+                            <i class="ph ph-caret-down composer-proj-caret"></i>
+                        </button>
+                        <button type="button" class="composer-proj-pill" id="composer-project-pill" onclick="toggleComposerProjectMenu(event, this)" title="Select Project or No Project">
+                            <i class="ph ph-folder-simple-dashed" id="composer-project-icon"></i>
+                            <span id="composer-project-name">No Project</span>
+                            <i class="ph ph-caret-down composer-proj-caret"></i>
+                        </button>
+                    </div>
                     <div id="composer-autocomplete-menu" class="composer-autocomplete-menu hidden" role="listbox"></div>
                     <div id="composer-context-chips" class="composer-context-chips hidden"></div>
                     <textarea
                         id="user-input"
                         class="chat-input"
-                        placeholder="Tulis perintah Agent, ketik @ untuk tag file/project, atau / untuk skills..."
+                        placeholder="Ask anything, @ to mention, / for actions"
                         data-i18n-placeholder="input_placeholder"
                         aria-label="Pesan untuk ShiroHaru"
                         autocomplete="off"
                         rows="1"
                     ></textarea>
                     <div class="composer-bar">
-                        <div class="media-input-buttons">
-                            <button id="upload-doc-btn" class="btn-media btn-media-labeled" title="Lampirkan berkas" data-i18n-title="attach_file_tooltip" aria-label="Lampirkan dokumen" type="button">
-                                <i class="ph ph-paperclip"></i>
-                                <span class="media-btn-label" data-i18n="files_btn">Files</span>
-                            </button>
-                            <input type="file" id="doc-file-input" multiple class="hidden">
-                            <button id="upload-image-btn" class="btn-media btn-media-labeled" title="Lampirkan gambar" data-i18n-title="attach_img_tooltip" aria-label="Lampirkan gambar" type="button">
-                                <i class="ph ph-image"></i>
-                                <span class="media-btn-label" data-i18n="images_btn">Images</span>
-                            </button>
-                            <button id="open-camera-btn" class="btn-media btn-media-labeled hidden" data-feature-flag="showCameraButton" title="Ambil foto dengan kamera" data-i18n-title="open_cam_tooltip" aria-label="Buka kamera" type="button">
-                                <i class="ph ph-camera"></i>
-                                <span class="media-btn-label" data-i18n="camera_btn">Camera</span>
-                            </button>
-                            <input type="file" id="image-file-input" accept="image/*" multiple class="hidden">
-                            <button type="button" id="composer-at-trigger" class="btn-media btn-media-labeled" onclick="insertTriggerChar('@')" title="Tag file atau folder project (@)" aria-label="Tag file">
-                                <i class="ph ph-at"></i>
-                            </button>
-                            <button type="button" id="composer-slash-trigger" class="btn-media btn-media-labeled" onclick="insertTriggerChar('/')" title="Panggil Skill Global Agent (/)" aria-label="Skills">
-                                <i class="ph ph-terminal"></i>
-                            </button>
-                        </div>
-                        <div class="input-actions">
-                            <button type="button" id="composer-security-pill" class="security-mode-pill" onclick="toggleQuickSecurityMode()" title="Mode Keamanan Agent: Default (Konfirmasi) atau Turbo (Otonom)">
-                                <i class="ph ph-shield-check" id="composer-security-icon"></i>
-                                <span id="composer-security-label">Default</span>
-                            </button>
+                        <div class="composer-left-controls">
+                            <div class="composer-plus-wrap" id="composer-plus-wrap">
+                                <button type="button" id="composer-plus-btn" class="composer-plus-btn" onclick="toggleComposerPlusMenu()" title="Add attachments, @mention, /skills, or Browser" aria-haspopup="true" aria-expanded="false">
+                                    <i class="ph ph-plus"></i>
+                                </button>
+                                <div id="composer-plus-menu" class="composer-plus-menu hidden" role="menu">
+                                    <button id="upload-doc-btn" class="composer-plus-item" type="button" role="menuitem">
+                                        <i class="ph ph-paperclip"></i>
+                                        <span data-i18n="attach_file_tooltip">Attach File</span>
+                                    </button>
+                                    <button id="upload-image-btn" class="composer-plus-item" type="button" role="menuitem">
+                                        <i class="ph ph-image"></i>
+                                        <span data-i18n="attach_img_tooltip">Attach Image</span>
+                                    </button>
+                                    <button type="button" id="composer-at-trigger" class="composer-plus-item" onclick="insertTriggerChar('@'); closeComposerPlusMenu();" role="menuitem">
+                                        <i class="ph ph-at"></i>
+                                        <span data-i18n="mention_file_menu">Mention File (@)</span>
+                                    </button>
+                                    <button type="button" id="composer-slash-trigger" class="composer-plus-item" onclick="insertTriggerChar('/'); closeComposerPlusMenu();" role="menuitem">
+                                        <i class="ph ph-terminal"></i>
+                                        <span data-i18n="skills_menu_item">Agent Skills (/)</span>
+                                    </button>
+                                    <button type="button" class="composer-plus-item" onclick="openRightViewTab('browser'); closeComposerPlusMenu();" role="menuitem">
+                                        <i class="ph ph-globe"></i>
+                                        <span data-i18n="open_browser_menu">Open Browser</span>
+                                    </button>
+                                    <button id="open-camera-btn" class="composer-plus-item hidden" data-feature-flag="showCameraButton" type="button" role="menuitem">
+                                        <i class="ph ph-camera"></i>
+                                        <span data-i18n="camera_btn">Camera</span>
+                                    </button>
+                                </div>
+                                <input type="file" id="doc-file-input" multiple class="hidden">
+                                <input type="file" id="image-file-input" accept="image/*" multiple class="hidden">
+                            </div>
+
                             <!-- Antigravity Model Picker & View Usage Popover -->
                             <div id="ag-model-picker" class="ag-model-picker">
                                 <button type="button" id="ag-model-picker-btn" class="ag-model-picker-btn" onclick="toggleAgModelMenu()" aria-haspopup="true" aria-expanded="false">
-                                    <span id="ag-model-picker-label">ShiroHaru-Lyra-Agent</span>
+                                    <span id="ag-model-picker-label">Pilih Model</span>
                                     <i class="ph ph-caret-down"></i>
                                 </button>
-                                <div id="ag-model-menu" class="ag-model-menu hidden" role="menu">
+                                <div id="ag-model-menu" class="ag-model-menu hidden" role="menu" data-testid="model-dropdown">
                                     <div class="ag-mm-header">Model</div>
-                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-2.5-flash-lite" data-auto="true" onclick="selectComposerModel('google_studio', 'gemini-2.5-flash-lite', true)">
-                                        <span class="ag-mm-name">Gemini Auto <span class="ag-mm-badge">Free / High-Quota</span></span>
-                                        <i class="ph ph-check ag-mm-check"></i>
-                                    </button>
-                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-2.5-flash" onclick="selectComposerModel('google_studio', 'gemini-2.5-flash')">
-                                        <span class="ag-mm-name">Gemini 2.5 Flash</span>
-                                        <i class="ph ph-check ag-mm-check"></i>
-                                    </button>
-                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-3.8-flash" onclick="selectComposerModel('google_studio', 'gemini-3.8-flash')">
-                                        <span class="ag-mm-name">Gemini 3.8 Flash <span class="ag-mm-badge">New</span></span>
-                                        <i class="ph ph-check ag-mm-check"></i>
-                                    </button>
-                                    <button type="button" class="ag-mm-item" data-provider="google_studio" data-model="gemini-2.5-pro" onclick="selectComposerModel('google_studio', 'gemini-2.5-pro')">
-                                        <span class="ag-mm-name">Gemini 2.5 Pro</span>
-                                        <i class="ph ph-check ag-mm-check"></i>
-                                    </button>
-                                    <button type="button" class="ag-mm-item" data-provider="shiroharu_key" data-model="ShiroHaru-Lyra-Agent" onclick="selectComposerModel('shiroharu_key', 'ShiroHaru-Lyra-Agent')">
-                                        <span class="ag-mm-name">ShiroHaru-Lyra-Agent</span>
-                                        <i class="ph ph-check ag-mm-check"></i>
-                                    </button>
-                                    <button type="button" class="ag-mm-item" data-provider="sandbase" data-model="sandbase-pro" onclick="selectComposerModel('sandbase', 'sandbase-pro')">
-                                        <span class="ag-mm-name">Sandbase AI</span>
-                                        <i class="ph ph-check ag-mm-check"></i>
-                                    </button>
+                                    <div id="ag-model-offline-note" class="sh-offline-banner hidden" style="margin:6px 8px;">
+                                        <i class="ph ph-wifi-slash"></i>
+                                        <span>Koneksi internet terputus — periksa jaringan Anda untuk model online.</span>
+                                    </div>
+                                    <div id="ag-model-menu-items"></div>
                                     <div class="ag-mm-sep"></div>
-                                    <button type="button" class="ag-mm-item ag-mm-usage-trigger" id="ag-view-usage-btn" onmouseenter="toggleAgUsagePopover(true)" onclick="toggleAgUsagePopover()">
+                                    <button type="button" class="ag-mm-item ag-mm-usage-trigger" id="ag-view-usage-btn" onclick="toggleAgUsagePopover(undefined, true)">
                                         <span class="ag-mm-name"><i class="ph ph-gauge"></i> <span data-i18n="view_usage_btn">View Usage</span></span>
                                         <i class="ph ph-caret-right"></i>
                                     </button>
                                     <div class="ag-mm-footer">
-                                        <span class="ag-mm-plan" id="ag-mm-plan-label">ShiroHaru Standard</span>
+                                        <span class="ag-mm-plan" id="ag-mm-plan-label">FREE</span>
                                         <button type="button" class="btn-secondary btn-xs" onclick="openSettings('model'); closeAgModelMenu()" data-i18n="configure_keys_btn">API Keys</button>
                                     </div>
                                 </div>
-                                <!-- Antigravity Usage Popover -->
+                                <!-- Antigravity Usage Popover (Opens Rightward of Model Menu) -->
                                 <div id="ag-usage-popover" class="ag-usage-popover hidden">
                                     <div class="ag-mm-header" data-i18n="usage_popover_title">Usage</div>
                                     <div class="ag-up-group-title">Gemini &amp; Agent Models</div>
@@ -465,42 +558,12 @@
                                     </div>
                                 </div>
                             </div>
-                            <div id="lyra-tier-picker" class="lyra-tier-picker hidden">
-                                <button
-                                    type="button"
-                                    id="lyra-tier-btn"
-                                    class="lyra-tier-btn"
-                                    aria-haspopup="listbox"
-                                    aria-expanded="false"
-                                    aria-label="Pilih mode kapasitas konteks ShiroHaru-Lyra-Agent"
-                                    title="Pilih mode kapasitas konteks"
-                                >
-                                    <span class="lyra-tier-label" id="lyra-tier-current-label">ShiroHaru-Lyra High</span>
-                                    <i class="ph ph-caret-up lyra-tier-caret" aria-hidden="true"></i>
-                                </button>
-                                <div id="lyra-tier-menu" class="lyra-tier-menu hidden" role="listbox" aria-label="Mode ShiroHaru-Lyra-Agent">
-                                    <button type="button" class="lyra-tier-option" data-tier="low" role="option" aria-selected="false">
-                                        <span class="lyra-opt-label">ShiroHaru-Lyra Low</span>
-                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
-                                    </button>
-                                    <button type="button" class="lyra-tier-option" data-tier="medium" role="option" aria-selected="false">
-                                        <span class="lyra-opt-label">ShiroHaru-Lyra Medium</span>
-                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
-                                    </button>
-                                    <button type="button" class="lyra-tier-option active" data-tier="high" role="option" aria-selected="true">
-                                        <span class="lyra-opt-label">ShiroHaru-Lyra High</span>
-                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
-                                    </button>
-                                    <button type="button" class="lyra-tier-option" data-tier="extra_high" role="option" aria-selected="false">
-                                        <span class="lyra-opt-label">ShiroHaru-Lyra Extra High</span>
-                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
-                                    </button>
-                                    <button type="button" class="lyra-tier-option" data-tier="ultra_high" role="option" aria-selected="false">
-                                        <span class="lyra-opt-label">ShiroHaru-Lyra Ultra High</span>
-                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
-                                    </button>
-                                </div>
-                            </div>
+                        </div>
+                        <div class="input-actions">
+                            <button type="button" id="composer-security-pill" class="security-mode-pill" onclick="toggleQuickSecurityMode()" title="Mode Keamanan Agent: Default (Konfirmasi) atau Turbo (Otonom)">
+                                <i class="ph ph-shield-check" id="composer-security-icon"></i>
+                                <span id="composer-security-label">Default</span>
+                            </button>
                             <button id="send-btn" class="btn-send" title="Kirim pesan (Enter)" data-i18n-title="send_msg_tooltip" aria-label="Kirim pesan" type="button">
                                 <i class="ph ph-arrow-up"></i>
                             </button>
@@ -549,32 +612,135 @@
             </aside>
         </div>
 
-        <!-- Right-Side Antigravity View Inspector (Explorer / Preview / Terminal) -->
+        <!-- Right-Side Antigravity View Inspector (Hub / Explorer / Preview / Review / Browser / Terminal) -->
+        <div class="right-panel-resizer hidden" id="right-panel-resizer" title="Drag to resize panel (double-click to reset)"></div>
         <aside id="right-view-panel" class="right-view-panel hidden" aria-label="Workspace Inspector">
             <div class="rvp-header">
                 <div class="rvp-tabs" role="tablist">
+                    <button type="button" class="rvp-tab" data-rvp-tab="hub" onclick="openRightViewTab('hub')"><i class="ph ph-compass"></i> <span>Hub</span></button>
                     <button type="button" class="rvp-tab active" data-rvp-tab="explorer" onclick="openRightViewTab('explorer')"><i class="ph ph-files"></i> <span data-i18n="view_explorer">Explorer</span></button>
                     <button type="button" class="rvp-tab" data-rvp-tab="preview" onclick="openRightViewTab('preview')"><i class="ph ph-file-code"></i> <span data-i18n="view_preview">Preview</span></button>
+                    <button type="button" class="rvp-tab" data-rvp-tab="review" onclick="openRightViewTab('review')"><i class="ph ph-file-diff"></i> <span data-i18n="review_btn">Review</span></button>
+                    <button type="button" class="rvp-tab" data-rvp-tab="browser" onclick="openRightViewTab('browser')"><i class="ph ph-globe"></i> <span>Browser</span></button>
                     <button type="button" class="rvp-tab" data-rvp-tab="terminal" onclick="openRightViewTab('terminal')"><i class="ph ph-terminal-window"></i> <span data-i18n="view_terminal">Terminal</span></button>
                 </div>
-                <button type="button" class="btn-icon-xs" onclick="toggleRightViewPanel(false)" title="Close Panel">
-                    <i class="ph ph-x"></i>
-                </button>
+                <div class="rvp-toolbar-actions">
+                    <button type="button" class="btn-icon-xs" id="rvp-expand-btn" onclick="toggleRightPanelExpand()" title="Maximize / Restore Panel Width">
+                        <i class="ph ph-arrows-out-simple" id="rvp-expand-icon"></i>
+                    </button>
+                    <button type="button" class="btn-icon-xs" onclick="toggleRightViewPanel(false)" title="Close Panel">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
             </div>
             <div class="rvp-body">
+                <!-- Hub, /brain Artifacts & Background Tasks Launcher -->
+                <div id="rvp-pane-hub" class="rvp-pane">
+                    <div class="rvp-hub-search-wrap">
+                        <i class="ph ph-magnifying-glass"></i>
+                        <input type="text" id="rvp-hub-input" class="rvp-hub-input" placeholder="Search or enter a URL..." onkeydown="if(event.key==='Enter'){event.preventDefault();handleRvpHubEnter();}" oninput="filterRvpHubTasks(this.value)" autocomplete="off">
+                    </div>
+                    <div class="rvp-hub-actions">
+                        <button type="button" class="rvp-hub-item" onclick="openRightViewTab('review')"><i class="ph ph-file-diff"></i><span>Review Changes</span></button>
+                        <button type="button" class="rvp-hub-item" onclick="openRightViewTab('explorer')"><i class="ph ph-file-text"></i><span>Open File / Folder</span></button>
+                        <button type="button" class="rvp-hub-item" onclick="openRightViewTab('terminal')"><i class="ph ph-terminal"></i><span>Terminal</span></button>
+                        <button type="button" class="rvp-hub-item" onclick="openRightViewTab('browser')"><i class="ph ph-globe"></i><span>Browser (Chrome)</span></button>
+                    </div>
+                    <div class="rvp-hub-section-hdr">
+                        <span>Artifacts (/brain)</span>
+                        <span class="ag-mm-badge" id="rvp-brain-count">0</span>
+                    </div>
+                    <div id="rvp-brain-artifacts-list" class="rvp-brain-artifacts-list"></div>
+                    <div class="rvp-hub-section-hdr">
+                        <span>Background Tasks</span>
+                        <span class="ag-mm-badge" id="rvp-bg-count">0</span>
+                    </div>
+                    <div id="rvp-bg-tasks-list" class="rvp-bg-tasks-list"></div>
+                </div>
+
+                <!-- Explorer -->
                 <div id="rvp-pane-explorer" class="rvp-pane active">
                     <div class="rvp-toolbar">
-                        <span id="rvp-ws-path" class="rvp-ws-path">Workspace</span>
-                        <button type="button" class="btn-icon-xs" onclick="refreshWorkspaceTree()" title="Refresh"><i class="ph ph-arrows-clockwise"></i></button>
+                        <span id="rvp-ws-path" class="rvp-ws-path" title="Active Workspace Directory">Workspace</span>
+                        <div class="rvp-toolbar-actions">
+                            <button type="button" class="btn-icon-xs" onclick="copyCurrentPreviewPath(true)" title="Copy Directory Path"><i class="ph ph-copy"></i></button>
+                            <button type="button" class="btn-icon-xs" onclick="revealWorkspaceDir()" title="Reveal in Windows Explorer"><i class="ph ph-folder-open"></i></button>
+                            <button type="button" class="btn-icon-xs" onclick="refreshWorkspaceTree()" title="Refresh"><i class="ph ph-arrows-clockwise"></i></button>
+                        </div>
                     </div>
                     <div id="rvp-tree-list" class="rvp-tree-list"></div>
                 </div>
+
+                <!-- Universal Preview (Code / Markdown / HTML / Image / Video / Audio / PDF / DOCX / Folder) -->
                 <div id="rvp-pane-preview" class="rvp-pane">
                     <div class="rvp-toolbar">
-                        <span id="rvp-preview-filename" class="rvp-ws-path">Select a file from Explorer</span>
+                        <span id="rvp-preview-filename" class="rvp-ws-path">Select a file or folder</span>
+                        <div class="rvp-toolbar-actions">
+                            <button type="button" class="btn-secondary btn-xs hidden" id="rvp-preview-mode-btn" onclick="togglePreviewRichRaw()">Rendered</button>
+                            <button type="button" class="btn-icon-xs" onclick="copyCurrentPreviewPath(false)" title="Copy Full Path"><i class="ph ph-copy"></i></button>
+                            <button type="button" class="btn-icon-xs" onclick="revealCurrentPreviewPath()" title="Reveal in Explorer"><i class="ph ph-folder-open"></i></button>
+                            <button type="button" class="btn-icon-xs" onclick="openCurrentPreviewExternal()" title="Open Externally"><i class="ph ph-arrow-square-out"></i></button>
+                        </div>
                     </div>
-                    <pre class="rvp-code-view"><code id="rvp-preview-code"></code></pre>
+                    <div id="rvp-preview-rich" class="rvp-preview-rich hidden"></div>
+                    <pre id="rvp-preview-code-wrap" class="rvp-code-view"><code id="rvp-preview-code"></code></pre>
                 </div>
+
+                <!-- Diff Review -->
+                <div id="rvp-pane-review" class="rvp-pane">
+                    <div class="rvp-toolbar">
+                        <span id="rvp-review-summary" class="rvp-ws-path">No changed files in this session</span>
+                        <button type="button" class="btn-icon-xs" onclick="refreshChangedFilesReview()" title="Refresh"><i class="ph ph-arrows-clockwise"></i></button>
+                    </div>
+                    <div id="rvp-review-files" class="rvp-review-files"></div>
+                    <div class="review-split-resizer" id="review-split-resizer" title="Drag to resize diff split"></div>
+                    <div id="rvp-review-diff" class="rvp-review-diff"></div>
+                </div>
+
+                <!-- Live Embedded Chrome Browser (Multi-Tab Antigravity Style) -->
+                <div id="rvp-pane-browser" class="rvp-pane">
+                    <div id="rvp-browser-tabs-bar" class="rvp-browser-tabs-bar">
+                        <div id="rvp-browser-tabs-list" class="rvp-browser-tabs-list" role="tablist" aria-label="Browser Tabs"></div>
+                        <button type="button" id="rvp-browser-add-tab-btn" class="rvp-browser-add-tab-btn" onclick="createBrowserTab()" title="New Browser Tab (+)" aria-label="New Browser Tab">
+                            <i class="ph ph-plus"></i>
+                        </button>
+                    </div>
+                    <div class="rvp-browser-bar">
+                        <button type="button" class="btn-icon-xs" onclick="browserNavAction('back')" title="Back"><i class="ph ph-arrow-left"></i></button>
+                        <button type="button" class="btn-icon-xs" onclick="browserNavAction('forward')" title="Forward"><i class="ph ph-arrow-right"></i></button>
+                        <button type="button" class="btn-icon-xs" onclick="browserNavAction('reload')" title="Reload"><i class="ph ph-arrows-clockwise"></i></button>
+                        <select id="rvp-browser-target" class="rvp-browser-target-select" onchange="onBrowserPanelTargetChange(this.value)" title="Select Browser Target">
+                            <option value="embedded">Built-in Browser</option>
+                        </select>
+                        <input type="text" id="rvp-browser-url" class="rvp-browser-url" placeholder="https://google.com" onkeydown="if(event.key==='Enter'){event.preventDefault();navigateEmbeddedBrowser(this.value);}">
+                        <button type="button" class="btn-secondary btn-xs" onclick="navigateEmbeddedBrowser(document.getElementById('rvp-browser-url').value)">Go</button>
+                        <button type="button" class="btn-icon-xs" onclick="openBrowserExternal()" title="Open in External Chrome"><i class="ph ph-arrow-square-out"></i></button>
+                    </div>
+                    <div id="rvp-browser-agent-pill" class="rvp-browser-agent-pill hidden">
+                        <i class="ph ph-robot"></i>
+                        <span id="rvp-browser-agent-status">Browser Agent controlling page...</span>
+                    </div>
+                    <div id="rvp-browser-cdp-badge" class="rvp-browser-agent-pill hidden" style="background:rgba(34,197,94,0.14);border-color:rgba(34,197,94,0.35);color:#86efac;">
+                        <i class="ph ph-globe"></i>
+                        <span id="rvp-browser-cdp-text">Agent controlling System Browser</span>
+                        <button type="button" class="btn-secondary btn-xs" style="margin-left:auto;" onclick="stopActiveCdpBrowser()">Stop</button>
+                    </div>
+                    <div id="rvp-webview-stage" class="rvp-webview-stage">
+                        <webview id="ag-chrome-webview" class="ag-chrome-webview" src="https://www.google.com" partition="persist:shiroharu-browser"></webview>
+                        <div id="shiro-cursor-overlay" class="shiro-cursor-overlay" aria-hidden="true">
+                            <div id="shiro-cursor-target-box" class="shiro-cursor-target-box"></div>
+                            <div id="shiro-cursor-ripple" class="shiro-cursor-ripple"></div>
+                            <div id="shiro-virtual-cursor" class="shiro-virtual-cursor">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                                    <path d="M4 3L11.2 20.4L13.7 13.7L20.4 11.2L4 3Z" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+                                </svg>
+                                <span id="shiro-virtual-cursor-label" class="shiro-virtual-cursor-label">Shiro</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Terminal -->
                 <div id="rvp-pane-terminal" class="rvp-pane">
                     <div id="rvp-term-log" class="rvp-term-log"></div>
                     <div class="rvp-term-input-row">
@@ -654,26 +820,26 @@
                 </div>
 
                 <div class="ag-settings-nav-scroll" id="settings-modal-tabs" role="tablist" aria-label="Settings Navigation">
-                    <div class="ag-settings-group-label">Settings</div>
+                    <div class="ag-settings-group-label" data-i18n="settings_nav_group">Pengaturan</div>
                     <button class="tab-btn active" data-tab="general" type="button">
                         <i class="ph ph-sliders"></i>
-                        <span>General</span>
+                        <span data-i18n="tab_general">Umum</span>
                     </button>
                     <button class="tab-btn" data-tab="application" type="button">
                         <i class="ph ph-app-window"></i>
-                        <span>Application</span>
+                        <span data-i18n="tab_application">Aplikasi</span>
                     </button>
                     <button class="tab-btn" data-tab="theme" type="button">
                         <i class="ph ph-palette"></i>
-                        <span>Appearance</span>
+                        <span data-i18n="tab_appearance">Tampilan</span>
                     </button>
                     <button class="tab-btn" data-tab="model" type="button">
                         <i class="ph ph-cpu"></i>
-                        <span>Models &amp; API Keys</span>
+                        <span data-i18n="tab_models">Model &amp; Kunci API</span>
                     </button>
                     <button class="tab-btn" data-tab="skills" type="button">
                         <i class="ph ph-terminal"></i>
-                        <span>Skills &amp; Rules</span>
+                        <span data-i18n="tab_skills">Skills &amp; Aturan</span>
                     </button>
                     <button class="tab-btn" data-tab="automations" type="button">
                         <i class="ph ph-clock-clockwise"></i>
@@ -681,15 +847,23 @@
                     </button>
                     <button class="tab-btn" data-tab="account" type="button">
                         <i class="ph ph-user-circle"></i>
-                        <span>Account &amp; Sync</span>
+                        <span data-i18n="tab_account">Akun &amp; Sinkronisasi</span>
+                    </button>
+                    <button class="tab-btn" data-tab="storage" type="button">
+                        <i class="ph ph-hard-drives"></i>
+                        <span data-i18n="tab_storage">Penyimpanan</span>
+                    </button>
+                    <button class="tab-btn" data-tab="browsers" type="button">
+                        <i class="ph ph-browsers"></i>
+                        <span data-i18n="tab_browsers">Browser</span>
                     </button>
                     <button class="tab-btn hidden" data-feature-flag="showLegacyBotEndpoints" data-tab="api" type="button">
                         <i class="ph ph-plugs"></i>
-                        <span>Server Endpoints</span>
+                        <span data-i18n="tab_endpoints">Endpoint Server</span>
                     </button>
 
                     <div class="ag-settings-group-label ag-settings-projects-hdr">
-                        <span>Projects</span>
+                        <span data-i18n="settings_projects_group">Proyek</span>
                         <button type="button" class="btn-icon-xs" onclick="promptAddProject()" title="Add Project Folder">
                             <i class="ph ph-plus"></i>
                         </button>
@@ -705,6 +879,8 @@
                     </div>
                 </div>
             </aside>
+
+            <div class="settings-nav-resizer" id="settings-nav-resizer" title="Drag to resize settings sidebar"></div>
 
             <div class="ag-settings-main">
                 <div class="ag-settings-main-header">
@@ -898,6 +1074,48 @@
                             </div>
                         </div>
 
+                        <div class="ag-section-block" data-search-terms="gemini mcp web brain cloudflare connector bridge port random">
+                            <div class="ag-section-head-row">
+                                <div>
+                                    <div class="ag-section-title" data-i18n="mcp_sec_title">Gemini MCP (Otak Web &amp; Engine Lokal)</div>
+                                    <div class="ag-section-sub" data-i18n="mcp_sec_sub">Hubungkan Gemini Web sebagai otak AI melalui server MCP bawaan ShiroHaru (port acak otomatis &amp; tunnel Cloudflare bawaan), sementara chat dan eksekusi tool tetap berjalan di ShiroHaru.</div>
+                                </div>
+                                <span class="badge-active" id="app-mcp-status-badge" style="opacity:0.7;">Nonaktif</span>
+                            </div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title" data-i18n="mcp_toggle_title">Aktifkan Gemini MCP (Mode Default Otomatis)</div>
+                                        <div class="ag-row-desc" data-i18n="mcp_toggle_desc">Nonaktif sebelum Anda nyalakan. Saat aktif, ShiroHaru menjalankan server MCP di port acak lokal, membuka tunnel Cloudflare bawaan, memunculkan model Gemini MCP tepat di bawah Gemini Auto, dan menampilkan status koneksi di menu Akun. Salin Link MCP lalu tempelkan ke Gemini Web sebagai konektor otak AI.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="pref-gemini-mcp-enabled" onchange="toggleGeminiMcpFeature(this.checked)">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div id="app-mcp-panel" class="app-mcp-panel hidden">
+                                    <div class="gb-status-row">
+                                        <span class="gb-status-chip" id="app-mcp-port-chip"><i class="ph ph-plugs"></i> <span data-i18n="mcp_port_lbl">Port Lokal (Acak):</span> <strong id="app-mcp-port-val">-</strong></span>
+                                        <span class="gb-status-chip" id="app-mcp-tunnel-chip"><i class="ph ph-cloud"></i> <span data-i18n="mcp_tunnel_lbl">Tunnel:</span> <strong id="app-mcp-tunnel-val">Menyiapkan...</strong></span>
+                                        <span class="gb-status-chip"><i class="ph ph-key"></i> <span data-i18n="mcp_pin_lbl">PIN OAuth:</span> <strong id="app-mcp-pin-val">-</strong></span>
+                                    </div>
+                                    <div class="form-field" style="margin:0;">
+                                        <label for="app-mcp-url-input" style="font-size:12px;margin-bottom:6px;display:block;" data-i18n="mcp_link_label">Link MCP Siap Tempel ke Gemini Web (Konektor / MCP Kustom)</label>
+                                        <div class="app-mcp-url-row">
+                                            <input type="text" id="app-mcp-url-input" class="app-mcp-url-input" readonly data-i18n-placeholder="mcp_link_placeholder" placeholder="Sedang membuat link tunnel MCP publik...">
+                                            <button type="button" class="btn-primary btn-sm" onclick="copyGeminiMcpUrl()"><i class="ph ph-copy"></i> <span data-i18n="mcp_copy_link">Salin Link</span></button>
+                                            <button type="button" class="btn-secondary btn-sm" onclick="copyGeminiMcpPin()"><i class="ph ph-key"></i> <span data-i18n="mcp_copy_pin">Salin PIN</span></button>
+                                        </div>
+                                    </div>
+                                    <div class="ag-btn-row">
+                                        <button type="button" class="btn-secondary btn-sm" onclick="openGeminiWebSession()"><i class="ph ph-arrow-square-out"></i> <span data-i18n="mcp_open_gemini">Buka Gemini Web</span></button>
+                                        <button type="button" class="btn-secondary btn-sm" onclick="restartGeminiMcpTunnel()"><i class="ph ph-arrows-clockwise"></i> <span data-i18n="mcp_regen_tunnel">Buat Ulang Tunnel</span></button>
+                                        <button type="button" class="btn-primary btn-sm" onclick="selectComposerModel('gemini_mcp', 'Gemini MCP'); closeSettings();"><i class="ph ph-sparkle"></i> <span data-i18n="mcp_use_model">Pakai Model Gemini MCP</span></button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="ag-section-block" data-search-terms="optional features memory base pipeline camera roleplay training dataset legacy">
                             <div class="ag-section-title" data-i18n="optional_features_title">Optional &amp; Legacy Modules</div>
                             <div class="ag-section-sub" data-i18n="optional_features_sub">Non-essential features remain disabled by default for a clean desktop workspace.</div>
@@ -955,7 +1173,7 @@
                                 <div class="ag-list-row">
                                     <div class="ag-row-info">
                                         <div class="ag-row-title">Local Server Endpoints (V1 / V2 / V3)</div>
-                                        <div class="ag-row-desc">Expose legacy OpenAI-compatible local gateway tabs in Settings.</div>
+                                        <div class="ag-row-desc">Expose legacy ShiroHaru local REST gateway tabs in Settings.</div>
                                     </div>
                                     <label class="shiro-switch">
                                         <input type="checkbox" id="flag-show-legacy-api" onchange="toggleOptionalFeature('showLegacyBotEndpoints', this.checked)">
@@ -994,127 +1212,156 @@
                         <div class="hidden" id="roleplay-mode-banner"><i id="roleplay-mode-icon" class="ph ph-sparkle"></i><span id="roleplay-mode-status-text"></span></div>
                     </div>
 
-                    <!-- 3. MODELS & API KEYS (Sandbase AI -> Google AI Studio -> ShiroHaru-KEY Primary) -->
+                    <!-- 3. MODELS & API KEYS (Plan & Model Access -> BYOK Keys -> Connectors) -->
                     <div id="model-tab" class="tab-content">
-                        <div class="ag-section-block" data-search-terms="active provider model sandbase google studio gemini shiroharu key">
-                            <div class="ag-section-title">Active AI Engine</div>
-                            <div class="ag-list-card">
-                                <div class="ag-list-row">
-                                    <div class="ag-row-info">
-                                        <div class="ag-row-title">Selected Execution Provider</div>
-                                        <div class="ag-row-desc">All chat &amp; autonomous agent turns route through the active provider below.</div>
+                        <!-- 3.1 Plan & Model Access -->
+                        <div class="ag-section-block" data-search-terms="plan subscription model access owner paid free sync shiroharu gemini sandbase">
+                            <div class="ag-section-title">Plan &amp; Model Access</div>
+                            <div class="ag-provider-card">
+                                <div class="sh-plan-header">
+                                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                        <span id="sh-plan-badge" class="sh-plan-badge is-free" data-testid="plan-badge">FREE</span>
+                                        <span id="sh-plan-account-email" class="ag-row-desc">Belum login akun Google</span>
                                     </div>
-                                    <select id="active-provider-select" class="form-select ag-compact-select" onchange="saveProviderSettings()">
-                                        <option value="shiroharu_key">ShiroHaru-KEY (Primary Cloud)</option>
-                                        <option value="google_studio">Google AI Studio (Gemini)</option>
-                                        <option value="sandbase">Sandbase AI</option>
-                                        <option value="local">Local Runtime (.gguf)</option>
+                                    <div class="sh-sync-bar">
+                                        <span id="sh-last-synced-label">Last synced: -</span>
+                                        <button type="button" id="sh-sync-access-btn" class="btn-secondary btn-sm" data-testid="sync-access-btn" onclick="syncEntitlementsAccess(this)">
+                                            <i class="ph ph-arrows-clockwise" id="sh-sync-spinner"></i> Sync Access
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div id="sh-settings-offline-banner" class="sh-offline-banner hidden">
+                                    <i class="ph ph-wifi-slash"></i>
+                                    <span id="sh-settings-offline-text">Koneksi internet Anda terputus — periksa jaringan perangkat Anda untuk menyinkronkan akses dan menggunakan model online.</span>
+                                </div>
+
+                                <div id="sh-settings-ban-banner" class="sh-ban-banner hidden">
+                                    <div><strong><i class="ph ph-lock-key"></i> Akun Diblokir (Terms of Service ShiroHaru):</strong> <span id="sh-settings-ban-msg"></span></div>
+                                </div>
+
+                                <div class="ag-list-row" style="padding:8px 0 10px;border-bottom:1px solid var(--border-subtle);">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Active Model</div>
+                                        <div class="ag-row-desc">Model yang dipilih digunakan untuk chat &amp; agent tanpa silent fallback ke provider lain.</div>
+                                    </div>
+                                    <select id="active-model-select" class="form-select ag-compact-select" onchange="onSettingsActiveModelChange(this.value)">
+                                        <option value="">-- Pilih Model --</option>
                                     </select>
                                 </div>
-                            </div>
-                        </div>
 
-                        <!-- Provider 1: Sandbase AI -->
-                        <div class="ag-section-block" data-search-terms="sandbase ai api key base url model">
-                            <div class="ag-provider-card">
-                                <div class="ag-provider-head">
-                                    <div>
-                                        <div class="ag-provider-title">Sandbase AI</div>
-                                        <div class="ag-provider-sub">High-speed inference gateway via Sandbase API Key</div>
-                                    </div>
-                                    <button type="button" class="btn-secondary btn-sm" onclick="testProvider('sandbase', this)">Test</button>
-                                </div>
-                                <div class="form-field">
-                                    <label for="prov-sandbase-key">API Key</label>
-                                    <input type="password" id="prov-sandbase-key" placeholder="sk-..." autocomplete="off">
-                                </div>
-                                <div class="ag-two-col">
-                                    <div class="form-field">
-                                        <label for="prov-sandbase-url">Base URL</label>
-                                        <input type="text" id="prov-sandbase-url" value="https://api.sandbase.ai/v1">
-                                    </div>
-                                    <div class="form-field">
-                                        <label for="prov-sandbase-model">Model Identifier</label>
-                                        <input type="text" id="prov-sandbase-model" value="sandbase-pro" placeholder="sandbase-pro">
-                                    </div>
+                                <div id="sh-model-access-list" class="sh-model-access-list" data-testid="model-access-list"></div>
+
+                                <div id="sh-subscribe-info-box" class="sh-subscribe-box" data-testid="subscribe-info">
+                                    Hubungi admin ShiroHaru melalui Discord untuk aktivasi atau perpanjangan paket Paid.
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Provider 2: Google AI Studio (Supports ALL Gemini versions) -->
-                        <div class="ag-section-block" data-search-terms="google ai studio gemini version pro flash api key">
-                            <div class="ag-provider-card">
+                        <!-- 3.2 Your own API keys (Optional BYOK) -->
+                        <div class="ag-section-block" data-search-terms="byok own api keys google ai studio gemini sandbase route preference">
+                            <div class="ag-section-title">Your own API keys (optional)</div>
+                            <div class="ag-row-desc" style="margin:-4px 0 10px;">
+                                Kunci API pribadi disimpan terenkripsi lokal (DPAPI), tidak pernah dikirim ke server ShiroHaru, dan <strong>tidak membuka akses model ShiroHaru</strong>.
+                            </div>
+
+                            <!-- Google AI Studio (BYOK) -->
+                            <div class="ag-provider-card" style="margin-bottom:12px;">
                                 <div class="ag-provider-head">
                                     <div>
-                                        <div class="ag-provider-title">Google AI Studio (Gemini)</div>
-                                        <div class="ag-provider-sub">Supports any Gemini version dynamically (2.5 Pro, 2.5 Flash, 2.0, custom IDs)</div>
+                                        <div class="ag-provider-title">Google AI Studio (Gemini BYOK)</div>
+                                        <div class="ag-provider-sub">Gunakan API key Google AI Studio pribadi Anda untuk Gemini High / Gemini Flash</div>
                                     </div>
                                     <div class="ag-btn-row">
                                         <button type="button" class="btn-secondary btn-sm" onclick="fetchGeminiModels()">Fetch Models</button>
                                         <button type="button" class="btn-secondary btn-sm" onclick="testProvider('google_studio', this)">Test</button>
                                     </div>
                                 </div>
-                                <div class="form-field">
-                                    <label for="prov-google-key">Google AI Studio API Key</label>
-                                    <input type="password" id="prov-google-key" placeholder="AIza..." autocomplete="off">
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="prov-google-key">Google AI Studio API Key</label>
+                                        <input type="password" id="prov-google-key" placeholder="AIza..." autocomplete="off">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="route-pref-gemini">Route Preference (Gemini)</label>
+                                        <select id="route-pref-gemini" class="form-select" onchange="saveProviderSettings()">
+                                            <option value="auto">Auto (Server jika aktif, lalu My key)</option>
+                                            <option value="server">Server (Langganan ShiroHaru saja)</option>
+                                            <option value="byok">My key (BYOK pribadi saja)</option>
+                                        </select>
+                                    </div>
                                 </div>
                                 <div class="ag-two-col">
                                     <div class="form-field">
                                         <label for="prov-google-model">Gemini Version Preset</label>
                                         <select id="prov-google-model" class="form-select">
-                                            <option value="gemini-3.8-flash" selected>gemini-3.8-flash</option>
-                                            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                                            <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
                                             <option value="gemini-2.5-pro">gemini-2.5-pro</option>
                                             <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
                                         </select>
                                     </div>
                                     <div class="form-field">
                                         <label for="prov-google-custom-model">Custom Gemini Model ID (Optional)</label>
-                                        <input type="text" id="prov-google-custom-model" placeholder="e.g. gemini-3-pro or any version">
+                                        <input type="text" id="prov-google-custom-model" placeholder="e.g. gemini-2.5-pro">
                                     </div>
                                 </div>
-                                <div class="ag-list-row" style="padding:10px 0 0;border-bottom:none;margin-top:8px;border-top:1px solid var(--border-subtle);">
+                            </div>
+
+                            <!-- Sandbase AI (BYOK) -->
+                            <div class="ag-provider-card">
+                                <div class="ag-provider-head">
+                                    <div>
+                                        <div class="ag-provider-title">Sandbase AI (BYOK)</div>
+                                        <div class="ag-provider-sub">Gunakan API key Sandbase pribadi Anda untuk rute langsung</div>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="testProvider('sandbase', this)">Test</button>
+                                </div>
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="prov-sandbase-key">API Key</label>
+                                        <input type="password" id="prov-sandbase-key" placeholder="sk-..." autocomplete="off">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="route-pref-sandbase">Route Preference (Sandbase)</label>
+                                        <select id="route-pref-sandbase" class="form-select" onchange="saveProviderSettings()">
+                                            <option value="auto">Auto (Server jika aktif, lalu My key)</option>
+                                            <option value="server">Server (Langganan ShiroHaru saja)</option>
+                                            <option value="byok">My key (BYOK pribadi saja)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="prov-sandbase-url">Base URL</label>
+                                        <input type="text" id="prov-sandbase-url" value="" placeholder="https://api.sandbase.example/v1" autocomplete="off">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="prov-sandbase-model">Model Identifier</label>
+                                        <input type="text" id="prov-sandbase-model" value="" placeholder="Enter Model ID" autocomplete="off">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 3.3 Connectors -->
+                        <div class="ag-section-block" data-search-terms="connectors gemini mcp web session bridge">
+                            <div class="ag-section-title">Connectors</div>
+                            <div class="ag-list-card">
+                                <div class="ag-list-row">
                                     <div class="ag-row-info">
-                                        <div class="ag-row-title" data-i18n="gemini_auto_switch_title">Auto-Switch Free / High-Quota Gemini Model</div>
-                                        <div class="ag-row-desc" data-i18n="gemini_auto_switch_desc">Automatically switch to an available free or higher-quota Gemini version if the selected model hits rate limits (429) or is unavailable (404).</div>
+                                        <div class="ag-row-title">Gemini MCP</div>
+                                        <div class="ag-row-desc">Konektor opsional yang menggunakan sesi Gemini Web milik Anda sendiri (bukan model AI dan tidak memerlukan langganan Paid).</div>
                                     </div>
                                     <label class="shiro-switch">
-                                        <input type="checkbox" id="prov-google-auto-switch" checked onchange="saveProviderSettings()">
+                                        <input type="checkbox" id="connector-gemini-mcp-toggle" onchange="toggleGeminiMcpConnector(this.checked)">
                                         <span class="shiro-slider"></span>
                                     </label>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Provider 3 (Last / Primary): ShiroHaru-KEY -->
-                        <div class="ag-section-block" data-search-terms="shiroharu key primary cloud engine endpoint">
-                            <div class="ag-provider-card is-primary">
-                                <div class="ag-provider-head">
-                                    <div>
-                                        <div class="ag-provider-title">ShiroHaru-KEY <span class="ag-primary-pill">Primary</span></div>
-                                        <div class="ag-provider-sub">Main dedicated API Key connected to ShiroHaru Cloud Engine</div>
-                                    </div>
-                                    <button type="button" class="btn-secondary btn-sm" onclick="testProvider('shiroharu_key', this)">Connect &amp; Verify</button>
-                                </div>
-                                <div class="form-field">
-                                    <label for="prov-shiroharu-key">ShiroHaru-KEY</label>
-                                    <input type="password" id="prov-shiroharu-key" placeholder="Enter your ShiroHaru-KEY..." autocomplete="off">
-                                </div>
-                                <div class="ag-two-col">
-                                    <div class="form-field">
-                                        <label for="prov-shiroharu-url">ShiroHaru Cloud Endpoint URL</label>
-                                        <input type="text" id="prov-shiroharu-url" placeholder="https://your-engine-endpoint.com/v1">
-                                    </div>
-                                    <div class="form-field">
-                                        <label for="prov-shiroharu-model">Model Profile</label>
-                                        <input type="text" id="prov-shiroharu-model" value="ShiroHaru-Lyra-Agent">
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
                         <div class="ag-actions-footer">
-                            <button type="button" onclick="saveProviderSettings()" class="btn-primary">Save API Key Configuration</button>
+                            <button type="button" onclick="saveProviderSettings()" class="btn-primary">Save BYOK &amp; Route Configuration</button>
                         </div>
 
                         <details class="ag-advanced-details" style="margin-top: 12px;">
@@ -1197,41 +1444,75 @@
                     <div id="account-tab" class="tab-content">
                         <div class="ag-section-block" data-search-terms="google login auth account sync quota">
                             <div class="ag-section-title" data-i18n="google_auth_title">Google Account &amp; Session Sync</div>
-                            <div class="ag-section-sub" data-i18n="google_auth_sub">One-click sign in to sync conversations, projects, and account quota across launches.</div>
+                            <div class="ag-section-sub" data-i18n="google_auth_sub">One-click sign in directly with your Google account (no setup required) to sync sessions, projects, and quota.</div>
                             <div class="ag-provider-card" id="google-auth-card">
                                 <div class="ag-provider-head" style="margin-bottom:0;">
                                     <div class="ag-auth-identity">
                                         <div class="account-avatar-badge lg" id="auth-panel-avatar">G</div>
                                         <div>
                                             <div class="ag-provider-title" id="auth-panel-name">Not Signed In</div>
-                                            <div class="ag-provider-sub" id="auth-panel-email">Sign in directly with Google (accounts.google.com)</div>
+                                            <div class="ag-provider-sub" id="auth-panel-email">Sign in directly with Google (No Setup Required)</div>
                                         </div>
                                     </div>
                                     <div class="ag-btn-row">
                                         <button type="button" class="btn-primary btn-sm" id="btn-google-signin" onclick="startGoogleLogin()">Sign in with Google</button>
-                                        <button type="button" class="btn-secondary btn-sm hidden" id="btn-google-logout" onclick="logoutGoogleAccount()">Sign Out</button>
+                                        <button type="button" class="btn-google-signout-ui hidden" id="btn-google-logout" onclick="logoutGoogleAccount()" data-i18n-title="google_logout_tooltip" title="Keluar Akun Google" aria-label="Keluar Akun Google"><i class="ph ph-sign-out"></i></button>
                                     </div>
                                 </div>
-                                <details class="ag-advanced-details" id="oauth-setup-box" style="margin-top:12px;">
-                                    <summary data-i18n="oauth_setup_summary">Google Cloud OAuth 2.0 Desktop Client Setup</summary>
-                                    <div class="ag-advanced-body">
-                                        <div class="ag-row-desc" style="margin-bottom:10px;" data-i18n="oauth_setup_guide">
-                                            To open the official accounts.google.com sign-in screen directly, create a free OAuth Desktop Client ID in Google Cloud Console (APIs &amp; Services &rarr; Credentials &rarr; Create OAuth Client ID &rarr; Application type: Desktop app) and paste it below once.
-                                        </div>
-                                        <div class="form-field">
-                                            <label for="google-oauth-client-id">Desktop OAuth Client ID</label>
-                                            <input type="text" id="google-oauth-client-id" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
-                                        </div>
-                                        <div class="form-field">
-                                            <label for="google-oauth-client-secret">Client Secret (Optional for Desktop App)</label>
-                                            <input type="password" id="google-oauth-client-secret" placeholder="GOCSPX-..." autocomplete="off">
-                                        </div>
-                                        <div class="ag-btn-row">
-                                            <button type="button" class="btn-primary btn-sm" onclick="saveGoogleOAuthConfig()" data-i18n="save_oauth_btn">Save &amp; Enable Direct Google Login</button>
-                                            <button type="button" class="btn-secondary btn-sm" onclick="window.shiroDesktop?.openExternal?.('https://console.cloud.google.com/apis/credentials') || window.open('https://console.cloud.google.com/apis/credentials', '_blank')" data-i18n="open_console_btn">Open Google Cloud Console</button>
+                                <div class="gemini-bridge-status-card hidden" id="gemini-bridge-status-card" style="margin-top:12px;">
+                                    <div class="gb-status-row">
+                                        <span class="gb-status-chip" id="gb-web-chip"><i class="ph ph-sparkle"></i> Gemini Web: <strong id="gb-web-state">Memeriksa...</strong></span>
+                                        <span class="gb-status-chip" id="gb-ip-chip"><i class="ph ph-globe-hemisphere-west"></i> <span data-i18n="mcp_public_ip_lbl">IP Publik:</span> <strong id="gb-public-ip">Mendeteksi...</strong></span>
+                                        <span class="gb-status-chip" id="gb-bridge-chip"><i class="ph ph-plugs-connected"></i> <span data-i18n="mcp_bridge_lbl">Bridge MCP:</span> <strong id="gb-bridge-state">Menyiapkan...</strong></span>
+                                    </div>
+                                    <div class="gb-mcp-link-row" style="margin-top:10px;">
+                                        <input type="text" id="gb-acc-mcp-url" class="gb-acc-mcp-url" readonly value="" data-i18n-placeholder="mcp_link_placeholder" placeholder="Sedang membuat link tunnel MCP publik...">
+                                        <button type="button" class="btn-primary btn-sm" onclick="copyGeminiMcpUrl()"><i class="ph ph-copy"></i> <span data-i18n="mcp_copy_link">Salin Link</span></button>
+                                    </div>
+                                    <div class="ag-btn-row" style="margin-top:8px;">
+                                        <button type="button" class="btn-secondary btn-sm" onclick="openGeminiWebSession()"><i class="ph ph-arrow-square-out"></i> <span data-i18n="mcp_open_gemini">Buka Gemini Web</span></button>
+                                        <button type="button" class="btn-secondary btn-sm" onclick="loadGeminiBridgeStatus(true)"><i class="ph ph-arrows-clockwise"></i> <span data-i18n="mcp_refresh_status">Segarkan IP &amp; Status</span></button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="ag-section-block" data-search-terms="discord link hubungkan akun verifikasi akses premium">
+                            <div class="ag-section-head-row">
+                                <div>
+                                    <div class="ag-section-title">Akun Discord &amp; Akses Server</div>
+                                    <div class="ag-section-sub">Tautkan akun Discord Anda agar administrator dapat mengaktifkan akses penuh seluruh model langsung ke akun ini.</div>
+                                </div>
+                                <span class="badge-active" id="sh-discord-status-badge" style="opacity:0.75;">Belum Tertaut</span>
+                            </div>
+                            <div class="ag-provider-card" id="discord-link-card">
+                                <div class="ag-provider-head" style="margin-bottom:0;">
+                                    <div class="ag-auth-identity">
+                                        <div class="account-avatar-badge lg" id="discord-panel-avatar"><i class="ph ph-discord-logo"></i></div>
+                                        <div>
+                                            <div class="ag-provider-title" id="discord-panel-name">Discord Belum Tertaut</div>
+                                            <div class="ag-provider-sub" id="discord-panel-sub">Tautkan akun Discord untuk aktivasi akses otomatis dan sinkronisasi paket.</div>
                                         </div>
                                     </div>
-                                </details>
+                                    <div class="ag-btn-row" style="flex-wrap:wrap;">
+                                        <button type="button" class="btn-primary btn-sm hidden" id="btn-discord-oauth" onclick="startDiscordOAuthUI('link')">Hubungkan Discord</button>
+                                        <button type="button" class="btn-secondary btn-sm" id="btn-discord-link-code" onclick="requestDiscordLinkCodeUI()">Buat Kode Tautan</button>
+                                        <a href="#" class="btn-secondary btn-sm hidden" id="btn-discord-join-server" target="_blank" rel="noopener noreferrer">Gabung Server Discord</a>
+                                    </div>
+                                </div>
+                                <div id="discord-link-code-box" class="hidden" style="margin-top:12px;padding:10px 12px;border:1px solid var(--border-subtle);border-radius:8px;background:rgba(255,255,255,0.02);">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                                        <div>
+                                            <div style="font-size:12px;color:var(--text-secondary);">Kode Verifikasi Akun Discord (berlaku 10 menit):</div>
+                                            <div id="discord-link-code-value" style="font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:600;letter-spacing:0.06em;margin-top:2px;">-</div>
+                                        </div>
+                                        <div class="ag-btn-row">
+                                            <button type="button" class="btn-primary btn-xs" onclick="copyDiscordLinkCode()"><i class="ph ph-copy"></i> Salin Verifikasi</button>
+                                            <button type="button" class="btn-secondary btn-xs" onclick="syncEntitlementsAccess(this)"><i class="ph ph-arrows-clockwise"></i> Cek Status</button>
+                                        </div>
+                                    </div>
+                                    <div id="discord-link-code-hint" style="font-size:12px;color:var(--text-secondary);margin-top:6px;">Klik <strong>Salin Verifikasi</strong> lalu kirimkan di Discord ShiroHaru untuk menautkan akun.</div>
+                                </div>
                             </div>
                         </div>
 
@@ -1327,6 +1608,149 @@
                     </div>
 
                     <!-- 7. LEGACY ENDPOINTS (Hidden unless enabled in Application) -->
+                    <!-- 7. STORAGE LIFECYCLE & CLEANUP (PHASE 7.8) -->
+                    <div id="storage-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="storage penyimpanan temp brain attachments trash cleanup quota disk">
+                            <div class="ag-section-head-row">
+                                <div>
+                                    <div class="ag-section-title" data-i18n="stg_title">Penyimpanan Agen &amp; Pembersihan Otomatis</div>
+                                    <div class="ag-section-sub" data-i18n="stg_sub">File sementara, catatan sesi, dan lampiran chat dibersihkan otomatis bila tidak diperlukan. File proyek dan file yang disematkan tidak pernah disentuh.</div>
+                                </div>
+                                <span class="badge-active" id="stg-free-disk-badge">Tersedia: -- GB</span>
+                            </div>
+                            <div class="ag-provider-card" id="storage-usage-card">
+                                <div class="quota-row">
+                                    <div class="quota-head"><span data-i18n="stg_cat_temp">File Sementara &amp; Unduhan</span><span id="stg-temp-val">0 MB</span></div>
+                                    <div class="quota-track"><div class="quota-fill" id="stg-temp-fill" style="width:0%;"></div></div>
+                                </div>
+                                <div class="quota-row" style="margin-top:10px;">
+                                    <div class="quota-head"><span data-i18n="stg_cat_brain">File Memori Sesi</span><span id="stg-brain-val">0 MB</span></div>
+                                    <div class="quota-track"><div class="quota-fill" id="stg-brain-fill" style="width:0%;"></div></div>
+                                </div>
+                                <div class="quota-row" style="margin-top:10px;">
+                                    <div class="quota-head"><span data-i18n="stg_cat_att">Lampiran Chat</span><span id="stg-att-val">0 MB</span></div>
+                                    <div class="quota-track"><div class="quota-fill" id="stg-att-fill" style="width:0%;"></div></div>
+                                </div>
+                                <div class="quota-row" style="margin-top:10px;">
+                                    <div class="quota-head"><span data-i18n="stg_cat_trash">Sampah (Masa Tenggang)</span><span id="stg-trash-val">0 MB</span></div>
+                                    <div class="quota-track"><div class="quota-fill" id="stg-trash-fill" style="width:0%;"></div></div>
+                                </div>
+                                <div class="ag-btn-row" style="margin-top:14px;">
+                                    <button type="button" class="btn-secondary btn-sm" onclick="clearTempStorageNow()" data-i18n="stg_btn_clear_temp">Bersihkan Sementara</button>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="emptyTrashStorageNow()" data-i18n="stg_btn_empty_trash">Kosongkan Sampah</button>
+                                    <button type="button" class="btn-secondary btn-sm btn-danger-hover" onclick="clearAllAgentStorageConfirm()" data-i18n="stg_btn_clear_all">Hapus Semua Data Agen</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="ag-section-block" data-search-terms="auto clean retention quota idle threshold retensi kuota">
+                            <div class="ag-section-title" data-i18n="stg_rules_title">Aturan Retensi &amp; Kuota</div>
+                            <div class="ag-provider-card">
+                                <div class="ag-setting-row">
+                                    <div>
+                                        <div class="ag-row-title" data-i18n="stg_autoclean_title">Bersihkan Data Sementara Otomatis</div>
+                                        <div class="ag-row-desc" data-i18n="stg_autoclean_desc">Otomatis menghapus file sementara setelah tugas selesai dan memadatkan memori sesi yang tidak aktif.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="stg-autoclean-chk" checked onchange="saveStorageSettingsUI()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-two-col" style="margin-top:10px;">
+                                    <div class="form-field">
+                                        <label for="stg-grace-hours" data-i18n="stg_grace_lbl">Masa Tenggang Sampah (jam)</label>
+                                        <input type="number" id="stg-grace-hours" min="0" max="168" value="24" onchange="saveStorageSettingsUI()">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="stg-idle-min" data-i18n="stg_idle_lbl">Batas Waktu Sesi Diam (menit)</label>
+                                        <input type="number" id="stg-idle-min" min="5" max="720" value="30" onchange="saveStorageSettingsUI()">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="stg-temp-quota" data-i18n="stg_temp_quota_lbl">Kuota Sementara (MB)</label>
+                                        <input type="number" id="stg-temp-quota" min="50" max="10000" value="500" onchange="saveStorageSettingsUI()">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="stg-att-quota" data-i18n="stg_att_quota_lbl">Kuota Lampiran (MB)</label>
+                                        <input type="number" id="stg-att-quota" min="100" max="20000" value="2048" onchange="saveStorageSettingsUI()">
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="stg-lowdisk-gb" data-i18n="stg_lowdisk_lbl">Ambang Disk Rendah (GB)</label>
+                                        <input type="number" id="stg-lowdisk-gb" min="1" max="100" value="5" onchange="saveStorageSettingsUI()">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="browsers-tab" class="tab-content">
+                        <div class="ag-section-block" data-search-terms="browser chrome edge brave firefox opera vivaldi cdp adblock">
+                            <div class="ag-section-head-row">
+                                <div>
+                                    <div class="ag-section-title" data-i18n="br_detected_title">Browser PC Terdeteksi</div>
+                                    <div class="ag-section-sub" data-i18n="br_detected_sub">ShiroHaru secara default memakai browser bawaan. Browser PC hanya dipakai bila Anda memintanya secara eksplisit.</div>
+                                </div>
+                                <button type="button" class="btn-secondary btn-sm" onclick="rescanSystemBrowsers()"><i class="ph ph-arrows-clockwise"></i> <span data-i18n="br_rescan_btn">Pindai Ulang</span></button>
+                            </div>
+                            <div class="ag-provider-card" id="browsers-detected-list">
+                                <div class="ag-row-desc" data-i18n="br_scanning">Memindai browser terpasang...</div>
+                            </div>
+                        </div>
+                        <div class="ag-section-block" data-search-terms="browser target profile isolated clone real adblock copyright">
+                            <div class="ag-section-title" data-i18n="br_controls_title">Target Browser &amp; Kontrol Keamanan</div>
+                            <div class="ag-provider-card">
+                                <div class="ag-two-col">
+                                    <div class="form-field">
+                                        <label for="br-default-target" data-i18n="br_default_lbl">Target Default</label>
+                                        <select id="br-default-target" onchange="saveBrowsersPrefsUI()">
+                                            <option value="embedded" data-i18n="br_opt_embedded">Browser Bawaan ShiroHaru (Default)</option>
+                                            <option value="system" data-i18n="br_opt_system">Browser Sistem PC</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-field">
+                                        <label for="br-profile-mode" data-i18n="br_profile_lbl">Mode Profil Browser Sistem</label>
+                                        <select id="br-profile-mode" onchange="saveBrowsersPrefsUI()">
+                                            <option value="isolated" data-i18n="br_prof_isolated">Profil Agen Terisolasi (Paling Aman)</option>
+                                            <option value="clone" data-i18n="br_prof_clone">Profil Kloning</option>
+                                            <option value="real" data-i18n="br_prof_real">Profil Pengguna Asli (Wajib Persetujuan Kritikal)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="ag-setting-row" style="margin-top:10px;">
+                                    <div>
+                                        <div class="ag-row-title" data-i18n="br_allow_sys_title">Izinkan Agen Menggunakan Browser PC</div>
+                                        <div class="ag-row-desc" data-i18n="br_allow_sys_desc">Mengizinkan membuka browser PC terdeteksi bila diminta secara eksplisit dengan nama browsernya.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="br-allow-system" checked onchange="saveBrowsersPrefsUI()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-setting-row" style="margin-top:8px;">
+                                    <div>
+                                        <div class="ag-row-title" data-i18n="br_keep_login_title">Simpan Login Profil Terisolasi</div>
+                                        <div class="ag-row-desc" data-i18n="br_keep_login_desc">Sematkan profil browser agen terisolasi agar sesi login tidak ikut dibersihkan otomatis.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="br-keep-logins" onchange="saveBrowsersPrefsUI()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-setting-row" style="margin-top:8px;">
+                                    <div>
+                                        <div class="ag-row-title" data-i18n="br_adblock_title">Pemblokir Iklan &amp; Pelacak (Tab Agen)</div>
+                                        <div class="ag-row-desc" data-i18n="br_adblock_desc">Memblokir jaringan iklan umum, pop-under, dan unduhan file eksekusi berbahaya pada tab agen.</div>
+                                    </div>
+                                    <label class="shiro-switch">
+                                        <input type="checkbox" id="br-adblock-enabled" checked onchange="saveBrowsersPrefsUI()">
+                                        <span class="shiro-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="ag-row-desc" style="margin-top:12px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);" data-i18n="br_copyright_notice">
+                                    Catatan: Unduhan web melalui ShiroHaru sepenuhnya atas perintah pengguna. Anda bertanggung jawab mematuhi hak cipta dan ketentuan situs terkait.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <div id="api-tab" class="tab-content">
                         <div class="ag-section-block">
                             <div class="ag-section-title">Local Gateway API Key</div>
@@ -1515,6 +1939,140 @@
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
-    <script src="/static/script.js?v=6.0.0"></script>
+    <!-- Firebase Gateway Account Login Modal -->
+    <div id="google-account-picker-modal" class="modal-backdrop hidden">
+        <div class="modal-dialog gap-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="gap-modal-title">
+            <div class="modal-header">
+                <h2 id="gap-modal-title" style="font-size:15px;font-weight:600;margin:0;">Masuk dengan Firebase Authentication</h2>
+                <button type="button" class="btn-icon-xs" onclick="closeGoogleAccountPickerModal()" title="Close"><i class="ph ph-x"></i></button>
+            </div>
+            <div class="gap-modal-body">
+                <p class="ag-row-desc" style="margin:0 0 12px;">Verifikasi akun ShiroHaru dilakukan langsung melalui Firebase Authentication &amp; Gateway (tanpa profil Chrome lokal) agar akun tersimpan di database.</p>
+                <div id="gap-profiles-list" class="gap-profiles-list"></div>
+                <div class="ag-btn-row" style="justify-content:flex-end;margin-top:12px;">
+                    <button type="button" class="btn-primary btn-sm" onclick="closeGoogleAccountPickerModal(); startGoogleLogin(true);">
+                        <i class="ph ph-sign-in"></i> Lanjutkan ke Firebase Login
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="shiro-lightbox-modal" class="shiro-lightbox-backdrop hidden" onclick="if(event.target===this)closeShiroLightbox()">
+        <button type="button" class="shiro-lightbox-close" onclick="closeShiroLightbox()" aria-label="Close"><i class="ph ph-x"></i></button>
+        <img id="shiro-lightbox-img" src="" alt="Preview">
+        <div id="shiro-lightbox-caption" class="shiro-lightbox-caption"></div>
+    </div>
+
+    <!-- Model Locked Modal (Section 9.2) -->
+    <div id="shiro-model-lock-modal" class="modal-backdrop hidden" data-testid="model-lock-modal" onclick="if(event.target===this)closeModelLockModal()">
+        <div class="sh-lock-modal-card" role="dialog" aria-modal="true" aria-labelledby="sh-lock-modal-title">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
+                <h3 id="sh-lock-modal-title" style="margin:0;font-size:17px;">Model Terkunci</h3>
+                <button type="button" class="btn-icon" onclick="closeModelLockModal()" aria-label="Tutup"><i class="ph ph-x"></i></button>
+            </div>
+            <p id="sh-lock-modal-reason" style="margin:0 0 12px;font-size:13.5px;color:#cbd5e1;line-height:1.5;"></p>
+            <div id="sh-lock-modal-subscribe-info" class="sh-subscribe-box"></div>
+            <div class="sh-modal-actions">
+                <button type="button" class="btn-secondary btn-sm" onclick="closeModelLockModal()">Tutup</button>
+                <button type="button" id="sh-lock-modal-byok-btn" class="btn-secondary btn-sm hidden" data-testid="lock-modal-use-byok" onclick="openByokFromLockModal()">Use my key</button>
+                <button type="button" id="sh-lock-modal-plan-btn" class="btn-primary btn-sm" onclick="openPlanFromLockModal()">Subscription info</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Composer Environment Switcher (This Computer / SSH Host), Project Picker & Move Session Popovers -->
+    <div id="ag-composer-env-menu" class="ag-composer-env-menu hidden" role="menu" aria-label="Switch Environment"></div>
+    <div id="ag-composer-project-menu" class="ag-composer-project-menu hidden" role="menu" aria-label="Select Project"></div>
+    <div id="ag-move-project-popover" class="ag-move-project-popover hidden" role="menu" aria-label="Move Conversation to Project"></div>
+
+    <!-- SSH Remote VPS Connect Modal -->
+    <div id="ag-ssh-modal-backdrop" class="ag-ssh-modal-backdrop hidden" onclick="if (event.target === this) closeSshHostModal()">
+        <div class="ag-ssh-modal" role="dialog" aria-modal="true" aria-labelledby="ag-ssh-modal-title">
+            <div class="ag-ssh-modal-head">
+                <h3 id="ag-ssh-modal-title"><i class="ph ph-terminal-window"></i> Connect to SSH Host</h3>
+                <button type="button" class="btn-icon-xs" id="ag-ssh-close-btn" onclick="closeSshHostModal()" aria-label="Close"><i class="ph ph-x"></i></button>
+            </div>
+            <p class="ag-ssh-modal-sub">Sambungkan ShiroHaru ke VPS Linux / Docker / Pterodactyl lewat SSH agar Agent dapat mengeksekusi perintah &amp; mengelola file remote.</p>
+            <div class="ag-ssh-connect-row">
+                <input type="text" id="ag-ssh-target-input" class="ag-ssh-input" placeholder="root@103.x.x.x:22 atau alias ~/.ssh/config" autocomplete="off" onkeydown="if (event.key === 'Enter') connectSshFromModal()">
+                <button type="button" id="ag-ssh-connect-btn" class="ag-ssh-connect-btn" onclick="connectSshFromModal()">Connect</button>
+            </div>
+            <div class="ag-ssh-auth-row">
+                <input type="password" id="ag-ssh-password-input" class="ag-ssh-input-sm" placeholder="Password SSH (opsional jika menggunakan key)" autocomplete="off">
+                <div class="ag-ssh-key-wrap">
+                    <input type="text" id="ag-ssh-key-input" class="ag-ssh-input-sm" placeholder="Path private key (.pem / id_ed25519 / id_rsa)" autocomplete="off">
+                    <button type="button" class="ag-ssh-link-btn" onclick="chooseSshKeyFile()">Browse Key</button>
+                </div>
+            </div>
+            <div class="ag-ssh-config-bar">
+                <span class="ag-ssh-config-label">Config: <strong id="ag-ssh-config-path-label">~/.ssh/config (default)</strong></span>
+                <button type="button" class="ag-ssh-link-btn" onclick="chooseSshConfigFile()">Change Config</button>
+            </div>
+            <div id="ag-ssh-modal-error" class="ag-ssh-modal-error hidden"></div>
+            <div id="ag-ssh-modal-hosts" class="ag-ssh-modal-hosts"></div>
+        </div>
+    </div>
+
+    <!-- System Diagnostics Modal -->
+    <div id="system-diagnostics-modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeSystemDiagnosticsModal()">
+        <div class="modal-content" style="max-width:520px;" role="dialog" aria-modal="true" aria-labelledby="sys-diag-title">
+            <div class="modal-header">
+                <h2 id="sys-diag-title"><i class="ph ph-pulse"></i> System Diagnostics</h2>
+                <button type="button" class="btn-icon" onclick="closeSystemDiagnosticsModal()" aria-label="Close"><i class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body" style="padding:16px 20px;">
+                <div id="sys-diag-grid" class="sys-diag-grid"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Terms of Service ShiroHaru Ban Pop-up Modal -->
+    <div id="shiro-tos-ban-modal" class="modal-backdrop hidden" data-testid="tos-ban-modal">
+        <div class="sh-tos-modal-card" role="alertdialog" aria-modal="true" aria-labelledby="sh-tos-ban-title">
+            <div class="sh-tos-header">
+                <div class="sh-tos-icon">!</div>
+                <div>
+                    <h3 id="sh-tos-ban-title" style="margin:0;font-size:17px;color:#fca5a5;">Terms of Service ShiroHaru</h3>
+                    <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">Akses Akun &amp; Seluruh Model AI Dikunci (Locked)</div>
+                </div>
+            </div>
+            <div style="font-size:13px;color:#cbd5e1;line-height:1.5;">
+                Akun Anda telah dibatasi oleh administrator ShiroHaru sesuai ketentuan <strong>Terms of Service ShiroHaru</strong>. Seluruh akses model AI saat ini dalam status <strong>Terkunci</strong>.
+            </div>
+            <div id="sh-tos-ban-reason" class="sh-tos-reason" data-testid="tos-ban-reason">Pelanggaran Terms of Service ShiroHaru.</div>
+            <div class="sh-modal-actions">
+                <button type="button" class="btn-primary btn-sm" onclick="closeTosBanModal()">Mengerti</button>
+            </div>
+        </div>
+    </div>
+
+<style id="shiro-splash-guard">
+  .hidden { display: none !important; visibility: hidden !important; pointer-events: none !important; }
+  #startup-splash { transition: opacity 0.22s ease; }
+  #startup-splash.is-hidden { display: none !important; opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; }
+</style>
+<script id="shiro-splash-guard-script">
+(function() {
+  function hideSplashNow() {
+    var el = document.getElementById('startup-splash');
+    if (el) {
+      el.classList.add('is-hidden');
+      el.style.setProperty('display', 'none', 'important');
+      el.style.setProperty('opacity', '0', 'important');
+      el.style.setProperty('pointer-events', 'none', 'important');
+      el.style.setProperty('visibility', 'hidden', 'important');
+    }
+  }
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    setTimeout(hideSplashNow, 120);
+  } else {
+    document.addEventListener('DOMContentLoaded', function() { setTimeout(hideSplashNow, 120); }, { once: true });
+  }
+  window.addEventListener('load', function() { setTimeout(hideSplashNow, 80); }, { once: true });
+  setTimeout(hideSplashNow, 700);
+})();
+</script>
+<script src="/static/script.js?v=17.0.0"></script>
+
 </body>
 </html>

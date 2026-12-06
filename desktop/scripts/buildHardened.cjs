@@ -1,0 +1,177 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync, spawnSync } = require('child_process');
+const JavaScriptObfuscator = require('javascript-obfuscator');
+
+const DESKTOP_DIR = path.resolve(__dirname, '..');
+const REPO_ROOT = path.resolve(DESKTOP_DIR, '..');
+const STAGE_DIR = path.join(DESKTOP_DIR, '.hardened-stage');
+const DIST_DIR = path.join(DESKTOP_DIR, 'dist');
+
+const OBF_OPTIONS = {
+    compact: true,
+    controlFlowFlattening: false,
+    deadCodeInjection: false,
+    debugProtection: false,
+    identifierNamesGenerator: 'hexadecimal',
+    renameGlobals: false,
+    selfDefending: false,
+    simplify: true,
+    splitStrings: true,
+    splitStringsChunkLength: 8,
+    stringArray: true,
+    stringArrayCallsTransform: true,
+    stringArrayEncoding: ['rc4'],
+    stringArrayIndexShift: true,
+    stringArrayRotate: true,
+    stringArrayShuffle: true,
+    stringArrayThreshold: 0.85,
+    transformObjectKeys: false,
+    unicodeEscapeSequence: false,
+};
+
+function copyDirRecursive(src, dst) {
+    if (!fs.existsSync(src)) return;
+    fs.mkdirSync(dst, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+        const s = path.join(src, entry.name);
+        const d = path.join(dst, entry.name);
+        if (entry.isDirectory()) {
+            copyDirRecursive(s, d);
+        } else if (entry.isFile()) {
+            fs.copyFileSync(s, d);
+        }
+    }
+}
+
+function obfuscateJsFile(filePath, targetLabel) {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const result = JavaScriptObfuscator.obfuscate(raw, {
+        ...OBF_OPTIONS,
+        target: targetLabel,
+    });
+    const code = result.getObfuscatedCode();
+    fs.writeFileSync(filePath, code, 'utf8');
+    execFileSync(process.execPath, ['--check', filePath], { stdio: 'pipe' });
+}
+
+function cleanupStage() {
+    const stagedNodeModules = path.join(STAGE_DIR, 'node_modules');
+    try {
+        if (fs.existsSync(stagedNodeModules)) {
+            const st = fs.lstatSync(stagedNodeModules);
+            if (st.isSymbolicLink()) {
+                fs.unlinkSync(stagedNodeModules);
+            } else {
+                fs.rmSync(stagedNodeModules, { recursive: true, force: true });
+            }
+        }
+    } catch (err) {
+        console.warn('[buildHardened] cleanup junction warning:', err.message);
+    }
+    try {
+        if (fs.existsSync(STAGE_DIR)) {
+            fs.rmSync(STAGE_DIR, { recursive: true, force: true });
+        }
+    } catch (err) {
+        console.warn('[buildHardened] cleanup stage warning:', err.message);
+    }
+}
+
+function main() {
+    cleanupStage();
+    fs.mkdirSync(STAGE_DIR, { recursive: true });
+
+    try {
+        console.log('[buildHardened] Staging files...');
+        fs.copyFileSync(path.join(DESKTOP_DIR, 'main.js'), path.join(STAGE_DIR, 'main.js'));
+        fs.copyFileSync(path.join(DESKTOP_DIR, 'preload.js'), path.join(STAGE_DIR, 'preload.js'));
+        copyDirRecursive(path.join(DESKTOP_DIR, 'server'), path.join(STAGE_DIR, 'server'));
+        copyDirRecursive(path.join(DESKTOP_DIR, 'build'), path.join(STAGE_DIR, 'build'));
+        copyDirRecursive(path.join(DESKTOP_DIR, 'config'), path.join(STAGE_DIR, 'config'));
+        copyDirRecursive(path.join(DESKTOP_DIR, 'bin'), path.join(STAGE_DIR, 'bin'));
+        copyDirRecursive(path.join(REPO_ROOT, 'templates'), path.join(STAGE_DIR, '_resources', 'templates'));
+        copyDirRecursive(path.join(REPO_ROOT, 'static'), path.join(STAGE_DIR, '_resources', 'static'));
+        copyDirRecursive(path.join(REPO_ROOT, 'profile'), path.join(STAGE_DIR, '_resources', 'profile'));
+
+        const srcNodeModules = path.join(DESKTOP_DIR, 'node_modules');
+        const dstNodeModules = path.join(STAGE_DIR, 'node_modules');
+        fs.symlinkSync(srcNodeModules, dstNodeModules, process.platform === 'win32' ? 'junction' : 'dir');
+
+        // Prepare hardened package.json pointing extraResources to staged _resources & output to desktop/dist
+        const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_DIR, 'package.json'), 'utf8'));
+        pkg.build = pkg.build || {};
+        pkg.build.asar = true;
+        pkg.build.directories = {
+            ...(pkg.build.directories || {}),
+            output: DIST_DIR,
+            buildResources: 'build',
+        };
+        pkg.build.extraResources = [
+            { from: '_resources/templates', to: 'templates' },
+            { from: '_resources/static', to: 'static' },
+            { from: '_resources/profile', to: 'profile' },
+            { from: 'bin', to: 'bin' },
+        ];
+        fs.writeFileSync(path.join(STAGE_DIR, 'package.json'), JSON.stringify(pkg, null, 2), 'utf8');
+
+        console.log('[buildHardened] Obfuscating main, preload, server modules, and frontend script...');
+        obfuscateJsFile(path.join(STAGE_DIR, 'main.js'), 'node');
+        obfuscateJsFile(path.join(STAGE_DIR, 'preload.js'), 'node');
+
+        const serverDir = path.join(STAGE_DIR, 'server');
+        for (const f of fs.readdirSync(serverDir)) {
+            if (f.endsWith('.js')) {
+                obfuscateJsFile(path.join(serverDir, f), 'node');
+            }
+        }
+
+        const stagedScript = path.join(STAGE_DIR, '_resources', 'static', 'script.js');
+        if (fs.existsSync(stagedScript)) {
+            obfuscateJsFile(stagedScript, 'browser');
+        }
+
+        console.log('[buildHardened] Running electron-builder --win nsis...');
+        const ebCmd = process.platform === 'win32'
+            ? path.join(DESKTOP_DIR, 'node_modules', '.bin', 'electron-builder.cmd')
+            : path.join(DESKTOP_DIR, 'node_modules', '.bin', 'electron-builder');
+
+        const res = spawnSync(ebCmd, ['--win', 'nsis'], {
+            cwd: STAGE_DIR,
+            stdio: 'inherit',
+            shell: process.platform === 'win32',
+            env: {
+                ...process.env,
+                CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+            },
+        });
+        if (res.status !== 0) {
+            throw new Error(`electron-builder exited with code ${res.status}`);
+        }
+
+        const installerName = `ShiroHaru-Setup-${pkg.version}.exe`;
+        const installerPath = path.join(DIST_DIR, installerName);
+        if (!fs.existsSync(installerPath)) {
+            throw new Error(`Expected installer not found at ${installerPath}`);
+        }
+        const hash = crypto.createHash('sha256');
+        const fd = fs.openSync(installerPath, 'r');
+        try {
+            const buf = Buffer.alloc(1024 * 1024);
+            let bytesRead = 0;
+            while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+                hash.update(buf.subarray(0, bytesRead));
+            }
+        } finally {
+            fs.closeSync(fd);
+        }
+        const shaHex = hash.digest('hex').toLowerCase();
+        fs.writeFileSync(path.join(DIST_DIR, `${installerName}.sha256`), `${shaHex} *${installerName}\n`, 'utf8');
+        console.log(`[buildHardened] Success: ${installerName} (sha256: ${shaHex})`);
+    } finally {
+        cleanupStage();
+    }
+}
+
+main();

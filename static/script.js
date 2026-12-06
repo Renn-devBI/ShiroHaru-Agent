@@ -1,3 +1,46 @@
+
+(function() {
+  function hideSplash() {
+    var el = document.getElementById('startup-splash');
+    if (el) {
+      el.classList.add('is-hidden');
+      el.style.setProperty('display', 'none', 'important');
+      el.style.setProperty('opacity', '0', 'important');
+      el.style.setProperty('pointer-events', 'none', 'important');
+      el.style.setProperty('visibility', 'hidden', 'important');
+    }
+    var sb = document.getElementById('sidebar-backdrop');
+    if (sb && !sb.classList.contains('is-open')) {
+      sb.classList.add('hidden');
+    }
+    document.querySelectorAll('.modal-backdrop, .image-lightbox-backdrop, .shiro-lightbox-backdrop').forEach(function(m) {
+      if (!m.classList.contains('hidden') && !m.classList.contains('is-open') && m.style.display !== 'flex') {
+        m.classList.add('hidden');
+      }
+    });
+  }
+  if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    hideSplash(); setTimeout(hideSplash, 120);
+  } else {
+    document.addEventListener('DOMContentLoaded', function() { hideSplash(); setTimeout(hideSplash, 120); }, { once: true });
+  }
+  hideSplash(); setTimeout(hideSplash, 600);
+})();
+
+function dismissStartupSplash() {
+    const splash = document.getElementById('startup-splash');
+    if (!splash) return;
+    splash.classList.add('is-hidden');
+    splash.style.opacity = '0';
+    splash.style.pointerEvents = 'none';
+    setTimeout(() => {
+        if (splash && splash.parentNode) {
+            splash.style.display = 'none';
+        }
+    }, 320);
+}
+window.dismissStartupSplash = dismissStartupSplash;
+
 // DOM Elements
 const chatViewport = document.getElementById('chat-viewport');
 const chatMessages = document.getElementById('chat-messages');
@@ -204,7 +247,7 @@ let queuedPanelCollapsed = false;
 let inFlightUploadsCount = 0;
 let activeUploadPromises = [];
 let enableTrainingLogging = true;
-let roleplayEnabled = true;
+let roleplayEnabled = false;
 let notificationsEnabled = localStorage.getItem('shiro_notifications_enabled') !== 'false';
 let currentLang = localStorage.getItem('shiro_lang') || 'id';
 let currentUILang = currentLang;
@@ -315,6 +358,38 @@ function updateSidebarRunningIndicators() {
             }
         });
     }
+    document.querySelectorAll('#sidebar-projects-tree .ag-proj-conv-item[data-session-id], #sidebar-pinned-list .ag-pinned-item[data-session-id]').forEach((item) => {
+        const sid = item.dataset.sessionId;
+        const running = isSessionRunning(sid);
+        const hasUnread = !running && unreadDoneSessions.has(sid) && sid !== activeSessionId;
+        item.classList.toggle('is-running', running);
+        item.classList.toggle('is-unread-done', hasUnread);
+        const rowTarget = item.classList.contains('ag-pinned-item') ? (item.querySelector('.ag-pinned-item-top') || item) : item;
+        const oldRun = rowTarget.querySelector('.ag-conv-run-indicator');
+        const oldDot = rowTarget.querySelector('.ag-conv-done-dot');
+        if (running) {
+            if (oldDot) oldDot.remove();
+            if (!oldRun) {
+                const sp = document.createElement('span');
+                sp.className = 'ag-conv-run-indicator';
+                sp.title = t('session_running_label');
+                sp.innerHTML = '<span class="ag-spinner-ring" aria-hidden="true"></span>';
+                rowTarget.insertBefore(sp, rowTarget.firstChild);
+            }
+        } else {
+            if (oldRun) oldRun.remove();
+            if (hasUnread) {
+                if (!oldDot) {
+                    const dot = document.createElement('span');
+                    dot.className = 'ag-conv-done-dot';
+                    dot.title = t('session_done_title');
+                    rowTarget.insertBefore(dot, rowTarget.firstChild);
+                }
+            } else if (oldDot) {
+                oldDot.remove();
+            }
+        }
+    });
     if (sessionSelect) {
         Array.from(sessionSelect.options).forEach((opt) => {
             const sid = opt.value;
@@ -330,12 +405,21 @@ function updateSidebarRunningIndicators() {
 
 function reattachActiveSessionRunDOM(run) {
     if (!run || !run.isRunning || run.sessionId !== activeSessionId) return;
+    if (run.latestPlanReady && typeof renderPlanVerificationCard === 'function') {
+        renderPlanVerificationCard(run.latestPlanReady);
+    }
+    if ((run.latestPlan || run.latestPendingAction) && typeof createOrUpdateAgentWorkspaceCard === 'function') {
+        createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, run.latestPlan || null, run.latestAgentStepEvent || null, run.latestPendingAction || null);
+    }
     const hasProgress = Boolean(
         run.streamText
         || run.liveThoughtText
         || (run.liveAgentSteps && run.liveAgentSteps.length)
         || (run.liveArtifacts && run.liveArtifacts.length)
         || run.activeAgentAction
+        || run.latestPlan
+        || run.latestPlanReady
+        || run.latestPendingAction
     );
     if (!hasProgress) {
         showTyping(true, run.statusText || t('status_thinking'));
@@ -508,6 +592,9 @@ const SHIRO_I18N = {
         view_preview: 'Pratinjau',
         view_terminal: 'Terminal',
         projects_label: 'Project',
+        pinned_conversations_label: 'Percakapan Tersemat',
+        pin_conversation_tooltip: 'Sematkan percakapan',
+        unpin_conversation_tooltip: 'Lepas sematan',
         clear_all_chats_tooltip: 'Hapus semua riwayat percakapan',
         automations_title: 'Automations',
         automations_hint: 'Jadwal',
@@ -557,9 +644,6 @@ const SHIRO_I18N = {
         account_btn: 'Akun',
         gemini_auto_switch_title: 'Auto-Switch Model Gemini Free / Kuota Lebih Besar',
         gemini_auto_switch_desc: 'Otomatis berpindah ke model Gemini yang tersedia jika model aktif terkena limit (429) atau tidak tersedia (404).',
-        oauth_setup_summary: 'Konfigurasi Google Cloud OAuth 2.0 Desktop Client',
-        oauth_setup_guide: 'Agar tombol langsung membuka layar login resmi accounts.google.com, buat Desktop OAuth Client ID gratis di Google Cloud Console lalu tempel di bawah ini.',
-        save_oauth_btn: 'Simpan & Aktifkan Login Google Langsung',
         open_console_btn: 'Buka Google Cloud Console',
         doc_input_placeholder: "Ketik perintah (contoh: 'Rangkum isi berkas ini' atau 'Periksa kode ini')...",
         attach_file_tooltip: 'Lampirkan banyak berkas sekaligus (kode, video MP4/WebM/MOV, PDF, Word, ZIP, TXT, dll.)',
@@ -742,7 +826,75 @@ const SHIRO_I18N = {
         notifications_toast_off: 'Notifikasi penyelesaian sesi DINONAKTIFKAN',
         paste_as_text_btn: 'Paste teks langsung',
         click_for_paste_hint: 'Klik · opsi Paste',
-        pasted_converted_toast: 'Teks berhasil diubah ke mode teks langsung'
+        pasted_converted_toast: 'Teks berhasil diubah ke mode teks langsung',
+        settings_nav_group: 'Pengaturan',
+        settings_projects_group: 'Proyek',
+        tab_general: 'Umum',
+        tab_application: 'Aplikasi',
+        tab_appearance: 'Tampilan',
+        tab_models: 'Model & Kunci API',
+        tab_skills: 'Skills & Aturan',
+        tab_account: 'Akun & Sinkronisasi',
+        tab_storage: 'Penyimpanan',
+        tab_browsers: 'Browser',
+        tab_endpoints: 'Endpoint Server',
+        google_logout_tooltip: 'Keluar Akun Google',
+        badge_free_quota: 'Gratis / Kuota Besar',
+        badge_web_brain: 'Otak Web',
+        badge_new: 'Baru',
+        mcp_sec_title: 'Gemini MCP (Otak Web & Engine Lokal)',
+        mcp_sec_sub: 'Hubungkan Gemini Web sebagai otak AI melalui server MCP bawaan ShiroHaru (port acak otomatis & tunnel Cloudflare bawaan), sementara chat dan eksekusi tool tetap berjalan di ShiroHaru.',
+        mcp_toggle_title: 'Aktifkan Gemini MCP (Mode Default Otomatis)',
+        mcp_toggle_desc: 'Nonaktif sebelum Anda nyalakan. Saat aktif, ShiroHaru menjalankan server MCP di port acak lokal, membuka tunnel Cloudflare bawaan, memunculkan model Gemini MCP tepat di bawah Gemini Auto, dan menampilkan status koneksi di menu Akun. Salin Link MCP lalu tempelkan ke Gemini Web sebagai konektor otak AI.',
+        mcp_port_lbl: 'Port Lokal (Acak):',
+        mcp_tunnel_lbl: 'Tunnel:',
+        mcp_pin_lbl: 'PIN OAuth:',
+        mcp_link_label: 'Link MCP Siap Tempel ke Gemini Web (Konektor / MCP Kustom)',
+        mcp_link_placeholder: 'Sedang membuat link tunnel MCP publik...',
+        mcp_copy_link: 'Salin Link',
+        mcp_copy_pin: 'Salin PIN',
+        mcp_open_gemini: 'Buka Gemini Web',
+        mcp_regen_tunnel: 'Buat Ulang Tunnel',
+        mcp_use_model: 'Pakai Model Gemini MCP',
+        mcp_public_ip_lbl: 'IP Publik:',
+        mcp_bridge_lbl: 'Bridge MCP:',
+        mcp_refresh_status: 'Segarkan IP & Status',
+        stg_title: 'Penyimpanan Agen & Pembersihan Otomatis',
+        stg_sub: 'File sementara, catatan sesi, dan lampiran chat dibersihkan otomatis bila tidak diperlukan. File proyek dan file yang disematkan tidak pernah disentuh.',
+        stg_cat_temp: 'File Sementara & Unduhan',
+        stg_cat_brain: 'File Memori Sesi',
+        stg_cat_att: 'Lampiran Chat',
+        stg_cat_trash: 'Sampah (Masa Tenggang)',
+        stg_btn_clear_temp: 'Bersihkan Sementara',
+        stg_btn_empty_trash: 'Kosongkan Sampah',
+        stg_btn_clear_all: 'Hapus Semua Data Agen',
+        stg_rules_title: 'Aturan Retensi & Kuota',
+        stg_autoclean_title: 'Bersihkan Data Sementara Otomatis',
+        stg_autoclean_desc: 'Otomatis menghapus file sementara setelah tugas selesai dan memadatkan memori sesi yang tidak aktif.',
+        stg_grace_lbl: 'Masa Tenggang Sampah (jam)',
+        stg_idle_lbl: 'Batas Waktu Sesi Diam (menit)',
+        stg_temp_quota_lbl: 'Kuota Sementara (MB)',
+        stg_att_quota_lbl: 'Kuota Lampiran (MB)',
+        stg_lowdisk_lbl: 'Ambang Disk Rendah (GB)',
+        br_detected_title: 'Browser PC Terdeteksi',
+        br_detected_sub: 'ShiroHaru secara default memakai browser bawaan. Browser PC hanya dipakai bila Anda memintanya secara eksplisit.',
+        br_rescan_btn: 'Pindai Ulang',
+        br_scanning: 'Memindai browser terpasang...',
+        br_controls_title: 'Target Browser & Kontrol Keamanan',
+        br_default_lbl: 'Target Default',
+        br_opt_embedded: 'Browser Bawaan ShiroHaru (Default)',
+        br_opt_system: 'Browser Sistem PC',
+        br_profile_lbl: 'Mode Profil Browser Sistem',
+        br_prof_isolated: 'Profil Agen Terisolasi (Paling Aman)',
+        br_prof_clone: 'Profil Kloning',
+        br_prof_real: 'Profil Pengguna Asli (Wajib Persetujuan Kritikal)',
+        br_allow_sys_title: 'Izinkan Agen Menggunakan Browser PC',
+        br_allow_sys_desc: 'Mengizinkan membuka browser PC terdeteksi bila diminta secara eksplisit dengan nama browsernya.',
+        br_keep_login_title: 'Simpan Login Profil Terisolasi',
+        br_keep_login_desc: 'Sematkan profil browser agen terisolasi agar sesi login tidak ikut dibersihkan otomatis.',
+        br_adblock_title: 'Pemblokir Iklan & Pelacak (Tab Agen)',
+        br_adblock_desc: 'Memblokir jaringan iklan umum, pop-under, dan unduhan file eksekusi berbahaya pada tab agen.',
+        br_copyright_notice: 'Catatan: Unduhan web melalui ShiroHaru sepenuhnya atas perintah pengguna. Anda bertanggung jawab mematuhi hak cipta dan ketentuan situs terkait.'
     },
     en: {
         new_chat: 'New chat',
@@ -804,6 +956,9 @@ const SHIRO_I18N = {
         view_preview: 'Preview',
         view_terminal: 'Terminal',
         projects_label: 'Projects',
+        pinned_conversations_label: 'Pinned Conversations',
+        pin_conversation_tooltip: 'Pin conversation',
+        unpin_conversation_tooltip: 'Unpin conversation',
         clear_all_chats_tooltip: 'Delete all conversation sessions',
         automations_title: 'Automations',
         automations_hint: 'Schedule',
@@ -853,9 +1008,6 @@ const SHIRO_I18N = {
         account_btn: 'Account',
         gemini_auto_switch_title: 'Auto-Switch Free / High-Quota Gemini Model',
         gemini_auto_switch_desc: 'Automatically switch to an available free or higher-quota Gemini version if the selected model hits rate limits (429) or is unavailable (404).',
-        oauth_setup_summary: 'Google Cloud OAuth 2.0 Desktop Client Setup',
-        oauth_setup_guide: 'To open the official accounts.google.com sign-in screen directly, create a free OAuth Desktop Client ID in Google Cloud Console and paste it below once.',
-        save_oauth_btn: 'Save & Enable Direct Google Login',
         open_console_btn: 'Open Google Cloud Console',
         doc_input_placeholder: "Type instructions (e.g., 'Summarize this file' or 'Review this code')...",
         attach_file_tooltip: 'Attach multiple files at once (code, video MP4/WebM/MOV, PDF, Word, ZIP, TXT, etc.)',
@@ -1038,7 +1190,75 @@ const SHIRO_I18N = {
         notifications_toast_off: 'Session completion notifications DISABLED',
         paste_as_text_btn: 'Paste as text',
         click_for_paste_hint: 'Click · Paste option',
-        pasted_converted_toast: 'Converted to direct text mode'
+        pasted_converted_toast: 'Converted to direct text mode',
+        settings_nav_group: 'Settings',
+        settings_projects_group: 'Projects',
+        tab_general: 'General',
+        tab_application: 'Application',
+        tab_appearance: 'Appearance',
+        tab_models: 'Models & API Keys',
+        tab_skills: 'Skills & Rules',
+        tab_account: 'Account & Sync',
+        tab_storage: 'Storage',
+        tab_browsers: 'Browsers',
+        tab_endpoints: 'Server Endpoints',
+        google_logout_tooltip: 'Sign out of Google Account',
+        badge_free_quota: 'Free / High-Quota',
+        badge_web_brain: 'Web Brain',
+        badge_new: 'New',
+        mcp_sec_title: 'Gemini MCP (Web Brain & Local Engine)',
+        mcp_sec_sub: 'Connect Gemini Web as your AI brain via ShiroHaru built-in MCP server (automatic random port & bundled Cloudflare tunnel), while chat and tool execution stay in ShiroHaru.',
+        mcp_toggle_title: 'Enable Gemini MCP (Automatic Default Mode)',
+        mcp_toggle_desc: 'Disabled until you turn it on. When enabled, ShiroHaru starts an MCP server on a random local port, opens the bundled Cloudflare tunnel, adds Gemini MCP right below Gemini Auto, and displays connection status in Account. Copy the MCP Link and paste it into Gemini Web as a connector.',
+        mcp_port_lbl: 'Local Port (Random):',
+        mcp_tunnel_lbl: 'Tunnel:',
+        mcp_pin_lbl: 'OAuth PIN:',
+        mcp_link_label: 'MCP Link Ready to Paste into Gemini Web (Connectors / Custom MCP)',
+        mcp_link_placeholder: 'Generating public MCP tunnel link...',
+        mcp_copy_link: 'Copy Link',
+        mcp_copy_pin: 'Copy PIN',
+        mcp_open_gemini: 'Open Gemini Web',
+        mcp_regen_tunnel: 'Regenerate Tunnel',
+        mcp_use_model: 'Use Gemini MCP Model',
+        mcp_public_ip_lbl: 'Public IP:',
+        mcp_bridge_lbl: 'MCP Bridge:',
+        mcp_refresh_status: 'Refresh IP & Status',
+        stg_title: 'Managed Agent Storage & Auto-Cleanup',
+        stg_sub: 'Temporary files, session brain notes, and chat attachments are cleaned automatically when no longer needed. Project and pinned files are never touched.',
+        stg_cat_temp: 'Temp & Downloads',
+        stg_cat_brain: 'Session Brain Files',
+        stg_cat_att: 'Chat Attachments',
+        stg_cat_trash: 'Trash (Grace Period)',
+        stg_btn_clear_temp: 'Clear Temp Now',
+        stg_btn_empty_trash: 'Empty Trash',
+        stg_btn_clear_all: 'Clear All Agent Data',
+        stg_rules_title: 'Retention & Quota Rules',
+        stg_autoclean_title: 'Auto-Clean Temporary Agent Data',
+        stg_autoclean_desc: 'Automatically purge ephemeral files after tasks and compact idle session brain files.',
+        stg_grace_lbl: 'Trash Grace Period (hours)',
+        stg_idle_lbl: 'Session Idle Timeout (min)',
+        stg_temp_quota_lbl: 'Temp Quota (MB)',
+        stg_att_quota_lbl: 'Attachments Quota (MB)',
+        stg_lowdisk_lbl: 'Aggressive Low-Disk Threshold (GB)',
+        br_detected_title: 'Detected PC Browsers',
+        br_detected_sub: 'ShiroHaru defaults to its built-in browser. Named PC browsers are used only when you explicitly request them.',
+        br_rescan_btn: 'Re-scan',
+        br_scanning: 'Scanning installed browsers...',
+        br_controls_title: 'Browser Target & Safety Controls',
+        br_default_lbl: 'Default Target',
+        br_opt_embedded: 'ShiroHaru Built-in Browser (Default)',
+        br_opt_system: 'System PC Browser',
+        br_profile_lbl: 'System Browser Profile Mode',
+        br_prof_isolated: 'Isolated Agent Profile (Safest)',
+        br_prof_clone: 'Cloned Profile',
+        br_prof_real: 'Real User Profile (Requires Critical Approval)',
+        br_allow_sys_title: 'Allow Agent to Use System Browsers',
+        br_allow_sys_desc: 'Permits launching detected PC browsers when explicitly requested by name.',
+        br_keep_login_title: 'Keep Isolated Agent Logins',
+        br_keep_login_desc: 'Pin the isolated agent browser profile so auto-cleanup keeps logins.',
+        br_adblock_title: 'Ad & Tracker Network Blocker (Agent Tabs)',
+        br_adblock_desc: 'Blocks common ad networks, pop-unders, and unsafe executable downloads in agent-controlled tabs.',
+        br_copyright_notice: 'Notice: Web downloads initiated through ShiroHaru are user-directed. You are responsible for respecting copyright laws and website terms of service.'
     }
 };
 
@@ -1625,7 +1845,7 @@ function renderInlineMarkdown(rawText) {
     txt = txt.replace(/`([^`\n]+)`/g, (_, innerEscaped) => {
         const looksLikePathOrFile = /^(?:[A-Za-z0-9_.\-\/\\]+\.[A-Za-z0-9]{1,10}(?::\d+)?|(?:src|app|shiro|static|templates)\/[^\s]+)$/.test(innerEscaped);
         if (looksLikePathOrFile) {
-            return stashSlot(`<button type="button" class="md-file-pill" data-copy="${innerEscaped}" onclick="copyInlineSymbol(this)" title="Salin ${innerEscaped}"><i class="ph ph-file-code"></i><span>${innerEscaped}</span></button>`);
+            return stashSlot(`<button type="button" class="md-file-pill" data-copy="${innerEscaped}" onclick="openFileOrCopyPill(this, event)" oncontextmenu="copyInlineSymbol(this); return false;" title="Buka ${innerEscaped}"><i class="ph ph-file-code"></i><span>${innerEscaped}</span></button>`);
         }
         return stashSlot(`<code>${innerEscaped}</code>`);
     });
@@ -2797,7 +3017,7 @@ function syncWebSourcesInMsg(msgEl, agentActionData) {
 function addMessage(role, content, imageUrl = null, docName = null, docUrl = null, docType = null, docText = null, agentActionData = null, msgId = null, isPinned = false, meta = null) {
     const hasText = content !== null && content !== undefined && String(content).trim().length > 0;
     const hasMultiAttach = Boolean(meta && ((meta.documents && meta.documents.length) || (meta.images && meta.images.length) || (meta.videos && meta.videos.length)));
-    const hasMeta = Boolean(hasMultiAttach || (meta && ((meta.agent_steps && meta.agent_steps.length) || meta.thought_content || (meta.artifacts && meta.artifacts.length) || meta.is_running || meta.is_streaming_mount)));
+    const hasMeta = Boolean(hasMultiAttach || (meta && ((meta.agent_steps && meta.agent_steps.length) || meta.thought_content || (meta.artifacts && meta.artifacts.length) || (meta.attachments && meta.attachments.length) || meta.is_running || meta.is_streaming_mount)));
     if (!hasText && !imageUrl && !docName && !docText && !agentActionData && !hasMeta) {
         // Jangan pernah merender pesan hantu atau bubble kosong tanpa konten
         return null;
@@ -3012,7 +3232,7 @@ function addMessage(role, content, imageUrl = null, docName = null, docUrl = nul
     if (role === 'assistant') {
         if (meta) {
             agThoughtHTML = renderAgentThoughtHTML(meta);
-            artifactsHTML = renderArtifactsHTML(meta.artifacts);
+            artifactsHTML = renderArtifactsHTML(meta.artifacts) + (typeof renderAgentAttachmentsHTML === 'function' ? renderAgentAttachmentsHTML(meta.attachments) : '');
         }
         const actionObj = agentActionData || (meta && meta.agent_action) || null;
         if (actionObj) {
@@ -3365,7 +3585,7 @@ function renderQueuedMessagesPanel() {
                     ${attachMeta}
                 </div>
                 <div class="queued-item-actions">
-                    <button type="button" class="queued-act-btn" onclick="promoteQueuedMessage(${idx})" title="${currentLang === 'en' ? 'Prioritize next' : 'Prioritaskan berikutnya'}">
+                    <button type="button" class="queued-act-btn" onclick="promoteQueuedMessage(${idx})" title="${currentLang === 'en' ? 'Send immediately (stops current run)' : 'Kirim sekarang (hentikan proses saat ini)'}">
                         <i class="ph ph-arrow-right"></i>
                     </button>
                     <button type="button" class="queued-act-btn" onclick="editQueuedMessage(${idx})" title="${currentLang === 'en' ? 'Edit in composer' : 'Ubah di kolom input'}">
@@ -3395,17 +3615,17 @@ function renderQueuedMessagesPanel() {
 function promoteQueuedMessage(idx) {
     const queuedMessages = getSessionQueue(activeSessionId);
     if (idx < 0 || idx >= queuedMessages.length) return;
-    if (!isActiveSessionGenerating()) {
-        const [item] = queuedMessages.splice(idx, 1);
-        renderQueuedMessagesPanel();
-        sendMessage(item, activeSessionId);
+    const [item] = queuedMessages.splice(idx, 1);
+    renderQueuedMessagesPanel();
+    const sid = activeSessionId;
+    if (isActiveSessionGenerating()) {
+        stopGeneration(sid);
+        setTimeout(() => {
+            sendMessage(item, sid);
+        }, 120);
         return;
     }
-    if (idx > 0) {
-        const [item] = queuedMessages.splice(idx, 1);
-        queuedMessages.unshift(item);
-        renderQueuedMessagesPanel();
-    }
+    sendMessage(item, sid);
 }
 
 function editQueuedMessage(idx) {
@@ -3556,6 +3776,14 @@ function startTriggerTimer() {
 
 // Send message main function (isolated per session so switching chats never interrupts or blocks background runs)
 async function sendMessage(overridePayload = null, explicitSessionId = null) {
+    if (window.__shiroIsBanned) {
+        if (typeof openTosBanModal === 'function') openTosBanModal();
+        return;
+    }
+    if (window.__shiroSelectedModelLocked && typeof openLockedModelNoticeForActive === 'function') {
+        openLockedModelNoticeForActive();
+        return;
+    }
     if (overridePayload && ((typeof Event !== 'undefined' && overridePayload instanceof Event) || typeof overridePayload !== 'object' || ('isTrusted' in overridePayload && !('message' in overridePayload)))) {
         overridePayload = null;
     }
@@ -3595,7 +3823,11 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         return;
     }
 
-    if ((!message && !sendingImages.length && !sendingDocs.length && !sendingVideos.length) || isSessionActivelyRunningLocally(targetSessionId)) return;
+    if (!message && !sendingImages.length && !sendingDocs.length && !sendingVideos.length) return;
+    if (isSessionActivelyRunningLocally(targetSessionId)) {
+        if (!overridePayload) return;
+        stopGeneration(targetSessionId);
+    }
 
     recentlyAbortedSessions.delete(targetSessionId);
     serverRunningSessions.delete(targetSessionId);
@@ -3638,6 +3870,34 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         run.sessionTitle = newTitle;
         const found = (currentSessionsData || []).find(s => s.id === targetSessionId);
         if (found) found.title = newTitle;
+        let treeChanged = false;
+        if (cachedProjectsTreeData) {
+            if (Array.isArray(cachedProjectsTreeData.projects)) {
+                for (const p of cachedProjectsTreeData.projects) {
+                    const hit = Array.isArray(p.sessions) ? p.sessions.find(s => s.id === targetSessionId) : null;
+                    if (hit && hit.title !== newTitle) {
+                        hit.title = newTitle;
+                        treeChanged = true;
+                    }
+                }
+            }
+            if (Array.isArray(cachedProjectsTreeData.pinned_sessions)) {
+                const phit = cachedProjectsTreeData.pinned_sessions.find(s => s.id === targetSessionId);
+                if (phit && phit.title !== newTitle) {
+                    phit.title = newTitle;
+                    treeChanged = true;
+                }
+            }
+        }
+        if (treeChanged && typeof renderProjectsTreeSessions === 'function') {
+            renderProjectsTreeSessions();
+        }
+        if (isMounted()) {
+            const norm = String(newTitle).trim().toLowerCase();
+            if (norm && norm !== 'new chat' && norm !== 'chat baru' && norm !== 'new conversation') {
+                document.title = `${newTitle} · ShiroHaru`;
+            }
+        }
     };
 
     if (isMounted()) {
@@ -3999,8 +4259,31 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                                     scrollToBottom(false);
                                 }
                             }
+                        } else if (evData.type === 'browser_cmd') {
+                            if (typeof executeEmbeddedBrowserCommand === 'function') {
+                                executeEmbeddedBrowserCommand(evData.cmd_id, evData.action, evData.args);
+                            }
+                        } else if (evData.type === 'files_changed') {
+                            if (isMounted() && typeof renderChangedFilesBar === 'function') renderChangedFilesBar(evData);
+                        } else if (evData.type === 'bg_task_update') {
+                            if (typeof renderBackgroundTasksList === 'function') renderBackgroundTasksList(evData.tasks || []);
+                        } else if (evData.type === 'checkpoint_saved') {
+                            if (typeof applyCheckpointBannerState === 'function') applyCheckpointBannerState(evData.checkpoint);
+                            if (isMounted() && typeof refreshBrainState === 'function') refreshBrainState(activeSessionId);
+                        } else if (evData.type === 'project_created') {
+                            if (typeof loadProjectsList === 'function') loadProjectsList();
+                            if (typeof loadAgentSettings === 'function') loadAgentSettings();
+                            if (typeof refreshWorkspaceTree === 'function') refreshWorkspaceTree();
+                            if (evData.active_project?.name) showToast(`Project aktif: ${evData.active_project.name}`);
+                        } else if (evData.type === 'plan_ready') {
+                            run.latestPlanReady = evData.plan_ready;
+                            if (isMounted() && typeof renderPlanVerificationCard === 'function') {
+                                renderPlanVerificationCard(evData.plan_ready);
+                            }
                         } else if (evData.type === 'agent_plan') {
                             run.lastAgentTaskId = evData.task_id;
+                            run.latestPlan = evData.plan;
+                            run.latestPendingAction = null;
                             run.statusText = 'Rencana siap · Memulai eksekusi...';
                             if (isMounted()) {
                                 createOrUpdateAgentWorkspaceCard(evData.task_id, evData.plan, null, null);
@@ -4008,14 +4291,41 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                             }
                         } else if (evData.type === 'agent_step') {
                             run.lastAgentTaskId = evData.task_id;
+                            run.latestPlan = evData.plan;
+                            run.latestAgentStepEvent = evData;
                             run.statusText = `Langkah ${evData.step_index}: ${evData.tool} (${evData.status})...`;
                             if (isMounted()) {
                                 createOrUpdateAgentWorkspaceCard(evData.task_id, evData.plan, evData, null);
                                 updateTypingStatus(run.statusText);
                             }
+                        } else if (evData.type === 'chat_attachments') {
+                            if (Array.isArray(evData.attachments) && evData.attachments.length > 0) {
+                                if (!Array.isArray(run.liveAttachments)) run.liveAttachments = [];
+                                run.liveAttachments.push(...evData.attachments);
+                                if (isMounted()) {
+                                    if (!run.assistantMsgEl) {
+                                        run.assistantMsgEl = addMessage('assistant', evData.text || '', null, null, null, null, null, null, null, false, { attachments: evData.attachments, is_streaming_mount: true });
+                                        if (run.assistantMsgEl) {
+                                            run.assistantBubble = run.assistantMsgEl.querySelector('.bubble');
+                                            run.assistantTextEl = run.assistantMsgEl.querySelector('.msg-text');
+                                        }
+                                    } else {
+                                        appendAttachmentsToMessageEl(run.assistantMsgEl, evData.attachments);
+                                    }
+                                    scrollToBottom(false);
+                                }
+                            }
+                        } else if (evData.type === 'ask_user_prompt') {
+                            if (isMounted()) {
+                                renderAskUserPromptCard(evData.question, evData.options || []);
+                            }
+                        } else if (evData.type === 'browser_target_status') {
+                            if (typeof syncBrowserCdpBadge === 'function') syncBrowserCdpBadge(evData);
                         } else if (evData.type === 'approval_required') {
                             run.awaitingApproval = true;
                             run.lastAgentTaskId = evData.task_id;
+                            run.latestPlan = evData.plan;
+                            run.latestPendingAction = evData.pending_action;
                             run.statusText = 'Menunggu persetujuan Anda...';
                             if (isMounted()) {
                                 createOrUpdateAgentWorkspaceCard(evData.task_id, evData.plan, null, evData.pending_action);
@@ -4065,6 +4375,9 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                             console.warn('[Stream Error Event]:', evData.error);
                             run.hadError = true;
                             const errMsg = evData.error || 'Terjadi gangguan koneksi pada server.';
+                            if (evData.llm_error && typeof handleLlmErrorAction === 'function') {
+                                handleLlmErrorAction(evData.llm_error);
+                            }
                             run.errorText = errMsg;
                             if (run.lastAgentTaskId && isMounted()) {
                                 createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, null, null, null, 'failed');
@@ -4159,8 +4472,11 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                 run.streamText = 'Maaf, server tidak memberikan respons lengkap (koneksi terputus atau gagal memuat jawaban).';
             }
             if (isMounted()) {
-                if (run.lastAgentTaskId && run.finalData && run.finalData.plan) {
-                    createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, run.finalData.plan, null, null, run.finalData.status || 'completed');
+                if (run.lastAgentTaskId) {
+                    createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, (run.finalData && run.finalData.plan) || null, null, null, (run.finalData && run.finalData.status) || 'completed');
+                }
+                if (run.finalData && run.finalData.changed_files && typeof renderChangedFilesBar === 'function') {
+                    renderChangedFilesBar(run.finalData.changed_files);
                 }
                 updateAssistantUI(run.streamText, true);
                 if (run.assistantMsgEl) {
@@ -4182,6 +4498,9 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                     }
                     if (run.liveArtifacts && run.liveArtifacts.length) {
                         syncArtifactsInMsg(run.assistantMsgEl, run.liveArtifacts);
+                    }
+                    if (run.liveAttachments && run.liveAttachments.length && typeof appendAttachmentsToMessageEl === 'function') {
+                        appendAttachmentsToMessageEl(run.assistantMsgEl, run.liveAttachments);
                     }
                     if (run.finalData && run.finalData.assistant_message_id) {
                         run.assistantMsgEl.dataset.msgId = run.finalData.assistant_message_id;
@@ -4411,6 +4730,18 @@ function stopGeneration(targetSessionId = activeSessionId) {
             run.abortController.abort();
         }
     }
+    fetch('/api/chat/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sid }),
+    })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+            if (d && Array.isArray(d.tasks) && typeof renderBackgroundTasksList === 'function') {
+                renderBackgroundTasksList(d.tasks);
+            }
+        })
+        .catch(() => {});
     updateSidebarRunningIndicators();
     if (sid === activeSessionId) {
         setInputLock(false);
@@ -4569,7 +4900,7 @@ function renderMessagesList(messages) {
     chatMessages.innerHTML = '';
     const validMessages = (messages || []).filter(msg => {
         const hasContent = msg.content !== null && msg.content !== undefined && String(msg.content).trim().length > 0;
-        const hasArtifacts = Array.isArray(msg.artifacts) && msg.artifacts.length > 0;
+        const hasArtifacts = (Array.isArray(msg.artifacts) && msg.artifacts.length > 0) || (Array.isArray(msg.attachments) && msg.attachments.length > 0);
         const hasMultiMedia = (Array.isArray(msg.images) && msg.images.length > 0)
             || (Array.isArray(msg.videos) && msg.videos.length > 0)
             || (Array.isArray(msg.documents) && msg.documents.length > 0);
@@ -4593,6 +4924,7 @@ function renderMessagesList(messages) {
                     thought_duration_sec: msg.thought_duration_sec ?? null,
                     agent_steps: msg.agent_steps || [],
                     artifacts: msg.artifacts || [],
+                    attachments: msg.attachments || [],
                     agent_action: msg.agent_action || null,
                     documents: msg.documents || [],
                     images: msg.images || [],
@@ -4656,6 +4988,11 @@ function highlightActiveSessionInList(targetId = activeSessionId) {
             if (isTarget) item.classList.remove('is-unread-done');
         });
     }
+    document.querySelectorAll('#sidebar-projects-tree .ag-proj-conv-item[data-session-id], #sidebar-pinned-list .ag-pinned-item[data-session-id]').forEach((item) => {
+        const isTarget = item.dataset.sessionId === targetId;
+        item.classList.toggle('active', isTarget);
+        if (isTarget) item.classList.remove('is-unread-done');
+    });
     if (sessionSelect && targetId) {
         sessionSelect.value = targetId;
     }
@@ -4778,6 +5115,9 @@ function applySessionsListUI(sessions, runningSessions = [], activeIdOverride = 
             });
         }
     }
+    if (typeof loadProjectsTreeSessions === 'function') {
+        loadProjectsTreeSessions();
+    }
 }
 
 async function loadSessions(options = {}) {
@@ -4806,7 +5146,26 @@ async function loadSessions(options = {}) {
     }
 }
 
-async function createNewSession() {
+function isDefaultDraftTitle(title) {
+    const norm = String(title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return !norm || norm === 'new conversation' || norm === 'new chat' || norm === 'chat baru' || norm === 'obrolan baru' || norm === 'untitled conversation';
+}
+
+const STANDALONE_PROJECT_ID = '__standalone__';
+
+async function createNewSession(projectIdOverride = null) {
+    const targetProjectId = projectIdOverride || (cachedProjectsTreeData?.active_is_standalone ? STANDALONE_PROJECT_ID : null);
+    const activeMeta = (currentSessionsData || []).find(s => s.id === activeSessionId);
+    const sameBucket = !targetProjectId || (activeMeta && activeMeta.project_id === targetProjectId);
+    const hasVisibleMsgs = chatMessages ? chatMessages.querySelectorAll('.message:not(#typing-indicator)').length > 0 : false;
+    if (sameBucket && !hasVisibleMsgs && !isSessionRunning(activeSessionId) && (!activeMeta || (isDefaultDraftTitle(activeMeta.title) && (activeMeta.message_count || 0) === 0))) {
+        if (typeof syncChatHeroVisibility === 'function') syncChatHeroVisibility(false);
+        if (typeof window.startHeroWaveIfVisible === 'function') window.startHeroWaveIfVisible();
+        if (userInput) userInput.focus();
+        if (window.innerWidth <= 768 && typeof closeSidebar === 'function') closeSidebar();
+        return;
+    }
+
     const seq = ++sessionSwitchSeq;
     detachAllRunDOMRefs();
     showTyping(false);
@@ -4816,7 +5175,7 @@ async function createNewSession() {
         const res = await fetch('/api/sessions/new', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ title: t('new_chat') })
+            body: JSON.stringify({ title: t('new_chat'), project_id: targetProjectId || undefined })
         });
         const data = await res.json();
         if (seq !== sessionSwitchSeq) return;
@@ -4831,22 +5190,21 @@ async function createNewSession() {
             clearAttachedImage();
             clearAttachedVideo();
 
-            chatMessages.innerHTML = `
-                <div class="message assistant">
-                    <div class="avatar shiro-avatar">${renderAvatarContent(aiProfile, 'S')}</div>
-                    <div class="bubble" data-i18n="new_session_greeting">
-                        ${t('new_session_greeting')}
-                    </div>
-                </div>
-            `;
+            chatMessages.innerHTML = '';
             if (typingIndicator && chatMessages) {
                 chatMessages.appendChild(typingIndicator);
             }
+            if (typeof syncChatHeroVisibility === 'function') syncChatHeroVisibility(false);
+            if (typeof window.startHeroWaveIfVisible === 'function') window.startHeroWaveIfVisible();
+            if (typeof loadProviderSettings === 'function') loadProviderSettings();
             renderPinnedDrawer();
             updateQuickFilesBadge();
             const drawer = document.getElementById('chat-files-drawer');
             if (drawer && !drawer.classList.contains('hidden')) {
                 renderChatFilesList();
+            }
+            if (data.tree) {
+                cachedProjectsTreeData = data.tree;
             }
             if (Array.isArray(data.sessions)) {
                 applySessionsListUI(data.sessions, data.running_sessions || [], activeSessionId);
@@ -4855,6 +5213,8 @@ async function createNewSession() {
             }
             syncActiveSessionUI();
             updateMemoryCount();
+            if (typeof refreshChangedFilesBar === 'function') refreshChangedFilesBar(activeSessionId);
+            if (typeof refreshBrainState === 'function') refreshBrainState(activeSessionId);
             if (userInput) userInput.focus();
         }
     } catch (e) {
@@ -4904,6 +5264,8 @@ async function switchSession(sessionId, force = false) {
             }
             syncActiveSessionUI();
             updateMemoryCount();
+            if (typeof refreshChangedFilesBar === 'function') refreshChangedFilesBar(activeSessionId);
+            if (typeof refreshBrainState === 'function') refreshBrainState(activeSessionId);
             if (userInput) userInput.focus();
         } else {
             activeSessionId = prevSessionId;
@@ -4922,7 +5284,7 @@ async function switchSession(sessionId, force = false) {
     }
 }
 
-async function deleteSessionById(sessionId, title) {
+async function deleteSessionById(sessionId, title, projectId = null) {
     const sessionName = title || (currentLang === 'en' ? 'this conversation' : 'percakapan ini');
     const isEnglish = currentLang === 'en';
 
@@ -4961,7 +5323,8 @@ async function deleteSessionById(sessionId, title) {
 
     if (!confirmed) return;
 
-    const seq = ++sessionSwitchSeq;
+    const deletingActive = (sessionId === activeSessionId);
+    const seq = deletingActive ? ++sessionSwitchSeq : sessionSwitchSeq;
     const runningTarget = sessionRuns.get(sessionId);
     if (runningTarget && runningTarget.isRunning && runningTarget.abortController) {
         runningTarget.aborted = true;
@@ -4972,33 +5335,51 @@ async function deleteSessionById(sessionId, title) {
     dismissSessionDoneNotifications(sessionId);
 
     try {
-        if (status) status.textContent = '...';
-        const res = await fetch(`/api/sessions/${sessionId}`, {
+        if (deletingActive && status) status.textContent = '...';
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
             method: 'DELETE'
         });
         const data = await res.json();
-        if (seq !== sessionSwitchSeq) return;
+        if (deletingActive && seq !== sessionSwitchSeq) return;
         if (data.success) {
-            activeSessionId = data.active_session_id;
-            detachAllRunDOMRefs();
-            clearAttachedDocument();
-            clearAttachedImage();
-            clearAttachedVideo();
-
-            renderMessagesList(data.messages || []);
-            if (Array.isArray(data.sessions)) {
-                applySessionsListUI(data.sessions, data.running_sessions || [], activeSessionId);
-            } else {
-                await loadSessions({ syncActive: false, renderMessages: false });
+            if (data.tree) {
+                cachedProjectsTreeData = data.tree;
+                if (typeof renderProjectsTreeSessions === 'function') renderProjectsTreeSessions();
+            } else if (typeof loadProjectsTreeSessions === 'function') {
+                loadProjectsTreeSessions();
             }
-            syncActiveSessionUI();
-            updateMemoryCount();
-        } else if (status) {
+
+            if (deletingActive) {
+                activeSessionId = data.active_session_id;
+                detachAllRunDOMRefs();
+                clearAttachedDocument();
+                clearAttachedImage();
+                clearAttachedVideo();
+
+                renderMessagesList(data.messages || []);
+                const runIds = Array.isArray(data.running_sessions) ? data.running_sessions : Array.from(sessionRuns.keys());
+                if (Array.isArray(data.sessions)) {
+                    applySessionsListUI(data.sessions, runIds, activeSessionId);
+                } else {
+                    await loadSessions({ syncActive: false, renderMessages: false });
+                }
+                syncActiveSessionUI();
+                updateMemoryCount();
+                if (typeof refreshChangedFilesBar === 'function') refreshChangedFilesBar(activeSessionId);
+                if (typeof refreshBrainState === 'function') refreshBrainState(activeSessionId);
+            } else {
+                if (Array.isArray(data.sessions) && (!projectId || projectId === data.active_project_id)) {
+                    const runIds = Array.isArray(data.running_sessions) ? data.running_sessions : Array.from(sessionRuns.keys());
+                    applySessionsListUI(data.sessions, runIds, activeSessionId);
+                }
+                updateSidebarRunningIndicators();
+            }
+        } else if (deletingActive && status) {
             status.textContent = 'Error';
         }
     } catch (e) {
         console.error("Error deleting session:", e);
-        status.textContent = 'Error';
+        if (deletingActive && status) status.textContent = 'Error';
     }
 }
 
@@ -5056,7 +5437,7 @@ document.addEventListener('click', (e) => {
 async function togglePinActiveSession() {
     toggleChatActionsMenu(false);
     try {
-        const res = await fetch(`/api/sessions/${activeSessionId}/pin`, {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(activeSessionId)}/pin`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({})
@@ -5064,6 +5445,10 @@ async function togglePinActiveSession() {
         const data = await res.json();
         if (data.success) {
             updateChatMenuPinState(data.pinned);
+            if (data.tree) {
+                cachedProjectsTreeData = data.tree;
+                if (typeof renderProjectsTreeSessions === 'function') renderProjectsTreeSessions();
+            }
             await loadSessions();
             showToast(data.pinned ? t('session_pinned_toast') : t('session_unpinned_toast'));
         } else {
@@ -5590,6 +5975,7 @@ function openSidebar() {
     try {
         localStorage.setItem('shiro_sidebar_collapsed', 'false');
     } catch (e) {}
+    if (typeof clampLayoutPanels === 'function') clampLayoutPanels();
 }
 
 function closeSidebar() {
@@ -5604,6 +5990,7 @@ function closeSidebar() {
     try {
         localStorage.setItem('shiro_sidebar_collapsed', 'true');
     } catch (e) {}
+    if (typeof clampLayoutPanels === 'function') clampLayoutPanels();
 }
 
 function toggleSidebar() {
@@ -5645,9 +6032,10 @@ function initSidebarResizer() {
         const savedWidth = localStorage.getItem('shiro_sidebar_width');
         if (savedWidth) {
             const w = parseInt(savedWidth, 10);
-            if (w >= 220 && w <= 520) {
-                document.documentElement.style.setProperty('--sidebar-width', `${w}px`);
-                sidebar.style.width = `${w}px`;
+            const clampedW = Math.min(Math.max(w, 220), 360);
+            if (!Number.isNaN(w) && w >= 220) {
+                document.documentElement.style.setProperty('--sidebar-width', `${clampedW}px`);
+                sidebar.style.width = `${clampedW}px`;
             }
         }
     } catch (e) {}
@@ -5662,6 +6050,7 @@ function initSidebarResizer() {
         startX = e.clientX;
         startWidth = sidebar.getBoundingClientRect().width;
         resizer.classList.add('is-dragging');
+        resizer.classList.remove('at-limit');
         document.body.classList.add('sidebar-resizing');
         document.addEventListener('mousemove', onMouseMove);
         document.addEventListener('mouseup', onMouseUp);
@@ -5671,7 +6060,10 @@ function initSidebarResizer() {
     const onMouseMove = (e) => {
         if (!isDragging) return;
         const deltaX = e.clientX - startX;
-        const newWidth = Math.min(Math.max(startWidth + deltaX, 220), 520);
+        const maxW = typeof getMaxSidebarWidth === 'function' ? getMaxSidebarWidth() : 360;
+        const rawNext = startWidth + deltaX;
+        const newWidth = Math.min(Math.max(rawNext, 220), maxW);
+        resizer.classList.toggle('at-limit', rawNext <= 220 || rawNext >= maxW);
         document.documentElement.style.setProperty('--sidebar-width', `${newWidth}px`);
         sidebar.style.width = `${newWidth}px`;
     };
@@ -5679,7 +6071,7 @@ function initSidebarResizer() {
     const onMouseUp = () => {
         if (!isDragging) return;
         isDragging = false;
-        resizer.classList.remove('is-dragging');
+        resizer.classList.remove('is-dragging', 'at-limit');
         document.body.classList.remove('sidebar-resizing');
         document.removeEventListener('mousemove', onMouseMove);
         document.removeEventListener('mouseup', onMouseUp);
@@ -5779,10 +6171,10 @@ function initModalTabsScroll() {
 // Event Listeners
 sendBtn.addEventListener('click', () => sendMessage());
 stopBtn.addEventListener('click', () => stopGeneration());
-if (newChatBtn) newChatBtn.addEventListener('click', createNewSession);
+if (newChatBtn) newChatBtn.addEventListener('click', () => createNewSession());
 if (sidebarNewChatBtn) {
     sidebarNewChatBtn.addEventListener('click', () => {
-        createNewSession();
+        createNewSession(STANDALONE_PROJECT_ID);
         if (window.innerWidth <= 768) closeSidebar();
     });
 }
@@ -5960,8 +6352,8 @@ const SETTINGS_TAB_META = {
         id: { title: 'Tampilan', sub: 'Sesuaikan tema Terang / Gelap dan aksen antarmuka.' }
     },
     model: {
-        en: { title: 'Models & API Keys', sub: 'Configure Sandbase AI, Google AI Studio (Gemini), and ShiroHaru-KEY.' },
-        id: { title: 'Model & Kunci API', sub: 'Atur Sandbase AI, Google AI Studio (Gemini), dan ShiroHaru-KEY.' }
+        en: { title: 'Models & API Keys', sub: 'Manage your ShiroHaru plan, server model access, local BYOK keys, and connectors.' },
+        id: { title: 'Model & Kunci API', sub: 'Kelola paket ShiroHaru, akses model server, kunci BYOK lokal, dan konektor.' }
     },
     skills: {
         en: { title: 'Skills & Rules', sub: 'Inspect discovered global and project /skills and workspace rules.' },
@@ -5975,9 +6367,17 @@ const SETTINGS_TAB_META = {
         en: { title: 'Account & Sync', sub: 'Sign in with Google, manage usage quota, and workspace identity.' },
         id: { title: 'Akun & Sinkronisasi', sub: 'Masuk dengan Google, kelola kuota pemakaian, dan identitas workspace.' }
     },
+    storage: {
+        en: { title: 'Storage', sub: 'Managed temporary files, chat attachments, and auto-cleanup rules.' },
+        id: { title: 'Penyimpanan', sub: 'Kelola file sementara, lampiran chat, dan aturan pembersihan otomatis.' }
+    },
+    browsers: {
+        en: { title: 'Browsers', sub: 'Built-in browser default, detected PC browsers, and safety controls.' },
+        id: { title: 'Browser', sub: 'Browser bawaan default, browser PC terdeteksi, dan kontrol keamanan.' }
+    },
     api: {
-        en: { title: 'Server Endpoints', sub: 'Local OpenAI-compatible REST gateway configuration.' },
-        id: { title: 'Endpoint Server', sub: 'Konfigurasi gateway REST lokal yang kompatibel OpenAI.' }
+        en: { title: 'Server Endpoints', sub: 'Local ShiroHaru REST gateway configuration.' },
+        id: { title: 'Endpoint Server', sub: 'Konfigurasi gateway REST lokal ShiroHaru.' }
     }
 };
 
@@ -6019,16 +6419,24 @@ function switchSettingsTab(tabName) {
         if (tab === 'skills' && typeof loadSkillsList === 'function') loadSkillsList();
         if (tab === 'automations' && typeof loadAutomationsList === 'function') loadAutomationsList();
         if (tab === 'model' && typeof loadProviderSettings === 'function') loadProviderSettings();
+        if (tab === 'storage' && typeof loadStorageSettingsUI === 'function') loadStorageSettingsUI();
+        if (tab === 'browsers' && typeof loadBrowsersSettingsUI === 'function') loadBrowsersSettingsUI();
         if (tab === 'account') {
-            if (typeof loadAuthSession === 'function') loadAuthSession();
+            if (typeof loadAuthSession === 'function') Promise.resolve(loadAuthSession()).catch(() => {});
             if (typeof loadUsageQuota === 'function') loadUsageQuota();
+            if (typeof loadGeminiBridgeStatus === 'function') loadGeminiBridgeStatus(false);
         }
-        if (tab === 'application' && typeof loadAgentPrefs === 'function') loadAgentPrefs();
+        if (tab === 'application') { if (typeof loadAgentPrefs === 'function') loadAgentPrefs(); if (typeof loadGeminiBridgeStatus === 'function') loadGeminiBridgeStatus(false); }
     }
 }
 
 function openSettings(defaultTab) {
-    settingsModal.classList.remove('hidden');
+    const modalEl = document.getElementById('settings-modal') || (typeof settingsModal !== 'undefined' ? settingsModal : null);
+    if (!modalEl) return;
+    modalEl.classList.remove('hidden');
+    modalEl.style.removeProperty('display');
+    modalEl.style.removeProperty('pointer-events');
+    modalEl.style.removeProperty('visibility');
     switchSettingsTab(typeof defaultTab === 'string' && defaultTab ? defaultTab : 'general');
     loadProfiles();
     loadModels();
@@ -6046,7 +6454,8 @@ function openSettings(defaultTab) {
 }
 
 function closeSettings() {
-    settingsModal.classList.add('hidden');
+    const modalEl = document.getElementById('settings-modal') || (typeof settingsModal !== 'undefined' ? settingsModal : null);
+    if (modalEl) modalEl.classList.add('hidden');
 }
 
 async function loadProfiles() {
@@ -6097,37 +6506,46 @@ async function loadProfiles() {
 }
 
 async function saveProfile(type) {
-    const formData = new FormData();
-    formData.append('type', type);
-    
+    const payload = { type };
+    let imageFile = null;
     if (type === 'user') {
-        formData.append('name', document.getElementById('user-name').value);
-        formData.append('description', document.getElementById('user-desc').value);
-        const imageFile = document.getElementById('user-image').files[0];
-        if (imageFile) {
-            formData.append('image', imageFile);
-            formData.append('image_mime', imageFile.type);
-        }
+        payload.name = document.getElementById('user-name')?.value || '';
+        payload.description = document.getElementById('user-desc')?.value || '';
+        imageFile = document.getElementById('user-image')?.files?.[0] || null;
     } else {
-        formData.append('name', document.getElementById('ai-name').value);
-        formData.append('description', document.getElementById('ai-desc').value);
-        const imageFile = document.getElementById('ai-image').files[0];
-        if (imageFile) {
-            formData.append('image', imageFile);
-            formData.append('image_mime', imageFile.type);
-        }
+        payload.name = document.getElementById('ai-name')?.value || 'ShiroHaru';
+        payload.description = document.getElementById('ai-desc')?.value || '';
+        imageFile = document.getElementById('ai-image')?.files?.[0] || null;
     }
-    
+
+    if (imageFile) {
+        try {
+            const dataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ''));
+                reader.onerror = reject;
+                reader.readAsDataURL(imageFile);
+            });
+            const commaIdx = dataUrl.indexOf(',');
+            if (commaIdx > 0) {
+                payload.image = dataUrl.slice(commaIdx + 1);
+                payload.image_mime = imageFile.type || 'image/png';
+            }
+        } catch (_) {}
+    }
+
     try {
         const response = await fetch('/api/profile/upload', {
             method: 'POST',
-            body: formData
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
         });
-        
         const data = await response.json();
         if (data.success) {
-            showToast(`Profil ${type === 'user' ? 'Anda' : 'Shiro'} disimpan.`);
+            showToast(type === 'user' ? 'Profil pengguna berhasil disimpan.' : 'Instruksi asisten berhasil disimpan.');
             loadProfiles();
+        } else {
+            showToast(data.error || 'Gagal menyimpan profil');
         }
     } catch (error) {
         console.error('Error saving profile:', error);
@@ -7099,10 +7517,20 @@ function selectLyraTier(tierId) {
         localStorage.setItem('shiro_lyra_tier', tierId);
     } catch (_) {}
     syncLyraTierUI(true, tierId);
+    if (typeof syncLyraSubmenuSelection === 'function') syncLyraSubmenuSelection();
+    if (typeof closeAgModelMenu === 'function') closeAgModelMenu();
 
     if (changed) {
         showToast(`Mode dipilih: ${LYRA_TIER_LABELS[tierId]}`);
     }
+
+    fetch('/api/providers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active_model_id: 'shiroharu' })
+    }).then(() => {
+        if (typeof loadProviderSettings === 'function') loadProviderSettings();
+    }).catch(() => {});
 
     // Simpan preferensi secara non-blocking di background tanpa mengunci tombol
     fetch('/api/models/context-tier', {
@@ -7810,10 +8238,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         targetSessionId = pathParts[2].trim();
     }
 
-    // 3. Muat sesi percakapan & pesan
+    // 3. Muat sesi percakapan & pesan (Default start di mode No Project ala Antigravity)
     try {
-        await loadSessions({ syncActive: !targetSessionId, renderMessages: !targetSessionId });
         if (targetSessionId) {
+            await loadSessions({ syncActive: false, renderMessages: false });
             try {
                 await switchSession(targetSessionId, true);
             } catch (err) {
@@ -7821,12 +8249,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 await loadChatHistory();
             }
         } else {
-            // Periksa apakah pesan sudah dirender langsung oleh loadSessions()
-            const existingMsgs = chatMessages ? chatMessages.querySelectorAll('.message:not(#typing-indicator)') : [];
-            const isOnlyGreeting = existingMsgs.length === 1 && existingMsgs[0].querySelector('[data-i18n="welcome_greeting"]');
-            if (existingMsgs.length === 0 || isOnlyGreeting) {
-                await loadChatHistory();
-            }
+            await loadProjectsTreeSessions();
+            await createNewSession(STANDALONE_PROJECT_ID);
+            if (typeof syncProjectContextBadges === 'function') syncProjectContextBadges();
+            if (typeof loadSshState === 'function') loadSshState();
         }
     } catch (e) {
         console.error('Session/Chat history init error:', e);
@@ -8014,6 +8440,16 @@ async function saveAgentSettings() {
     }
 }
 
+function toggleAgentStepLogsDrawer(taskId) {
+    const card = document.getElementById(`ag-card-${taskId}`);
+    if (!card) return;
+    const drawer = card.querySelector('.ag-step-logs-drawer');
+    const btn = card.querySelector('.ag-live-step-hist-btn');
+    if (!drawer) return;
+    const open = drawer.classList.toggle('hidden');
+    if (btn) btn.classList.toggle('is-open', !open);
+}
+
 function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approvalEvent = null, overrideStatus = null) {
     if (!taskId || !chatMessages) return null;
     const cardId = `ag-card-${taskId}`;
@@ -8023,24 +8459,63 @@ function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approv
         card = document.createElement('div');
         card.id = cardId;
         card.className = 'antigravity-plan-card';
+        card.dataset.startedAt = String(Date.now());
         card.innerHTML = `
-            <div class="ag-plan-header">
-                <div class="ag-plan-title">
-                    <i class="ph ph-terminal-window"></i>
-                    <span class="ag-goal-text">Menyusun rencana...</span>
+            <div class="ag-worked-toggle-bar" onclick="toggleAgentCardCollapse(this)" title="Show / hide execution progress">
+                <span class="ag-worked-label">
+                    <i class="ph ph-spinner"></i>
+                    <span class="ag-worked-text">Working... 0s</span>
+                </span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="ag-plan-badge">Merencanakan</span>
+                    <i class="ph ph-caret-right ag-worked-caret"></i>
                 </div>
-                <span class="ag-plan-badge">Merencanakan</span>
             </div>
-            <ul class="ag-step-list"></ul>
-            <div class="ag-step-logs"></div>
-            <div class="ag-approval-slot"></div>
+            <div class="ag-card-body">
+                <div class="ag-plan-header">
+                    <div class="ag-plan-title">
+                        <i class="ph ph-terminal-window"></i>
+                        <span class="ag-goal-text">Menyusun rencana...</span>
+                    </div>
+                </div>
+                <ul class="ag-step-list hidden"></ul>
+                <div class="ag-live-step-ticker hidden">
+                    <div class="ag-live-step-main">
+                        <span class="ag-live-step-status"><span class="ag-spinner-ring" aria-hidden="true"></span></span>
+                        <span class="ag-live-step-label">Langkah 1</span>
+                        <span class="ag-live-step-arg"></span>
+                    </div>
+                    <button type="button" class="ag-live-step-hist-btn" onclick="toggleAgentStepLogsDrawer('${escapeHtml(taskId)}')" title="Lihat detail langkah">Riwayat (0)</button>
+                </div>
+                <div class="ag-step-logs-drawer hidden">
+                    <div class="ag-step-logs"></div>
+                </div>
+                <div class="ag-approval-slot"></div>
+            </div>
         `;
         chatMessages.appendChild(card);
+
+        const startedAt = Number(card.dataset.startedAt);
+        const timerId = setInterval(() => {
+            if (!document.body.contains(card) || card.dataset.finished === '1') {
+                clearInterval(timerId);
+                return;
+            }
+            const wt = card.querySelector('.ag-worked-text');
+            if (wt) {
+                const sec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+                const mins = Math.floor(sec / 60);
+                const label = mins > 0 ? `${mins}m ${sec % 60}s` : `${sec}s`;
+                wt.textContent = (currentLang === 'id' ? `Memproses... ${label}` : `Working... ${label}`);
+            }
+        }, 1000);
+        card._workedTimerId = timerId;
     }
 
     const goalEl = card.querySelector('.ag-goal-text');
     const badgeEl = card.querySelector('.ag-plan-badge');
     const listEl = card.querySelector('.ag-step-list');
+    const tickerEl = card.querySelector('.ag-live-step-ticker');
     const logsEl = card.querySelector('.ag-step-logs');
     const approvalSlot = card.querySelector('.ag-approval-slot');
 
@@ -8062,31 +8537,91 @@ function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approv
         badgeEl.textContent = badgeLabels[badgeStatus] || badgeLabels.running;
     }
 
-    if (plan && Array.isArray(plan.steps) && listEl) {
-        listEl.innerHTML = plan.steps.map((rawSt, idx) => {
-            const st = typeof rawSt === 'string' ? { title: rawSt, status: 'pending', risk: 'exec' } : (rawSt || {});
-            const stStatus = st.status || 'pending';
-            let icon = 'ph-circle';
-            if (stStatus === 'done') icon = 'ph-check-circle';
-            else if (stStatus === 'in_progress') icon = 'ph-spinner';
-            else if (stStatus === 'awaiting_approval') icon = 'ph-shield-warning';
-            else if (stStatus === 'failed') icon = 'ph-x-circle';
-            else if (stStatus === 'skipped') icon = 'ph-minus-circle';
+    if (badgeStatus === 'completed' || badgeStatus === 'failed' || badgeStatus === 'rejected') {
+        card.dataset.finished = '1';
+        if (card._workedTimerId) {
+            clearInterval(card._workedTimerId);
+            card._workedTimerId = null;
+        }
+        const elapsedSec = Math.max(1, Math.round((Date.now() - Number(card.dataset.startedAt || Date.now())) / 1000));
+        const mins = Math.floor(elapsedSec / 60);
+        const dur = mins > 0 ? `${mins}m ${elapsedSec % 60}s` : `${elapsedSec}s`;
+        const wt = card.querySelector('.ag-worked-text');
+        const wi = card.querySelector('.ag-worked-label i');
+        if (wt) {
+            wt.textContent = badgeStatus === 'completed'
+                ? (currentLang === 'id' ? `Selesai dalam ${dur}` : `Worked for ${dur}`)
+                : (currentLang === 'id' ? `Berhenti setelah ${dur}` : `Stopped after ${dur}`);
+        }
+        if (wi) {
+            wi.className = badgeStatus === 'completed' ? 'ph ph-check-circle' : 'ph ph-x-circle';
+        }
+        const tickerStatus = card.querySelector('.ag-live-step-status');
+        if (tickerStatus) {
+            tickerStatus.innerHTML = badgeStatus === 'completed'
+                ? '<i class="ph ph-check-circle"></i>'
+                : '<i class="ph ph-x-circle"></i>';
+        }
+        if (badgeStatus === 'completed' && !card.dataset.userToggled) {
+            card.classList.add('is-collapsed');
+        }
+    } else if (approvalEvent) {
+        card.classList.remove('is-collapsed');
+    }
 
-            const risk = st.risk || 'exec';
-            const riskLabel = risk === 'admin' ? 'ADMIN / UAC' : risk;
-            const titleTxt = st.title || st.name || st.step || `Step ${idx + 1}`;
-            return `
-                <li class="ag-step-item step-${escapeHtml(stStatus)}">
-                    <i class="ph ${icon}"></i>
-                    <span>${idx + 1}. ${escapeHtml(titleTxt)}</span>
-                    <span class="ag-risk-badge risk-${escapeHtml(risk)}">${escapeHtml(riskLabel)}</span>
-                </li>
-            `;
-        }).join('');
+    if (listEl) {
+        const showExplicitSteps = Boolean(plan && plan.is_explicit && Array.isArray(plan.steps) && plan.steps.length);
+        listEl.classList.toggle('hidden', !showExplicitSteps);
+        if (showExplicitSteps) {
+            listEl.innerHTML = plan.steps.map((rawSt, idx) => {
+                const st = typeof rawSt === 'string' ? { title: rawSt, status: 'pending', risk: 'exec' } : (rawSt || {});
+                const stStatus = st.status || 'pending';
+                let icon = 'ph-circle';
+                if (stStatus === 'done') icon = 'ph-check-circle';
+                else if (stStatus === 'in_progress') icon = 'ph-spinner';
+                else if (stStatus === 'awaiting_approval') icon = 'ph-shield-warning';
+                else if (stStatus === 'failed') icon = 'ph-x-circle';
+                else if (stStatus === 'skipped') icon = 'ph-minus-circle';
+
+                const risk = st.risk || 'exec';
+                const riskLabel = risk === 'admin' ? 'ADMIN / UAC' : risk;
+                const titleTxt = st.title || st.name || st.step || `Step ${idx + 1}`;
+                return `
+                    <li class="ag-step-item step-${escapeHtml(stStatus)}">
+                        <i class="ph ${icon}"></i>
+                        <span>${idx + 1}. ${escapeHtml(titleTxt)}</span>
+                        <span class="ag-risk-badge risk-${escapeHtml(risk)}">${escapeHtml(riskLabel)}</span>
+                    </li>
+                `;
+            }).join('');
+        }
     }
 
     if (stepEvent && logsEl) {
+        const argsObj = stepEvent.args || {};
+        const shortTarget = String(argsObj.path || argsObj.command || argsObj.pattern || argsObj.query || argsObj.url || argsObj.target || '').replace(/\s+/g, ' ').trim();
+        const prefixWord = currentLang === 'en' ? 'Step' : 'Langkah';
+        const stepCountNum = Number(stepEvent.step_index || 1);
+
+        if (tickerEl) {
+            tickerEl.classList.remove('hidden');
+            const labelEl = tickerEl.querySelector('.ag-live-step-label');
+            const argEl = tickerEl.querySelector('.ag-live-step-arg');
+            const stEl = tickerEl.querySelector('.ag-live-step-status');
+            const histBtn = tickerEl.querySelector('.ag-live-step-hist-btn');
+            if (labelEl) labelEl.textContent = `${prefixWord} ${stepCountNum}: ${stepEvent.tool}`;
+            if (argEl) argEl.textContent = shortTarget ? shortTarget.slice(0, 64) : '';
+            if (stEl) {
+                stEl.innerHTML = stepEvent.status === 'error'
+                    ? '<i class="ph ph-x-circle"></i>'
+                    : '<span class="ag-spinner-ring" aria-hidden="true"></span>';
+            }
+            if (histBtn) {
+                const histWord = currentLang === 'en' ? 'History' : 'Riwayat';
+                histBtn.textContent = `${histWord} (${stepCountNum})`;
+            }
+        }
+
         const entry = document.createElement('div');
         entry.className = 'ag-log-entry';
         const argsStr = stepEvent.args ? JSON.stringify(stepEvent.args, null, 2) : '{}';
@@ -8094,7 +8629,7 @@ function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approv
         const riskTag = stepEvent.risk === 'admin' ? ' [ADMIN / UAC]' : '';
         entry.innerHTML = `
             <details>
-                <summary>${escapeHtml(stepEvent.status === 'done' ? '✓' : '✗')} Langkah ${stepEvent.step_index}: ${escapeHtml(stepEvent.tool)}${riskTag}</summary>
+                <summary>${escapeHtml(stepEvent.status === 'done' ? '✓' : '✗')} ${prefixWord} ${stepCountNum}: ${escapeHtml(stepEvent.tool)}${riskTag}</summary>
                 <pre>Args: ${escapeHtml(argsStr)}\n\nHasil:\n${escapeHtml(outStr)}</pre>
             </details>
         `;
@@ -8103,35 +8638,42 @@ function createOrUpdateAgentWorkspaceCard(taskId, plan, stepEvent = null, approv
 
     if (approvalSlot) {
         if (approvalEvent) {
+            const isCritical = Boolean(approvalEvent.critical || approvalEvent.risk === 'critical');
             const isAdmin = approvalEvent.risk === 'admin';
             const argsPretty = JSON.stringify(approvalEvent.args || {}, null, 2);
-            const adminNotice = isAdmin
-                ? '<span class="ag-risk-badge risk-admin">ADMIN / UAC</span>'
-                : `<span class="ag-risk-badge risk-${escapeHtml(approvalEvent.risk || 'exec')}">${escapeHtml(approvalEvent.risk || 'exec')}</span>`;
+            const badgeHtml = isCritical
+                ? '<span class="ag-risk-badge risk-critical">CRITICAL ACCESS</span>'
+                : (isAdmin
+                    ? '<span class="ag-risk-badge risk-admin">ADMIN / UAC</span>'
+                    : `<span class="ag-risk-badge risk-${escapeHtml(approvalEvent.risk || 'exec')}">${escapeHtml(approvalEvent.risk || 'exec')}</span>`);
             const approveAllLabel = isAdmin ? 'Izinkan Admin (Sesi Ini)' : 'Setujui Semua (Sesi Ini)';
             const approveAllDecision = isAdmin ? 'approve_admin' : 'approve_all';
+            const whatText = approvalEvent.what || approvalEvent.reason || approvalEvent.tool;
+            const whyText = approvalEvent.why || 'Tindakan ini dapat memengaruhi file, konfigurasi, atau sistem Anda.';
 
             approvalSlot.innerHTML = `
-                <div class="ag-approval-box ${isAdmin ? 'is-admin' : ''}">
+                <div class="ag-approval-box ${isCritical ? 'is-critical' : (isAdmin ? 'is-admin' : '')}">
                     <div class="ag-approval-head">
-                        <span><i class="ph ph-shield-warning"></i> Konfirmasi Diperlukan: <code>${escapeHtml(approvalEvent.tool)}</code></span>
-                        ${adminNotice}
+                        <span><i class="ph ph-shield-warning"></i> ${isCritical ? 'Persetujuan Akses Kritikal' : 'Konfirmasi Diperlukan'}: <code>${escapeHtml(approvalEvent.tool)}</code></span>
+                        ${badgeHtml}
                     </div>
-                    <div style="font-size:0.82rem;opacity:0.9;">${escapeHtml(approvalEvent.reason || '')}</div>
+                    <div class="ag-approval-detail-row"><strong>Apa:</strong> ${escapeHtml(whatText)}</div>
+                    <div class="ag-approval-detail-row"><strong>Kenapa perlu persetujuan:</strong> ${escapeHtml(whyText)}</div>
                     <pre class="ag-approval-preview">${escapeHtml(argsPretty)}</pre>
                     <div class="ag-approval-actions">
+                        <button type="button" class="btn-secondary btn-sm ag-deny-default-btn" onclick="approveAgentTask('${escapeHtml(taskId)}', 'reject', this)">
+                            <i class="ph ph-x"></i> Deny / Tolak
+                        </button>
                         <button type="button" class="btn-primary btn-sm" onclick="approveAgentTask('${escapeHtml(taskId)}', 'approve', this)">
-                            <i class="ph ph-check"></i> Setujui &amp; Jalankan
+                            <i class="ph ph-check"></i> Approve / Setujui
                         </button>
-                        <button type="button" class="btn-secondary btn-sm" onclick="approveAgentTask('${escapeHtml(taskId)}', '${approveAllDecision}', this)">
-                            <i class="ph ph-checks"></i> ${approveAllLabel}
-                        </button>
-                        <button type="button" class="btn-secondary btn-sm" onclick="approveAgentTask('${escapeHtml(taskId)}', 'reject', this)">
-                            <i class="ph ph-x"></i> Tolak
-                        </button>
+                        ${isCritical ? '' : `<button type="button" class="btn-secondary btn-sm" onclick="approveAgentTask('${escapeHtml(taskId)}', '${approveAllDecision}', this)"><i class="ph ph-checks"></i> ${approveAllLabel}</button>`}
                     </div>
                 </div>
             `;
+            // Phase 2.3: Default focus is Deny
+            const denyBtn = approvalSlot.querySelector('.ag-deny-default-btn');
+            if (denyBtn) setTimeout(() => { try { denyBtn.focus(); } catch (_) {} }, 20);
         } else if (overrideStatus === 'completed' || overrideStatus === 'rejected') {
             approvalSlot.innerHTML = '';
         }
@@ -8194,42 +8736,69 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
         let finalAction = null;
         let nextApproval = false;
 
+        const processApproveLine = (line) => {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) return;
+            const jsonStr = trimmed.slice(5).trim();
+            if (!jsonStr) return;
+            try {
+                const ev = JSON.parse(jsonStr);
+                if (ev.type === 'status') {
+                    status.textContent = ev.status || '';
+                    updateTypingStatus(ev.status || '');
+                } else if (ev.type === 'browser_cmd') {
+                    if (typeof executeEmbeddedBrowserCommand === 'function') {
+                        executeEmbeddedBrowserCommand(ev.cmd_id, ev.action, ev.args);
+                    }
+                } else if (ev.type === 'bg_task_update') {
+                    if (typeof renderBackgroundTasksList === 'function') renderBackgroundTasksList(ev.tasks || []);
+                } else if (ev.type === 'files_changed') {
+                    if (typeof renderChangedFilesBar === 'function') renderChangedFilesBar(ev);
+                } else if (ev.type === 'checkpoint_saved') {
+                    if (typeof applyCheckpointBannerState === 'function') applyCheckpointBannerState(ev.checkpoint);
+                } else if (ev.type === 'project_created') {
+                    if (typeof loadProjectsList === 'function') loadProjectsList();
+                    if (typeof refreshWorkspaceTree === 'function') refreshWorkspaceTree();
+                } else if (ev.type === 'plan_ready') {
+                    if (typeof renderPlanVerificationCard === 'function') renderPlanVerificationCard(ev.plan_ready);
+                } else if (ev.type === 'agent_plan') {
+                    createOrUpdateAgentWorkspaceCard(taskId, ev.plan, null, null);
+                } else if (ev.type === 'agent_trace_step' && ev.step?.title) {
+                    const detailTxt = ev.step.detail ? ` — ${ev.step.detail}` : '';
+                    status.textContent = `${ev.step.title}${detailTxt}`.slice(0, 90);
+                    updateTypingStatus(status.textContent);
+                } else if (ev.type === 'agent_step') {
+                    createOrUpdateAgentWorkspaceCard(taskId, ev.plan, ev, null);
+                    status.textContent = `Langkah ${ev.step_index || ''}: ${ev.tool || ''} (${ev.status || 'done'})`;
+                    updateTypingStatus(status.textContent);
+                } else if (ev.type === 'approval_required') {
+                    nextApproval = true;
+                    createOrUpdateAgentWorkspaceCard(taskId, ev.plan, null, ev.pending_action);
+                    status.textContent = 'Menunggu persetujuan Anda...';
+                } else if (ev.type === 'agent_action') {
+                    finalAction = ev.agent_action;
+                } else if (ev.type === 'token') {
+                    finalReply += ev.token || '';
+                } else if (ev.type === 'error') {
+                    showToast('Error Agent: ' + (ev.error || 'Unknown'));
+                } else if (ev.type === 'done') {
+                    finalData = ev;
+                    if (ev.reply) finalReply = ev.reply;
+                    if (ev.agent_action) finalAction = ev.agent_action;
+                }
+            } catch (_) {}
+        };
+
         while (true) {
             const { done, value } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = lines.pop();
-
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith('data:')) continue;
-                const jsonStr = trimmed.slice(5).trim();
-                if (!jsonStr) continue;
-                try {
-                    const ev = JSON.parse(jsonStr);
-                    if (ev.type === 'status') {
-                        status.textContent = ev.status || '';
-                        updateTypingStatus(ev.status || '');
-                    } else if (ev.type === 'agent_step') {
-                        createOrUpdateAgentWorkspaceCard(taskId, ev.plan, ev, null);
-                    } else if (ev.type === 'approval_required') {
-                        nextApproval = true;
-                        createOrUpdateAgentWorkspaceCard(taskId, ev.plan, null, ev.pending_action);
-                        status.textContent = 'Menunggu persetujuan Anda...';
-                    } else if (ev.type === 'agent_action') {
-                        finalAction = ev.agent_action;
-                    } else if (ev.type === 'token') {
-                        finalReply += ev.token || '';
-                    } else if (ev.type === 'error') {
-                        showToast('Error Agent: ' + (ev.error || 'Unknown'));
-                    } else if (ev.type === 'done') {
-                        finalData = ev;
-                        if (ev.reply) finalReply = ev.reply;
-                        if (ev.agent_action) finalAction = ev.agent_action;
-                    }
-                } catch (_) {}
-            }
+            for (const line of lines) processApproveLine(line);
+        }
+        if (buffer && buffer.trim()) {
+            for (const tailLine of buffer.split('\n')) processApproveLine(tailLine);
         }
 
         showTyping(false);
@@ -8238,8 +8807,14 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
             return;
         }
 
+        if (card) {
+            const slot = card.querySelector('.ag-approval-slot');
+            if (slot) slot.innerHTML = '';
+        }
         if (finalData) {
             createOrUpdateAgentWorkspaceCard(taskId, finalData.plan, null, null, finalData.status || 'completed');
+        } else {
+            createOrUpdateAgentWorkspaceCard(taskId, null, null, null, 'completed');
         }
         if (finalReply) {
             addMessage(
@@ -8391,18 +8966,26 @@ function syncQuickSecurityPillUI(mode) {
 }
 
 async function setQuickSecurityMode(mode) {
+    const prevMode = currentApprovalMode || 'ask';
+    const targetMode = mode || 'ask';
+    syncQuickSecurityPillUI(targetMode);
+    const modeSelInit = document.getElementById('agent-approval-mode');
+    if (modeSelInit) modeSelInit.value = targetMode;
     try {
         const res = await fetch('/api/agent/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ approval_mode: mode })
+            body: JSON.stringify({ approval_mode: targetMode })
         });
         const data = await res.json();
         if (res.ok && data.success) {
-            syncQuickSecurityPillUI(data.approval_mode);
+            const applied = data.approval_mode || targetMode;
+            syncQuickSecurityPillUI(applied);
             const modeSel = document.getElementById('agent-approval-mode');
-            if (modeSel) modeSel.value = data.approval_mode;
-            showToast(`Security mode: ${data.approval_mode === 'auto_all' ? 'Turbo (Autonomous)' : 'Default (Confirmation)'}`);
+            if (modeSel) modeSel.value = applied;
+            showToast(`Security mode: ${applied === 'auto_all' ? 'Turbo (Autonomous)' : 'Default (Confirmation)'}`);
+        } else {
+            syncQuickSecurityPillUI(prevMode);
         }
     } catch (e) {
         console.warn('Security mode update error:', e);
@@ -8610,100 +9193,644 @@ function handleComposerAutocompleteKeydown(e) {
     return false;
 }
 
-// --- Multi-Provider API Keys (Sandbase, Google AI Studio, ShiroHaru-KEY) ---
+// --- Commercial Plan, Entitlements, Model Registry, BYOK Keys & Terms of Service Ban UI ---
+let shiroProvidersState = null;
+let shiroEntitlementsState = null;
+let shiroLastBanPopupReason = '';
+let shiroLastLockedModalModel = null;
+window.__shiroIsBanned = false;
+window.__shiroSelectedModelLocked = false;
+
+const SHIRO_DEFAULT_MODELS = [
+    { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', byok_allowed: false, access: 'locked', expires_at: null },
+    { id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', byok_allowed: true, access: 'locked', expires_at: null },
+    { id: 'gemini-flash', label: 'Gemini Flash', provider: 'gemini', tier: 'gemini_standard', byok_allowed: true, access: 'locked', expires_at: null },
+    { id: 'sandbase', label: 'Sandbase AI', provider: 'sandbase', tier: 'sandbase', byok_allowed: true, access: 'locked', expires_at: null },
+];
+
+function computeModelUiAccess(model, providers, entState) {
+    const isBanned = Boolean(entState?.banned || entState?.user?.banned);
+    if (isBanned) {
+        return { available: false, banned: true, disabled: false, route: 'locked', badgeText: 'Terkunci', badgeClass: 'is-ban-lock' };
+    }
+    if (model.access === 'disabled' || model.enabled === false) {
+        return {
+            available: false,
+            banned: false,
+            disabled: true,
+            route: 'disabled',
+            badgeText: 'Nonaktif',
+            badgeClass: 'is-locked',
+            reason: model.disabled_reason || `Model ${model.label} sedang dinonaktifkan sementara oleh server.`,
+        };
+    }
+    const routePrefs = providers?.route_pref || {};
+    const pref = String(routePrefs[model.provider] || 'auto').toLowerCase();
+    const isNetworkOffline = (typeof navigator !== 'undefined' && navigator.onLine === false) || Boolean(entState?.network_offline);
+    const serverOk = model.access === 'server' && !isNetworkOffline;
+    const byokAllowed = model.provider !== 'shiroharu' && Boolean(model.byok_allowed);
+    const hasGemByok = Boolean(providers?.byok?.google_studio?.has_key);
+    const hasSbByok = Boolean(providers?.byok?.sandbase?.has_key && providers?.byok?.sandbase?.base_url);
+    const byokOk = byokAllowed && (model.provider === 'gemini' ? hasGemByok : (model.provider === 'sandbase' ? hasSbByok : false));
+
+    if (pref === 'server') {
+        if (serverOk) return { available: true, banned: false, disabled: false, route: 'server', badgeText: 'Server', badgeClass: 'is-server' };
+        return {
+            available: false,
+            banned: false,
+            disabled: false,
+            route: 'locked',
+            badgeText: 'Paid',
+            badgeClass: 'is-locked',
+            reason: isNetworkOffline
+                ? 'Koneksi internet perangkat Anda sedang terputus.'
+                : 'Membutuhkan paket Paid aktif atau sinkronisasi ulang akun.',
+        };
+    }
+    if (pref === 'byok') {
+        if (byokOk) return { available: true, banned: false, disabled: false, route: 'byok', badgeText: 'Your key', badgeClass: 'is-byok' };
+        if (byokAllowed) return { available: false, banned: false, disabled: false, route: 'locked', badgeText: 'Key', badgeClass: 'is-locked', reason: 'API Key pribadi (BYOK) belum diisi.' };
+        return { available: false, banned: false, disabled: false, route: 'locked', badgeText: 'Paid', badgeClass: 'is-locked', reason: 'ShiroHaru hanya tersedia lewat server secara otomatis (tanpa API Key pribadi).' };
+    }
+    if (serverOk) return { available: true, banned: false, disabled: false, route: 'server', badgeText: 'Server', badgeClass: 'is-server' };
+    if (byokOk) return { available: true, banned: false, disabled: false, route: 'byok', badgeText: 'Your key', badgeClass: 'is-byok' };
+    return {
+        available: false,
+        banned: false,
+        disabled: false,
+        route: 'locked',
+        badgeText: 'Paid',
+        badgeClass: 'is-locked',
+        reason: byokAllowed
+            ? 'Terkunci — membutuhkan paket Paid atau API Key pribadi (BYOK).'
+            : 'Terkunci — membutuhkan langganan Paid ShiroHaru (terhubung otomatis ke server).',
+    };
+}
+
+function formatExpiryCountdown(expiresAt, isOwner) {
+    if (isOwner) return { text: 'Active (Owner)', warn: false };
+    if (!expiresAt) return { text: 'Active (Permanent)', warn: false };
+    const expMs = Date.parse(expiresAt);
+    if (!Number.isFinite(expMs)) return { text: 'Active', warn: false };
+    const diffMs = expMs - Date.now();
+    const dateStr = new Date(expMs).toISOString().slice(0, 10);
+    if (diffMs <= 0) return { text: `Expired (${dateStr})`, warn: true, expired: true };
+    const days = Math.ceil(diffMs / 86400000);
+    if (days <= 1) {
+        const hrs = Math.max(1, Math.ceil(diffMs / 3600000));
+        return { text: `Active (expires ${dateStr}) — ${hrs}h left`, warn: true };
+    }
+    return { text: `Active (expires ${dateStr}) — ${days} days left`, warn: days <= 3 };
+}
+
+function openTosBanModal(reasonOverride = '') {
+    const modal = document.getElementById('shiro-tos-ban-modal');
+    const reasonEl = document.getElementById('sh-tos-ban-reason');
+    const reason = String(reasonOverride || shiroEntitlementsState?.ban_reason || shiroEntitlementsState?.user?.ban_reason || 'Akun Anda diblokir karena melanggar Terms of Service ShiroHaru.');
+    if (reasonEl) reasonEl.textContent = reason;
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeTosBanModal() {
+    const modal = document.getElementById('shiro-tos-ban-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function openModelLockModal(model, reasonText = '') {
+    if (window.__shiroIsBanned) {
+        openTosBanModal();
+        return;
+    }
+    shiroLastLockedModalModel = model || null;
+    const modal = document.getElementById('shiro-model-lock-modal');
+    const titleEl = document.getElementById('sh-lock-modal-title');
+    const reasonEl = document.getElementById('sh-lock-modal-reason');
+    const subEl = document.getElementById('sh-lock-modal-subscribe-info');
+    const byokBtn = document.getElementById('sh-lock-modal-byok-btn');
+
+    if (titleEl) titleEl.textContent = model ? `${model.label} Terkunci` : 'Model Terkunci';
+    if (reasonEl) {
+        reasonEl.textContent = reasonText
+            || (model?.byok_allowed
+                ? `Model ${model.label} membutuhkan paket Paid aktif atau API Key pribadi (BYOK).`
+                : `Model ${model?.label || 'ShiroHaru'} hanya tersedia dengan paket Paid ShiroHaru aktif.`);
+    }
+    if (subEl) {
+        subEl.textContent = shiroEntitlementsState?.subscribe_info
+            || 'Hubungi admin ShiroHaru melalui Discord untuk aktivasi atau perpanjangan paket Paid.';
+    }
+    if (byokBtn) {
+        const showByok = Boolean(model && model.byok_allowed && model.provider !== 'shiroharu' && !window.__shiroIsBanned);
+        byokBtn.classList.toggle('hidden', !showByok);
+    }
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeModelLockModal() {
+    const modal = document.getElementById('shiro-model-lock-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function openByokFromLockModal() {
+    closeModelLockModal();
+    if (typeof openSettings === 'function') openSettings('model');
+    setTimeout(() => {
+        const target = shiroLastLockedModalModel?.provider === 'sandbase'
+            ? document.getElementById('prov-sandbase-key')
+            : document.getElementById('prov-google-key');
+        if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.focus(); }
+    }, 120);
+}
+
+function openPlanFromLockModal() {
+    closeModelLockModal();
+    if (typeof openSettings === 'function') openSettings('model');
+}
+
+function openLockedModelNoticeForActive() {
+    const models = (shiroEntitlementsState?.models?.length ? shiroEntitlementsState.models : SHIRO_DEFAULT_MODELS);
+    const activeId = shiroProvidersState?.active_model_id;
+    const m = models.find(x => x.id === activeId) || models[0];
+    if (window.__shiroIsBanned) {
+        openTosBanModal();
+        return;
+    }
+    openModelLockModal(m);
+}
+
+function showActionToast(message, actionLabel = '', onAction = null) {
+    if (typeof showToast === 'function') {
+        showToast(message);
+    }
+    const toastEl = document.getElementById('toast') || document.querySelector('.toast');
+    if (toastEl && actionLabel && typeof onAction === 'function') {
+        const oldBtn = toastEl.querySelector('.sh-toast-action-btn');
+        if (oldBtn) oldBtn.remove();
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sh-toast-action-btn';
+        btn.textContent = actionLabel;
+        btn.onclick = () => { btn.remove(); onAction(); };
+        toastEl.appendChild(btn);
+    }
+}
+
+function handleLlmErrorAction(llmErr) {
+    if (!llmErr) return;
+    const code = String(llmErr.code || '');
+    const action = String(llmErr.action || '');
+    const msg = String(llmErr.message || 'Permintaan gagal.');
+
+    if (code === 'ACCOUNT_BANNED' || action === 'banned') {
+        const banReason = llmErr.ban_reason || msg;
+        shiroEntitlementsState = {
+            ...(shiroEntitlementsState || {}),
+            banned: true,
+            ban_reason: banReason,
+            models: (shiroEntitlementsState?.models || SHIRO_DEFAULT_MODELS).map(m => ({ ...m, access: 'locked', banned: true })),
+        };
+        renderCommercialModelUI();
+        openTosBanModal(banReason);
+        return;
+    }
+    if (action === 'relogin' || code === 'SESSION_INVALID') {
+        showActionToast(msg, 'Sign In', () => { if (typeof openSettings === 'function') openSettings('account'); });
+        return;
+    }
+    if (action === 'upgrade' || code === 'UPGRADE_REQUIRED') {
+        showActionToast(`Update diperlukan: ${msg}`);
+        return;
+    }
+    if (action === 'byok' || code === 'BYOK_KEY_MISSING' || code === 'BYOK_KEY_INVALID') {
+        showActionToast(msg, 'BYOK Settings', () => { if (typeof openSettings === 'function') openSettings('model'); });
+        return;
+    }
+    if (action === 'subscribe' || code === 'MODEL_LOCKED' || code === 'ENTITLEMENT_EXPIRED') {
+        const models = shiroEntitlementsState?.models || SHIRO_DEFAULT_MODELS;
+        const m = models.find(x => x.id === llmErr.model) || models.find(x => x.id === shiroProvidersState?.active_model_id);
+        openModelLockModal(m, msg);
+        syncEntitlementsAccess(null, true);
+        return;
+    }
+    if (action === 'retry') {
+        showActionToast(msg, 'Retry', () => { if (typeof sendMessage === 'function') sendMessage(); });
+        return;
+    }
+    if (typeof showToast === 'function') showToast(msg);
+}
+
+let shiroLastDiscordLinkCommand = '';
+let shiroAutoSelectingModel = false;
+
+function renderDiscordLinkCardUI(entState) {
+    const user = entState?.user || null;
+    const badge = document.getElementById('sh-discord-status-badge');
+    const nameEl = document.getElementById('discord-panel-name');
+    const subEl = document.getElementById('discord-panel-sub');
+    const oauthBtn = document.getElementById('btn-discord-oauth');
+    const codeBtn = document.getElementById('btn-discord-link-code');
+    const joinBtn = document.getElementById('btn-discord-join-server');
+
+    const linked = Boolean(user?.discord_linked || user?.discord_id);
+    const dcLabel = user?.discord_username ? `@${user.discord_username}` : (user?.discord_id || '');
+
+    if (badge) {
+        badge.textContent = linked ? 'Tertaut' : 'Belum Tertaut';
+        badge.style.opacity = linked ? '1' : '0.75';
+    }
+    if (nameEl) {
+        nameEl.textContent = linked ? `Discord Tertaut (${dcLabel})` : 'Discord Belum Tertaut';
+    }
+    if (subEl) {
+        subEl.textContent = linked
+            ? `Terhubung ke akun ShiroHaru Anda${user?.discord_id ? ' (ID: ' + user.discord_id + ')' : ''}.`
+            : 'Tautkan akun Discord agar admin dapat mengaktifkan akses penuh semua model langsung ke akun ini.';
+    }
+    if (oauthBtn) {
+        oauthBtn.classList.toggle('hidden', !entState?.discord_oauth_enabled);
+        oauthBtn.textContent = linked ? 'Ganti Discord' : 'Hubungkan Discord';
+    }
+    if (codeBtn) {
+        codeBtn.textContent = linked ? 'Perbarui Tautan' : 'Buat Kode Tautan';
+    }
+    if (joinBtn) {
+        const inv = String(entState?.discord_invite_url || '').trim();
+        joinBtn.classList.toggle('hidden', !inv);
+        if (inv) joinBtn.href = inv;
+    }
+}
+
+async function requestDiscordLinkCodeUI() {
+    const btn = document.getElementById('btn-discord-link-code');
+    const box = document.getElementById('discord-link-code-box');
+    const valEl = document.getElementById('discord-link-code-value');
+    const hintEl = document.getElementById('discord-link-code-hint');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/auth/discord/link-code', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.code) {
+            if (data?.llm_error) handleLlmErrorAction(data.llm_error);
+            else showToast(data.error || 'Silakan login akun Google terlebih dahulu sebelum membuat kode tautan Discord.');
+            return;
+        }
+        shiroLastDiscordLinkCommand = `!linkshiro ${data.code}`;
+        if (valEl) valEl.textContent = data.code;
+        if (hintEl) hintEl.textContent = 'Klik Salin Verifikasi lalu kirimkan pesan tersebut di server/bot Discord ShiroHaru (berlaku 10 menit), kemudian klik Cek Status.';
+        if (box) box.classList.remove('hidden');
+        showToast(`Kode tautan Discord dibuat: ${data.code}`);
+    } catch (e) {
+        showToast('Gagal membuat kode tautan Discord: ' + e.message);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function copyDiscordLinkCode() {
+    if (!shiroLastDiscordLinkCommand) return;
+    try {
+        await navigator.clipboard.writeText(shiroLastDiscordLinkCommand);
+        showToast(`Disalin: ${shiroLastDiscordLinkCommand}`);
+    } catch (_) {
+        showToast(shiroLastDiscordLinkCommand);
+    }
+}
+
+async function startDiscordOAuthUI(mode = 'link') {
+    try {
+        const res = await fetch('/api/auth/discord/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.auth_url) {
+            if (!data.opened_by_host) {
+                if (window.shiroDesktop?.openExternal) window.shiroDesktop.openExternal(data.auth_url);
+                else window.open(data.auth_url, '_blank');
+            }
+            showToast('Membuka otorisasi Discord di browser...');
+        } else {
+            showToast(data.error || 'OAuth Discord tidak tersedia — gunakan tombol Buat Kode Tautan.');
+        }
+    } catch (e) {
+        showToast('Gagal memulai koneksi Discord: ' + e.message);
+    }
+}
+
+function renderCommercialModelUI() {
+    const providers = shiroProvidersState || { active_model_id: null, route_pref: { gemini: 'auto', sandbase: 'auto', shiroharu: 'server' }, byok: { google_studio: {}, sandbase: {} }, connectors: { gemini_mcp: { enabled: false } } };
+    const entState = shiroEntitlementsState || { user: null, entitlements: {}, models: SHIRO_DEFAULT_MODELS, subscribe_info: '', offline: false, banned: false, ban_reason: '' };
+    const models = (Array.isArray(entState.models) && entState.models.length) ? entState.models : SHIRO_DEFAULT_MODELS;
+
+    renderDiscordLinkCardUI(entState);
+
+    const isBanned = Boolean(entState.banned || entState.user?.banned);
+    const banReason = String(entState.ban_reason || entState.user?.ban_reason || 'Akun Anda diblokir karena melanggar Terms of Service ShiroHaru.');
+    const wasBanned = window.__shiroIsBanned;
+    window.__shiroIsBanned = isBanned;
+
+    const role = String(entState.user?.role || 'user').toLowerCase();
+    const plan = isBanned ? 'banned' : (role === 'owner' ? 'owner' : String(entState.user?.plan || 'free').toLowerCase());
+
+    const badgeEl = document.getElementById('sh-plan-badge');
+    if (badgeEl) {
+        badgeEl.className = 'sh-plan-badge ' + (isBanned ? 'is-banned' : (plan === 'owner' ? 'is-owner' : (plan === 'paid' ? 'is-paid' : 'is-free')));
+        badgeEl.textContent = isBanned ? 'LOCKED — BANNED' : plan.toUpperCase();
+    }
+    const emailEl = document.getElementById('sh-plan-account-email');
+    if (emailEl) {
+        const dcInfo = entState.user?.discord_username ? ` • Discord: @${entState.user.discord_username}` : '';
+        if (entState.user?.email) {
+            emailEl.textContent = `${entState.user.display_name ? entState.user.display_name + ' • ' : ''}${entState.user.email}${dcInfo}`;
+        } else if (window.__shiroLocalAccount?.email) {
+            const loc = window.__shiroLocalAccount;
+            emailEl.textContent = window.__shiroNeedsRelogin
+                ? `${loc.name ? loc.name + ' • ' : ''}${loc.email} (Perlu Masuk Ulang untuk sinkronisasi akses)`
+                : `${loc.name ? loc.name + ' • ' : ''}${loc.email} (Menunggu sinkronisasi akses...)`;
+        } else {
+            emailEl.textContent = 'Belum login akun Google (hanya BYOK lokal yang aktif)';
+        }
+    }
+    const syncLbl = document.getElementById('sh-last-synced-label');
+    if (syncLbl) {
+        syncLbl.textContent = entState.last_synced_at
+            ? `Last synced: ${new Date(entState.last_synced_at).toLocaleTimeString()}`
+            : 'Last synced: -';
+    }
+    const subBox = document.getElementById('sh-subscribe-info-box');
+    if (subBox && entState.subscribe_info) {
+        subBox.textContent = entState.subscribe_info;
+    }
+
+    const isOffline = ((typeof navigator !== 'undefined' && navigator.onLine === false) || Boolean(entState.network_offline)) && !isBanned;
+    document.getElementById('sh-settings-offline-banner')?.classList.toggle('hidden', !isOffline);
+    document.getElementById('sh-chat-offline-banner')?.classList.toggle('hidden', !isOffline);
+    document.getElementById('ag-model-offline-note')?.classList.toggle('hidden', !isOffline);
+
+    const setBanBanner = document.getElementById('sh-settings-ban-banner');
+    const chatBanBanner = document.getElementById('sh-chat-ban-banner');
+    if (setBanBanner) {
+        setBanBanner.classList.toggle('hidden', !isBanned);
+        const msgEl = document.getElementById('sh-settings-ban-msg');
+        if (msgEl) msgEl.textContent = banReason;
+    }
+    if (chatBanBanner) {
+        chatBanBanner.classList.toggle('hidden', !isBanned);
+        const msgEl = document.getElementById('sh-chat-ban-banner-msg');
+        if (msgEl) msgEl.textContent = banReason;
+    }
+
+    if (isBanned && (!wasBanned || shiroLastBanPopupReason !== banReason)) {
+        shiroLastBanPopupReason = banReason;
+        openTosBanModal(banReason);
+    }
+
+    const accessList = document.getElementById('sh-model-access-list');
+    if (accessList) {
+        accessList.innerHTML = models.map(m => {
+            const accessInfo = computeModelUiAccess(m, providers, entState);
+            let statusHtml = '';
+            if (isBanned) {
+                statusHtml = '<span class="sh-status-locked">Terkunci — Akun Diblokir</span>';
+            } else if (accessInfo.disabled) {
+                statusHtml = '<span class="sh-status-locked">Dinonaktifkan sementara oleh server</span>';
+            } else if (m.access === 'server') {
+                const cd = formatExpiryCountdown(m.expires_at, role === 'owner');
+                statusHtml = `<span class="${cd.warn ? 'sh-status-warn' : 'sh-status-active'}">${escapeHtml(cd.text)}</span>`;
+            } else if (accessInfo.route === 'byok') {
+                statusHtml = '<span class="sh-status-active">Active via Your key (BYOK)</span>';
+            } else {
+                statusHtml = '<span class="sh-status-locked">Locked - needs Paid plan</span>';
+            }
+            const routeChip = `<span class="sh-route-badge ${accessInfo.badgeClass}">${escapeHtml(accessInfo.badgeText)}</span>`;
+            return `<div class="sh-model-access-row" data-testid="settings-model-row-${escapeHtml(m.id)}">
+                <div class="sh-model-access-name"><span>${escapeHtml(m.label)}</span>${routeChip}</div>
+                <div class="sh-model-access-meta">${statusHtml}</div>
+            </div>`;
+        }).join('');
+    }
+
+    const activeSel = document.getElementById('active-model-select');
+    if (activeSel) {
+        const curActive = providers.active_model_id || '';
+        activeSel.innerHTML = '<option value="">-- Pilih Model --</option>' + models.map(m => {
+            const acc = computeModelUiAccess(m, providers, entState);
+            const suffix = acc.banned ? ' [Terkunci]' : (acc.disabled ? ' (Nonaktif)' : (acc.available ? ` (${acc.badgeText})` : ' (Locked)'));
+            return `<option value="${escapeHtml(m.id)}" ${curActive === m.id ? 'selected' : ''}>${escapeHtml(m.label + suffix)}</option>`;
+        }).join('');
+    }
+
+    const menuItemsWrap = document.getElementById('ag-model-menu-items');
+    if (menuItemsWrap) {
+        const curActive = providers.active_model_id || '';
+        menuItemsWrap.innerHTML = models.map(m => {
+            const acc = computeModelUiAccess(m, providers, entState);
+            const selected = curActive === m.id;
+            const lockIcon = acc.banned
+                ? '<i class="ph ph-warning-circle" style="color:#f87171;"></i>'
+                : (acc.disabled
+                    ? '<i class="ph ph-power" style="color:#94a3b8;"></i>'
+                    : (!acc.available ? '<i class="ph ph-lock-simple" style="color:#fbbf24;"></i>' : ''));
+            return `<button type="button" class="ag-mm-item ${selected ? 'is-selected' : ''} ${!acc.available ? 'is-locked-model' : ''}" data-model-id="${escapeHtml(m.id)}" data-testid="model-item-${escapeHtml(m.id)}" onclick="selectComposerModel('${escapeHtml(m.id)}')">
+                <span class="ag-mm-name">${lockIcon} ${escapeHtml(m.label)} <span class="sh-route-badge ${acc.badgeClass}">${escapeHtml(acc.badgeText)}</span></span>
+                <i class="ph ph-check ag-mm-check"></i>
+            </button>`;
+        }).join('');
+    }
+
+    const activeModelObj = models.find(m => m.id === providers.active_model_id) || null;
+    const activeAccess = activeModelObj ? computeModelUiAccess(activeModelObj, providers, entState) : { available: false, banned: isBanned, badgeText: isBanned ? 'Terkunci' : 'Locked' };
+    window.__shiroSelectedModelLocked = Boolean(isBanned || !activeModelObj || !activeAccess.available);
+
+    // Auto-select first unlocked Server model (prefer ShiroHaru) if user has no active model yet
+    if (!isBanned && !providers.active_model_id && !shiroAutoSelectingModel) {
+        const firstServer = models.find(m => {
+            const a = computeModelUiAccess(m, providers, entState);
+            return a.available && a.route === 'server';
+        });
+        if (firstServer) {
+            shiroAutoSelectingModel = true;
+            fetch('/api/providers', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ active_model_id: firstServer.id }),
+            }).then(r => r.json()).then(d => {
+                if (d?.success && shiroProvidersState) {
+                    shiroProvidersState.active_model_id = d.active_model_id;
+                    renderCommercialModelUI();
+                }
+            }).catch(() => {}).finally(() => { shiroAutoSelectingModel = false; });
+        }
+    }
+
+    const pill = document.querySelector('.model-pill');
+    const pickerLabel = document.getElementById('ag-model-picker-label');
+    const displayTxt = isBanned
+        ? 'Terkunci — Akun Diblokir'
+        : (activeModelObj ? `${activeModelObj.label} (${activeAccess.badgeText})` : 'Pilih Model');
+    if (pill) pill.textContent = displayTxt;
+    if (pickerLabel) pickerLabel.textContent = displayTxt;
+
+    const mmPlan = document.getElementById('ag-mm-plan-label');
+    if (mmPlan) mmPlan.textContent = isBanned ? 'LOCKED' : plan.toUpperCase();
+    const upPlan = document.getElementById('ag-up-plan-title');
+    if (upPlan) upPlan.textContent = isBanned ? 'ShiroHaru (Terkunci)' : `ShiroHaru ${plan.toUpperCase()}`;
+
+    const sendButton = document.getElementById('send-btn');
+    if (sendButton) {
+        sendButton.disabled = window.__shiroSelectedModelLocked;
+        sendButton.title = isBanned
+            ? 'Akun diblokir (Terms of Service ShiroHaru)'
+            : (activeAccess.disabled ? activeAccess.reason : (window.__shiroSelectedModelLocked ? 'Pilih model yang aktif (Server / BYOK) untuk mengirim pesan' : 'Kirim pesan'));
+    }
+}
+
 async function loadProviderSettings() {
     try {
         const res = await fetch('/api/providers');
         if (!res.ok) return;
         const data = await res.json();
-        const activeSel = document.getElementById('active-provider-select');
-        if (activeSel && data.active_provider) activeSel.value = data.active_provider;
+        shiroProvidersState = data;
+        if (data.entitlements_state) {
+            shiroEntitlementsState = data.entitlements_state;
+        }
 
-        if (data.sandbase) {
+        const byok = data.byok || {};
+        if (byok.sandbase) {
             const k = document.getElementById('prov-sandbase-key');
             const u = document.getElementById('prov-sandbase-url');
             const m = document.getElementById('prov-sandbase-model');
-            if (k && data.sandbase.api_key_masked) k.value = data.sandbase.api_key_masked;
-            if (u && data.sandbase.base_url) u.value = data.sandbase.base_url;
-            if (m && data.sandbase.model) m.value = data.sandbase.model;
+            if (k) k.value = byok.sandbase.api_key_masked || '';
+            if (u) u.value = byok.sandbase.base_url || '';
+            if (m) m.value = byok.sandbase.model || '';
         }
-        if (data.google_studio) {
+        if (byok.google_studio) {
             const k = document.getElementById('prov-google-key');
             const m = document.getElementById('prov-google-model');
             const cm = document.getElementById('prov-google-custom-model');
-            const sw = document.getElementById('prov-google-auto-switch');
-            if (k && data.google_studio.api_key_masked) k.value = data.google_studio.api_key_masked;
-            if (m && data.google_studio.model) {
-                if (!Array.from(m.options).some(o => o.value === data.google_studio.model)) {
+            if (k) k.value = byok.google_studio.api_key_masked || '';
+            if (m && byok.google_studio.model) {
+                if (!Array.from(m.options).some(o => o.value === byok.google_studio.model)) {
                     const opt = document.createElement('option');
-                    opt.value = data.google_studio.model;
-                    opt.textContent = data.google_studio.model;
+                    opt.value = byok.google_studio.model;
+                    opt.textContent = byok.google_studio.model;
                     m.appendChild(opt);
                 }
-                m.value = data.google_studio.model;
+                m.value = byok.google_studio.model;
             }
-            if (cm && data.google_studio.custom_model) cm.value = data.google_studio.custom_model;
-            if (sw) sw.checked = data.google_studio.auto_switch_model !== false;
+            if (cm) cm.value = byok.google_studio.custom_model_id || '';
         }
-        if (data.shiroharu_key) {
-            const k = document.getElementById('prov-shiroharu-key');
-            const u = document.getElementById('prov-shiroharu-url');
-            const m = document.getElementById('prov-shiroharu-model');
-            if (k && data.shiroharu_key.api_key_masked) k.value = data.shiroharu_key.api_key_masked;
-            if (u && data.shiroharu_key.endpoint_url) u.value = data.shiroharu_key.endpoint_url;
-            if (m && data.shiroharu_key.model) m.value = data.shiroharu_key.model;
-        }
-        updateModelPillFromProvider(data);
+
+        const rpGem = document.getElementById('route-pref-gemini');
+        const rpSb = document.getElementById('route-pref-sandbase');
+        if (rpGem && data.route_pref?.gemini) rpGem.value = data.route_pref.gemini;
+        if (rpSb && data.route_pref?.sandbase) rpSb.value = data.route_pref.sandbase;
+
+        const mcpToggle = document.getElementById('connector-gemini-mcp-toggle');
+        if (mcpToggle) mcpToggle.checked = Boolean(data.connectors?.gemini_mcp?.enabled);
+
+        renderCommercialModelUI();
     } catch (e) {
         console.warn('Error loading provider settings:', e);
     }
 }
 
-function updateModelPillFromProvider(data) {
-    const pill = document.querySelector('.model-pill');
-    const pickerLabel = document.getElementById('ag-model-picker-label');
-    if (!data) return;
-    let displayTxt = 'ShiroHaru-Lyra-Agent';
-    if (data.active_provider === 'google_studio') {
-        const gm = (data.google_studio && (data.google_studio.custom_model || data.google_studio.model)) || 'gemini-3.8-flash';
-        displayTxt = data.google_studio?.auto_switch_model !== false && gm.includes('flash-lite')
-            ? 'Gemini Auto'
-            : gm;
-    } else if (data.active_provider === 'sandbase') {
-        displayTxt = (data.sandbase && data.sandbase.model) || 'Sandbase AI';
+async function syncEntitlementsAccess(btnEl = null, silent = false) {
+    const spinner = document.getElementById('sh-sync-spinner');
+    if (btnEl) btnEl.disabled = true;
+    if (spinner) spinner.classList.add('sh-spin');
+    try {
+        const res = await fetch('/api/entitlements/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: silent ? 'auto' : 'manual' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            shiroEntitlementsState = data;
+            if (data.providers) shiroProvidersState = data.providers;
+            if (typeof data.needs_relogin === 'boolean') window.__shiroNeedsRelogin = data.needs_relogin;
+            renderCommercialModelUI();
+            if (!silent && typeof showToast === 'function') {
+                if (data.banned) {
+                    showToast('Akun diblokir (Terms of Service ShiroHaru)');
+                } else if (data.network_offline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+                    showToast('Koneksi internet terputus. Periksa jaringan Anda.');
+                } else if (data.needs_relogin || (!data.user && window.__shiroLocalAccount)) {
+                    showActionToast('Sesi akun perlu diperbarui untuk menyinkronkan akses.', 'Masuk Ulang', () => startGoogleLogin(true));
+                } else if (data.user && !data.sync_error) {
+                    const planTag = String(data.user.role === 'owner' ? 'OWNER' : (data.user.plan || 'active')).toUpperCase();
+                    showToast(`Akses akun berhasil disinkronkan (${planTag}).`);
+                } else {
+                    showToast(data.sync_error || 'Sinkronisasi belum berhasil. Coba lagi sebentar.');
+                }
+            }
+            if (typeof loadAuthSession === 'function') loadAuthSession();
+            if (typeof loadUsageQuota === 'function') loadUsageQuota();
+        } else if (!silent && typeof showToast === 'function') {
+            showToast(data.error || 'Gagal menyinkronkan akses.');
+        }
+    } catch (e) {
+        if (!silent && typeof showToast === 'function') showToast('Gagal sinkronisasi: ' + e.message);
+    } finally {
+        if (btnEl) btnEl.disabled = false;
+        if (spinner) spinner.classList.remove('sh-spin');
     }
-    if (pill) pill.textContent = data.active_provider === 'google_studio' ? `ShiroHaru-Lyra (${displayTxt})` : displayTxt;
-    if (pickerLabel) pickerLabel.textContent = displayTxt;
+}
 
-    document.querySelectorAll('#ag-model-menu .ag-mm-item[data-provider]').forEach(btn => {
-        const matchesProv = btn.dataset.provider === data.active_provider;
-        const curModel = data.active_provider === 'google_studio'
-            ? (data.google_studio?.custom_model || data.google_studio?.model || '')
-            : (data.active_provider === 'sandbase' ? (data.sandbase?.model || '') : 'ShiroHaru-Lyra-Agent');
-        btn.classList.toggle('is-selected', matchesProv && (!btn.dataset.model || btn.dataset.model === curModel));
-    });
+async function onSettingsActiveModelChange(modelId) {
+    if (!modelId) return;
+    await selectComposerModel(modelId);
+}
+
+async function toggleGeminiMcpConnector(enabled) {
+    try {
+        const res = await fetch('/api/gemini-bridge/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: Boolean(enabled) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            if (shiroProvidersState) {
+                shiroProvidersState.connectors = { gemini_mcp: { enabled: Boolean(enabled) } };
+            }
+            if (typeof showToast === 'function') showToast(enabled ? 'Konektor Gemini MCP diaktifkan.' : 'Konektor Gemini MCP dinonaktifkan.');
+        }
+    } catch (e) {
+        if (typeof showToast === 'function') showToast('Gagal mengubah konektor Gemini MCP: ' + e.message);
+    }
+}
+
+function updateModelPillFromProvider(data) {
+    if (data) {
+        shiroProvidersState = data;
+        if (data.entitlements_state) shiroEntitlementsState = data.entitlements_state;
+    }
+    renderCommercialModelUI();
 }
 
 async function saveProviderSettings() {
-    const sw = document.getElementById('prov-google-auto-switch');
     const payload = {
-        active_provider: document.getElementById('active-provider-select')?.value || 'shiroharu_key',
-        sandbase: {
-            api_key: document.getElementById('prov-sandbase-key')?.value.trim() || '',
-            base_url: document.getElementById('prov-sandbase-url')?.value.trim() || 'https://api.sandbase.ai/v1',
-            model: document.getElementById('prov-sandbase-model')?.value.trim() || ''
+        active_model_id: document.getElementById('active-model-select')?.value || shiroProvidersState?.active_model_id || null,
+        route_pref: {
+            gemini: document.getElementById('route-pref-gemini')?.value || 'auto',
+            sandbase: document.getElementById('route-pref-sandbase')?.value || 'auto',
+            shiroharu: 'server',
         },
-        google_studio: {
-            api_key: document.getElementById('prov-google-key')?.value.trim() || '',
-            model: document.getElementById('prov-google-model')?.value || 'gemini-3.8-flash',
-            custom_model: document.getElementById('prov-google-custom-model')?.value.trim() || '',
-            auto_switch_model: sw ? Boolean(sw.checked) : true
+        byok: {
+            google_studio: {
+                api_key: document.getElementById('prov-google-key')?.value.trim() || '',
+                model: document.getElementById('prov-google-model')?.value || 'gemini-2.5-flash',
+                custom_model_id: document.getElementById('prov-google-custom-model')?.value.trim() || '',
+            },
+            sandbase: {
+                api_key: document.getElementById('prov-sandbase-key')?.value.trim() || '',
+                base_url: document.getElementById('prov-sandbase-url')?.value.trim() || '',
+                model: document.getElementById('prov-sandbase-model')?.value.trim() || '',
+            },
         },
-        shiroharu_key: {
-            api_key: document.getElementById('prov-shiroharu-key')?.value.trim() || '',
-            endpoint_url: document.getElementById('prov-shiroharu-url')?.value.trim() || '',
-            model: document.getElementById('prov-shiroharu-model')?.value.trim() || 'ShiroHaru-Lyra-Agent'
-        }
     };
     try {
         const res = await fetch('/api/providers', {
@@ -8714,7 +9841,7 @@ async function saveProviderSettings() {
         const data = await res.json();
         if (res.ok && data.success) {
             updateModelPillFromProvider(data);
-            showToast('Konfigurasi API Key berhasil disimpan');
+            showToast('Konfigurasi BYOK & Route Preference berhasil disimpan');
         } else {
             showToast(data.error || 'Gagal menyimpan konfigurasi provider');
         }
@@ -8737,12 +9864,6 @@ async function testProvider(providerId, btnEl) {
         config = {
             api_key: document.getElementById('prov-google-key')?.value.trim() || ''
         };
-    } else if (providerId === 'shiroharu_key') {
-        config = {
-            api_key: document.getElementById('prov-shiroharu-key')?.value.trim() || '',
-            endpoint_url: document.getElementById('prov-shiroharu-url')?.value.trim() || '',
-            model: document.getElementById('prov-shiroharu-model')?.value.trim() || ''
-        };
     }
     try {
         const res = await fetch('/api/providers/test', {
@@ -8752,6 +9873,9 @@ async function testProvider(providerId, btnEl) {
         });
         const data = await res.json();
         showToast(data.success ? data.message : (data.error || 'Koneksi gagal'));
+        if (data.success && typeof loadProviderSettings === 'function') {
+            await loadProviderSettings();
+        }
     } catch (e) {
         showToast('Error pengujian koneksi: ' + e.message);
     } finally {
@@ -8771,9 +9895,10 @@ async function fetchGeminiModels() {
         const sel = document.getElementById('prov-google-model');
         if (sel && Array.isArray(data.models) && data.models.length) {
             const cur = sel.value;
-            sel.innerHTML = data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-            if (cur && data.models.includes(cur)) sel.value = cur;
-            showToast(`Memuat ${data.models.length} versi model Gemini`);
+            const ids = data.models.map(m => (typeof m === 'string' ? m : m.id)).filter(Boolean);
+            sel.innerHTML = ids.map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join('');
+            if (cur && ids.includes(cur)) sel.value = cur;
+            showToast(`Memuat ${ids.length} versi model Gemini`);
         }
     } catch (e) {
         showToast('Gagal mengambil daftar model Gemini');
@@ -8787,10 +9912,20 @@ async function loadAuthSession() {
         if (!res.ok) return;
         const data = await res.json();
         const acc = data.account;
+        window.__shiroLocalAccount = acc || null;
+        window.__shiroNeedsRelogin = Boolean(data.needs_relogin);
+        if (data.entitlements_state) {
+            shiroEntitlementsState = data.entitlements_state;
+        }
+        renderCommercialModelUI();
         const nameTxt = acc ? acc.name : t('sign_in_google');
         const emailTxt = acc ? (acc.email || 'Authenticated') : t('sync_sessions_projects');
         const initial = acc && acc.name ? acc.name[0].toUpperCase() : 'G';
-        const picHtml = acc && acc.picture ? `<img src="${escapeHtml(acc.picture)}" alt="${escapeHtml(nameTxt)}">` : escapeHtml(initial);
+        const avatarSrc = acc ? (acc.avatar_url || acc.picture || '') : '';
+        const fallbackAttr = escapeHtml(initial);
+        const picHtml = avatarSrc
+            ? `<img src="${escapeHtml(avatarSrc)}" alt="" referrerpolicy="no-referrer" onerror="this.parentElement.textContent='${fallbackAttr}'">`
+            : fallbackAttr;
 
         ['sidebar-account-avatar', 'settings-footer-avatar', 'auth-panel-avatar'].forEach(id => {
             const el = document.getElementById(id);
@@ -8806,17 +9941,20 @@ async function loadAuthSession() {
         });
         const pName = document.getElementById('auth-panel-name');
         const pEmail = document.getElementById('auth-panel-email');
+        const btnIn = document.getElementById('btn-google-signin');
         const btnOut = document.getElementById('btn-google-logout');
+        const sideOut = document.getElementById('sidebar-google-logout-btn');
         const devSuffix = data.is_developer ? ' · Developer Unlimited' : '';
-        if (pName) pName.textContent = acc ? (acc.name + devSuffix) : 'Not Signed In';
-        if (pEmail) pEmail.textContent = acc ? acc.email : 'Sign in directly with Google (accounts.google.com)';
-        if (btnOut) btnOut.classList.toggle('hidden', !acc);
-        const setupBox = document.getElementById('oauth-setup-box');
-        if (setupBox) setupBox.open = Boolean(!data.has_client_id && !acc);
-        const cidInput = document.getElementById('google-oauth-client-id');
-        if (cidInput && data.google_client_id && !cidInput.value.trim()) {
-            cidInput.value = data.google_client_id;
+        if (pName) pName.textContent = acc ? (acc.name + devSuffix) : (currentLang === 'id' ? 'Belum Masuk' : 'Not Signed In');
+        if (pEmail) pEmail.textContent = acc ? acc.email : (currentLang === 'id' ? 'Masuk langsung dengan Google (Tanpa Setup)' : 'Sign in directly with Google (No Setup Required)');
+        if (btnIn) {
+            btnIn.textContent = acc ? (currentLang === 'id' ? 'Ganti Akun' : 'Switch Account') : (currentLang === 'id' ? 'Masuk dengan Google' : 'Sign in with Google');
+            btnIn.classList.toggle('btn-primary', !acc);
+            btnIn.classList.toggle('btn-secondary', Boolean(acc));
         }
+        if (btnOut) btnOut.classList.toggle('hidden', !acc);
+        if (sideOut) sideOut.classList.toggle('hidden', !acc);
+        if (typeof loadGeminiBridgeStatus === 'function') loadGeminiBridgeStatus(false);
         if (data.quota) renderUsageQuotaUI(data.quota);
     } catch (e) {
         console.warn('Auth session check error:', e);
@@ -8825,8 +9963,12 @@ async function loadAuthSession() {
 
 let googleLoginPollTimer = null;
 let lastAuthEmailToast = '';
+let isGoogleLoginInFlight = false;
 
-async function startGoogleLogin() {
+async function startGoogleLogin(switchAccount = false) {
+    if (isGoogleLoginInFlight) return;
+    isGoogleLoginInFlight = true;
+
     if (googleLoginPollTimer) {
         clearInterval(googleLoginPollTimer);
         googleLoginPollTimer = null;
@@ -8835,20 +9977,13 @@ async function startGoogleLogin() {
         const res = await fetch('/api/auth/google/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ open_browser: true })
+            body: JSON.stringify({ open_browser: true, switch_account: Boolean(switchAccount) })
         });
         const data = await res.json();
-        if (data.needs_oauth_setup) {
-            if (typeof openSettings === 'function') openSettings('account');
-            const setupBox = document.getElementById('oauth-setup-box');
-            if (setupBox) setupBox.open = true;
-            setTimeout(() => {
-                const cidEl = document.getElementById('google-oauth-client-id');
-                if (cidEl) cidEl.focus();
-            }, 100);
-            showToast(data.message || (currentLang === 'id'
-                ? 'Masukkan Google Desktop OAuth Client ID sekali untuk membuka accounts.google.com langsung.'
-                : 'Add a Google Desktop OAuth Client ID once to open accounts.google.com directly.'));
+        if (data.already_signed_in) {
+            await loadAuthSession();
+            if (typeof loadProviderSettings === 'function') await loadProviderSettings();
+            showToast('Already signed in');
             return;
         }
         if (data.success && data.auth_url) {
@@ -8862,7 +9997,7 @@ async function startGoogleLogin() {
             let pollCount = 0;
             googleLoginPollTimer = setInterval(async () => {
                 pollCount += 1;
-                if (pollCount > 80) {
+                if (pollCount > 120) {
                     clearInterval(googleLoginPollTimer);
                     googleLoginPollTimer = null;
                     return;
@@ -8873,7 +10008,8 @@ async function startGoogleLogin() {
                     if (sData.authenticated && sData.account) {
                         clearInterval(googleLoginPollTimer);
                         googleLoginPollTimer = null;
-                        loadAuthSession();
+                        await loadAuthSession();
+                        if (typeof loadProviderSettings === 'function') await loadProviderSettings();
                         loadProjectsList();
                         loadUsageQuota();
                         loadSessions();
@@ -8883,55 +10019,24 @@ async function startGoogleLogin() {
                             showToast(`Signed in: ${signedEmail}`);
                         }
                     }
-                } catch (err) {}
+                } catch (_) {}
             }, 1500);
         } else {
-            showToast(data.error || data.message || 'Failed to start Google sign-in');
+            showToast(data.error || data.message || 'Failed to start sign-in');
         }
     } catch (e) {
-        showToast('Failed to start Google sign-in: ' + e.message);
-    }
-}
-
-async function saveGoogleOAuthConfig() {
-    const cidEl = document.getElementById('google-oauth-client-id');
-    const secEl = document.getElementById('google-oauth-client-secret');
-    const clientId = (cidEl?.value || '').trim();
-    const clientSecret = (secEl?.value || '').trim();
-    if (!clientId || !clientId.includes('.apps.googleusercontent.com')) {
-        showToast(currentLang === 'id'
-            ? 'Masukkan Desktop OAuth Client ID yang valid (*.apps.googleusercontent.com).'
-            : 'Enter a valid Desktop OAuth Client ID (*.apps.googleusercontent.com).');
-        if (cidEl) cidEl.focus();
-        return;
-    }
-    try {
-        const res = await fetch('/api/auth/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                google_client_id: clientId,
-                google_client_secret: clientSecret
-            })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            if (secEl) secEl.value = '';
-            showToast(currentLang === 'id'
-                ? 'Konfigurasi Google OAuth disimpan. Membuka login Google...'
-                : 'Google OAuth Client saved. Launching Google Sign-In...');
-            await loadAuthSession();
-            await startGoogleLogin();
-        } else {
-            showToast(data.error || 'Failed to save Google OAuth config.');
-        }
-    } catch (e) {
-        showToast('Failed to save Google OAuth config: ' + e.message);
+        showToast('Failed to start sign-in: ' + e.message);
+    } finally {
+        isGoogleLoginInFlight = false;
     }
 }
 
 async function logoutGoogleAccount() {
     await fetch('/api/auth/logout', { method: 'POST' });
+    if (window.shiroDesktop && typeof window.shiroDesktop.googleNativeLogout === 'function') {
+        await window.shiroDesktop.googleNativeLogout();
+    }
+    lastAuthEmailToast = '';
     loadAuthSession();
     loadUsageQuota();
     loadProjectsList();
@@ -9049,6 +10154,103 @@ function updateUsagePopoverUI(q) {
     }
 }
 
+function toggleComposerPlusMenu(forceOpen) {
+    const menu = document.getElementById('composer-plus-menu');
+    const btn = document.getElementById('composer-plus-btn');
+    if (!menu) return;
+    const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !shouldOpen);
+    if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+    if (shouldOpen) closeAgModelMenu();
+}
+
+function closeComposerPlusMenu() {
+    toggleComposerPlusMenu(false);
+}
+
+let agUsageCloseTimer = null;
+let agLyraCloseTimer = null;
+let agUsagePinnedOpen = false;
+
+function positionAgModelMenu() {
+    const menu = document.getElementById('ag-model-menu');
+    const btn = document.getElementById('ag-model-picker-btn');
+    if (!menu || !btn || menu.classList.contains('hidden')) return;
+    const btnRect = btn.getBoundingClientRect();
+    const menuWidth = menu.offsetWidth || 280;
+    const left = Math.max(8, Math.min(btnRect.left, window.innerWidth - menuWidth - 8));
+    const bottom = Math.max(8, window.innerHeight - btnRect.top + 8);
+    menu.style.left = `${left}px`;
+    menu.style.right = 'auto';
+    menu.style.top = 'auto';
+    menu.style.bottom = `${bottom}px`;
+}
+
+function positionAgSubPopover(popoverEl, anchorEl) {
+    const menu = document.getElementById('ag-model-menu');
+    if (!popoverEl || !menu || menu.classList.contains('hidden') || popoverEl.classList.contains('hidden')) return;
+    const menuRect = menu.getBoundingClientRect();
+    const anchorRect = anchorEl ? anchorEl.getBoundingClientRect() : menuRect;
+    const popWidth = popoverEl.offsetWidth || 260;
+    const popHeight = popoverEl.offsetHeight || 180;
+
+    if (menuRect.right + 8 + popWidth <= window.innerWidth - 10) {
+        const left = menuRect.right + 8;
+        const maxTop = Math.max(8, window.innerHeight - popHeight - 8);
+        const top = Math.max(8, Math.min(anchorRect.top - 6, maxTop));
+        popoverEl.style.left = `${left}px`;
+        popoverEl.style.top = `${top}px`;
+        popoverEl.style.bottom = 'auto';
+        popoverEl.style.right = 'auto';
+    } else if (menuRect.left - 8 - popWidth >= 10) {
+        const left = menuRect.left - 8 - popWidth;
+        const maxTop = Math.max(8, window.innerHeight - popHeight - 8);
+        const top = Math.max(8, Math.min(anchorRect.top - 6, maxTop));
+        popoverEl.style.left = `${left}px`;
+        popoverEl.style.top = `${top}px`;
+        popoverEl.style.bottom = 'auto';
+        popoverEl.style.right = 'auto';
+    } else {
+        const left = Math.max(8, Math.min(menuRect.left, window.innerWidth - popWidth - 8));
+        const bottom = Math.max(8, window.innerHeight - menuRect.top + 8);
+        popoverEl.style.left = `${left}px`;
+        popoverEl.style.top = 'auto';
+        popoverEl.style.bottom = `${bottom}px`;
+        popoverEl.style.right = 'auto';
+    }
+}
+
+function toggleAgLyraSubmenu(forceOpen) {
+    const sub = document.getElementById('ag-lyra-tier-submenu');
+    if (!sub) return;
+    const shouldOpen = Boolean(forceOpen);
+    if (shouldOpen) {
+        agUsagePinnedOpen = false;
+        clearTimeout(agUsageCloseTimer);
+        const pop = document.getElementById('ag-usage-popover');
+        if (pop) pop.classList.add('hidden');
+    }
+    sub.classList.toggle('hidden', !shouldOpen);
+    if (shouldOpen) {
+        syncLyraSubmenuSelection();
+        const anchor = sub.closest('.ag-mm-tier-parent');
+        positionAgSubPopover(sub, anchor);
+    }
+}
+
+function syncLyraSubmenuSelection() {
+    const sub = document.getElementById('ag-lyra-tier-submenu');
+    const badge = document.getElementById('ag-mm-lyra-tier-badge');
+    const cur = (typeof activeLyraTier !== 'undefined' && activeLyraTier) ? activeLyraTier : 'high';
+    const shortLabels = { low: 'Low', medium: 'Medium', high: 'High', extra_high: 'Extra High', ultra_high: 'Ultra High' };
+    if (badge) badge.textContent = shortLabels[cur] || 'High';
+    if (sub) {
+        sub.querySelectorAll('.ag-mm-item[data-lyra-tier]').forEach(el => {
+            el.classList.toggle('is-selected', el.getAttribute('data-lyra-tier') === cur);
+        });
+    }
+}
+
 function toggleAgModelMenu(forceOpen) {
     const menu = document.getElementById('ag-model-menu');
     const btn = document.getElementById('ag-model-picker-btn');
@@ -9057,15 +10259,16 @@ function toggleAgModelMenu(forceOpen) {
     menu.classList.toggle('hidden', !shouldOpen);
     if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
     if (!shouldOpen) {
+        clearTimeout(agUsageCloseTimer);
+        clearTimeout(agLyraCloseTimer);
+        agUsagePinnedOpen = false;
         toggleAgUsagePopover(false);
+        toggleAgLyraSubmenu(false);
     } else {
-        const curText = (document.getElementById('ag-model-picker-label')?.textContent || '').trim().toLowerCase();
-        menu.querySelectorAll('.ag-mm-item[data-provider]').forEach(item => {
-            const p = (item.getAttribute('data-provider') || '').toLowerCase();
-            const m = (item.getAttribute('data-model') || '').toLowerCase();
-            const active = (m && curText.includes(m)) || (p === 'shiroharu_key' && curText.includes('shiroharu-lyra')) || (p === 'sandbase' && curText.includes('sandbase'));
-            item.classList.toggle('active', active);
-        });
+        closeComposerPlusMenu();
+        renderCommercialModelUI();
+        syncLyraSubmenuSelection();
+        positionAgModelMenu();
     }
 }
 
@@ -9073,40 +10276,123 @@ function closeAgModelMenu() {
     toggleAgModelMenu(false);
 }
 
-function toggleAgUsagePopover(forceOpen) {
+function toggleAgUsagePopover(forceOpen, fromClick = false) {
     const pop = document.getElementById('ag-usage-popover');
     if (!pop) return;
     const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
+    if (fromClick) {
+        agUsagePinnedOpen = shouldOpen;
+    } else if (!shouldOpen) {
+        agUsagePinnedOpen = false;
+    }
+    if (shouldOpen) {
+        clearTimeout(agLyraCloseTimer);
+        const sub = document.getElementById('ag-lyra-tier-submenu');
+        if (sub) sub.classList.add('hidden');
+    }
     pop.classList.toggle('hidden', !shouldOpen);
-    if (shouldOpen && typeof loadUsageQuota === 'function') {
-        loadUsageQuota();
+    if (shouldOpen) {
+        const trigger = document.getElementById('ag-view-usage-btn');
+        positionAgSubPopover(pop, trigger);
+        if (typeof loadUsageQuota === 'function') loadUsageQuota();
     }
 }
 
-async function selectComposerModel(provider, model) {
+function initAgModelPickerEvents() {
+    const menu = document.getElementById('ag-model-menu');
+    const usageBtn = document.getElementById('ag-view-usage-btn');
+    const usagePop = document.getElementById('ag-usage-popover');
+    const tierParent = menu ? menu.querySelector('.ag-mm-tier-parent') : null;
+    if (!menu || menu.dataset.eventsBound === '1') return;
+    menu.dataset.eventsBound = '1';
+
+    if (usageBtn) {
+        usageBtn.addEventListener('mouseenter', () => {
+            clearTimeout(agUsageCloseTimer);
+            clearTimeout(agLyraCloseTimer);
+            toggleAgUsagePopover(true, false);
+        });
+        usageBtn.addEventListener('mouseleave', () => {
+            if (agUsagePinnedOpen) return;
+            clearTimeout(agUsageCloseTimer);
+            agUsageCloseTimer = setTimeout(() => toggleAgUsagePopover(false), 150);
+        });
+    }
+    if (usagePop) {
+        usagePop.addEventListener('mouseenter', () => {
+            clearTimeout(agUsageCloseTimer);
+        });
+        usagePop.addEventListener('mouseleave', () => {
+            if (agUsagePinnedOpen) return;
+            clearTimeout(agUsageCloseTimer);
+            agUsageCloseTimer = setTimeout(() => toggleAgUsagePopover(false), 150);
+        });
+    }
+    if (tierParent) {
+        tierParent.addEventListener('mouseenter', () => {
+            clearTimeout(agLyraCloseTimer);
+            clearTimeout(agUsageCloseTimer);
+            agUsagePinnedOpen = false;
+            toggleAgUsagePopover(false);
+            toggleAgLyraSubmenu(true);
+        });
+        tierParent.addEventListener('mouseleave', () => {
+            clearTimeout(agLyraCloseTimer);
+            agLyraCloseTimer = setTimeout(() => toggleAgLyraSubmenu(false), 150);
+        });
+    }
+    menu.querySelectorAll('.ag-mm-item').forEach((item) => {
+        if (item === usageBtn || item.closest('.ag-mm-tier-parent')) return;
+        item.addEventListener('mouseenter', () => {
+            clearTimeout(agUsageCloseTimer);
+            clearTimeout(agLyraCloseTimer);
+            agUsagePinnedOpen = false;
+            toggleAgUsagePopover(false);
+            toggleAgLyraSubmenu(false);
+        });
+    });
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        closeAgModelMenu();
+    }
+});
+
+async function selectComposerModel(modelId) {
     closeAgModelMenu();
-    const body = { active_provider: provider };
-    if (provider === 'google_studio' && model) {
-        body.google_studio = { model };
-        const gmInput = document.getElementById('prov-google-model');
-        if (gmInput) gmInput.value = model;
-    } else if (provider === 'sandbase' && model) {
-        body.sandbase = { model };
-        const sbInput = document.getElementById('prov-sandbase-model');
-        if (sbInput) sbInput.value = model;
+    if (window.__shiroIsBanned) {
+        openTosBanModal();
+        return;
+    }
+    const models = (shiroEntitlementsState?.models?.length ? shiroEntitlementsState.models : SHIRO_DEFAULT_MODELS);
+    const m = models.find(x => x.id === modelId);
+    if (!m) {
+        showToast('Model tidak dikenal.');
+        return;
+    }
+    const acc = computeModelUiAccess(m, shiroProvidersState, shiroEntitlementsState);
+    if (acc.disabled) {
+        showToast(acc.reason || `Model ${m.label} sedang dinonaktifkan sementara oleh server.`);
+        return;
+    }
+    if (!acc.available) {
+        openModelLockModal(m, acc.reason);
+        return;
     }
     try {
         const res = await fetch('/api/providers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
+            body: JSON.stringify({ active_model_id: m.id }),
         });
-        if (res.ok) {
-            if (typeof loadProviderSettings === 'function') await loadProviderSettings();
-            showToast(currentLang === 'id' ? `Model aktif: ${model}` : `Active model: ${model}`);
+        const data = await res.json();
+        if (res.ok && data.success) {
+            updateModelPillFromProvider(data);
+            showToast(`Model aktif: ${m.label} (${acc.badgeText})`);
         }
     } catch (e) {
-        showToast('Failed to switch model: ' + e.message);
+        showToast('Gagal mengganti model: ' + e.message);
     }
 }
 
@@ -9114,6 +10400,891 @@ document.addEventListener('click', (e) => {
     const picker = document.getElementById('ag-model-picker');
     if (picker && !picker.contains(e.target)) {
         closeAgModelMenu();
+    }
+    const plusWrap = document.getElementById('composer-plus-wrap');
+    if (plusWrap && !plusWrap.contains(e.target)) {
+        closeComposerPlusMenu();
+    }
+});
+
+// Close + menu cleanly when attachment buttons inside it are clicked
+document.getElementById('upload-doc-btn')?.addEventListener('click', closeComposerPlusMenu);
+document.getElementById('upload-image-btn')?.addEventListener('click', closeComposerPlusMenu);
+document.getElementById('open-camera-btn')?.addEventListener('click', closeComposerPlusMenu);
+
+let cachedProjectsTreeData = null;
+let sidebarTreeFilterText = '';
+
+function formatRelativeAge(tsMs) {
+    if (!tsMs) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - Number(tsMs)) / 1000));
+    if (diffSec < 60) return 'now';
+    const min = Math.floor(diffSec / 60);
+    if (min < 60) return `${min}m`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}h`;
+    const d = Math.floor(hr / 24);
+    if (d < 30) return `${d}d`;
+    return `${Math.floor(d / 30)}mo`;
+}
+
+function toggleSidebarTreeFilter() {
+    const wrap = document.getElementById('sidebar-tree-filter-wrap');
+    const inp = document.getElementById('sidebar-tree-filter');
+    if (!wrap) return;
+    const hide = !wrap.classList.contains('hidden');
+    wrap.classList.toggle('hidden', hide);
+    if (hide) {
+        sidebarTreeFilterText = '';
+        if (inp) inp.value = '';
+        renderProjectsTreeSessions();
+    } else if (inp) {
+        inp.focus();
+    }
+}
+
+function filterSidebarProjectsTree(q) {
+    sidebarTreeFilterText = String(q || '').trim().toLowerCase();
+    renderProjectsTreeSessions();
+}
+
+function renderProjectsTreeSessions() {
+    const treeEl = document.getElementById('sidebar-projects-tree');
+    const pinnedSec = document.getElementById('sidebar-pinned-section');
+    const pinnedListEl = document.getElementById('sidebar-pinned-list');
+    const standaloneListEl = document.getElementById('sidebar-standalone-list');
+    if (!treeEl || !cachedProjectsTreeData) return;
+    const projects = cachedProjectsTreeData.projects || [];
+    const standaloneRaw = Array.isArray(cachedProjectsTreeData.standalone_sessions) ? cachedProjectsTreeData.standalone_sessions : [];
+    const pinnedRaw = Array.isArray(cachedProjectsTreeData.pinned_sessions) ? cachedProjectsTreeData.pinned_sessions : [];
+    const activeProjId = cachedProjectsTreeData.active_project_id;
+    const activeSessId = activeSessionId || cachedProjectsTreeData.active_session_id;
+    const q = sidebarTreeFilterText;
+
+    if (typeof syncProjectContextBadges === 'function') syncProjectContextBadges();
+
+    if (standaloneListEl) {
+        const matchedStandalone = q
+            ? standaloneRaw.filter(s => (s.title || '').toLowerCase().includes(q))
+            : standaloneRaw;
+        if (matchedStandalone.length > 0) {
+            standaloneListEl.innerHTML = matchedStandalone.map(s => {
+                const isAct = s.id === activeSessId;
+                const running = isSessionRunning(s.id);
+                const hasUnread = !running && unreadDoneSessions.has(s.id) && s.id !== activeSessId;
+                const age = formatRelativeAge(s.updated_at || s.created_at);
+                const title = s.title || `Chat ${s.id.slice(0, 6)}`;
+                const jsTitle = JSON.stringify(title).replace(/'/g, '&#39;');
+                const pinTip = s.pinned ? t('unpin_conversation_tooltip') : t('pin_conversation_tooltip');
+                const statusIcon = running
+                    ? `<span class="ag-conv-run-indicator" title="${escapeHtml(t('session_running_label'))}"><span class="ag-spinner-ring" aria-hidden="true"></span></span>`
+                    : (hasUnread
+                        ? `<span class="ag-conv-done-dot" title="${escapeHtml(t('session_done_title'))}"></span>`
+                        : (s.pinned ? `<i class="ph-fill ph-push-pin ag-conv-pin-icon"></i>` : `<i class="ph ph-chat-circle" style="font-size:13px;opacity:0.65;flex-shrink:0;"></i>`));
+                return `
+                    <div class="ag-proj-conv-item ag-standalone-item ${isAct ? 'active' : ''} ${running ? 'is-running' : ''} ${hasUnread ? 'is-unread-done' : ''}" role="button" tabindex="0" data-session-id="${escapeHtml(s.id)}" data-project-id="${STANDALONE_PROJECT_ID}" onclick="selectProjectConversation('${STANDALONE_PROJECT_ID}', '${escapeHtml(s.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectProjectConversation('${STANDALONE_PROJECT_ID}','${escapeHtml(s.id)}');}">
+                        ${statusIcon}
+                        <span class="ag-proj-conv-title">${escapeHtml(title)}</span>
+                        <div class="ag-proj-conv-meta">
+                            <span class="ag-proj-conv-age">${escapeHtml(age)}</span>
+                            <div class="ag-proj-conv-actions">
+                                <button type="button" class="btn-icon-xs" onclick="event.stopPropagation(); openMoveSessionToProjectMenu(event, '${escapeHtml(s.id)}', '${STANDALONE_PROJECT_ID}')" title="Move to Project"><i class="ph ph-folder-simple-plus"></i></button>
+                                <button type="button" class="btn-icon-xs ${s.pinned ? 'is-pinned' : ''}" onclick="event.stopPropagation(); togglePinSessionById('${escapeHtml(s.id)}', '${STANDALONE_PROJECT_ID}')" title="${escapeHtml(pinTip)}"><i class="${s.pinned ? 'ph-fill' : 'ph'} ph-push-pin"></i></button>
+                                <button type="button" class="btn-icon-xs btn-danger-hover" onclick='event.stopPropagation(); deleteSessionById("${escapeHtml(s.id)}", ${jsTitle}, "${STANDALONE_PROJECT_ID}")' title="${escapeHtml(t('delete_chat_tooltip'))}"><i class="ph ph-trash"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        } else {
+            standaloneListEl.innerHTML = `<div class="ag-proj-empty" style="padding:4px 8px;">No general conversations</div>`;
+        }
+    }
+
+    if (pinnedSec && pinnedListEl) {
+        const matchedPinned = q
+            ? pinnedRaw.filter(s => (s.title || '').toLowerCase().includes(q) || (s.project_name || '').toLowerCase().includes(q))
+            : pinnedRaw;
+        if (matchedPinned.length > 0) {
+            pinnedSec.classList.remove('hidden');
+            pinnedListEl.innerHTML = matchedPinned.map(s => {
+                const isAct = s.id === activeSessId;
+                const running = isSessionRunning(s.id);
+                const hasUnread = !running && unreadDoneSessions.has(s.id) && s.id !== activeSessId;
+                const age = formatRelativeAge(s.updated_at || s.created_at);
+                const title = s.title || `Chat ${s.id.slice(0, 6)}`;
+                const pid = s.project_id || '';
+                const projName = s.project_name || 'Workspace';
+                const jsTitle = JSON.stringify(title).replace(/'/g, '&#39;');
+                const statusBadge = running
+                    ? `<span class="ag-conv-run-indicator" title="${escapeHtml(t('session_running_label'))}"><span class="ag-spinner-ring" aria-hidden="true"></span></span>`
+                    : (hasUnread ? `<span class="ag-conv-done-dot" title="${escapeHtml(t('session_done_title'))}"></span>` : '');
+                return `
+                    <div class="ag-pinned-item ${isAct ? 'active' : ''} ${running ? 'is-running' : ''} ${hasUnread ? 'is-unread-done' : ''}" role="button" tabindex="0" data-session-id="${escapeHtml(s.id)}" data-project-id="${escapeHtml(pid)}" onclick="selectProjectConversation('${escapeHtml(pid)}', '${escapeHtml(s.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectProjectConversation('${escapeHtml(pid)}','${escapeHtml(s.id)}');}">
+                        <div class="ag-pinned-item-top">
+                            ${statusBadge}
+                            <span class="ag-proj-conv-title">${escapeHtml(title)}</span>
+                            <div class="ag-proj-conv-meta">
+                                <span class="ag-proj-conv-age">${escapeHtml(age)}</span>
+                                <div class="ag-proj-conv-actions">
+                                    <button type="button" class="btn-icon-xs is-pinned" onclick="event.stopPropagation(); togglePinSessionById('${escapeHtml(s.id)}', '${escapeHtml(pid)}')" title="${escapeHtml(t('unpin_conversation_tooltip'))}"><i class="ph-fill ph-push-pin"></i></button>
+                                    <button type="button" class="btn-icon-xs btn-danger-hover" onclick='event.stopPropagation(); deleteSessionById("${escapeHtml(s.id)}", ${jsTitle}, "${escapeHtml(pid)}")' title="${escapeHtml(t('delete_chat_tooltip'))}"><i class="ph ph-trash"></i></button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="ag-pinned-project"><i class="ph ph-folder-simple"></i><span>${escapeHtml(projName)}</span></div>
+                    </div>
+                `;
+            }).join('');
+        } else {
+            pinnedSec.classList.add('hidden');
+            pinnedListEl.innerHTML = '';
+        }
+    }
+
+    const groupsHtml = projects.map(p => {
+        const allSess = Array.isArray(p.sessions) ? p.sessions : [];
+        const matchedSess = q
+            ? allSess.filter(s => (s.title || '').toLowerCase().includes(q) || (p.name || '').toLowerCase().includes(q))
+            : allSess;
+        if (q && matchedSess.length === 0 && !(p.name || '').toLowerCase().includes(q)) {
+            return '';
+        }
+        const convHtml = matchedSess.length
+            ? matchedSess.map(s => {
+                const isAct = s.id === activeSessId;
+                const running = isSessionRunning(s.id);
+                const hasUnread = !running && unreadDoneSessions.has(s.id) && s.id !== activeSessId;
+                const age = formatRelativeAge(s.updated_at || s.created_at);
+                const title = s.title || `Chat ${s.id.slice(0, 6)}`;
+                const jsTitle = JSON.stringify(title).replace(/'/g, '&#39;');
+                const pinTip = s.pinned ? t('unpin_conversation_tooltip') : t('pin_conversation_tooltip');
+                const statusIcon = running
+                    ? `<span class="ag-conv-run-indicator" title="${escapeHtml(t('session_running_label'))}"><span class="ag-spinner-ring" aria-hidden="true"></span></span>`
+                    : (hasUnread
+                        ? `<span class="ag-conv-done-dot" title="${escapeHtml(t('session_done_title'))}"></span>`
+                        : (s.pinned ? `<i class="ph-fill ph-push-pin ag-conv-pin-icon"></i>` : ''));
+                return `
+                    <div class="ag-proj-conv-item ${isAct ? 'active' : ''} ${running ? 'is-running' : ''} ${hasUnread ? 'is-unread-done' : ''}" role="button" tabindex="0" data-session-id="${escapeHtml(s.id)}" data-project-id="${escapeHtml(p.id)}" onclick="selectProjectConversation('${escapeHtml(p.id)}', '${escapeHtml(s.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectProjectConversation('${escapeHtml(p.id)}','${escapeHtml(s.id)}');}">
+                        ${statusIcon}
+                        <span class="ag-proj-conv-title">${escapeHtml(title)}</span>
+                        <div class="ag-proj-conv-meta">
+                            <span class="ag-proj-conv-age">${escapeHtml(age)}</span>
+                            <div class="ag-proj-conv-actions">
+                                <button type="button" class="btn-icon-xs" onclick="event.stopPropagation(); openMoveSessionToProjectMenu(event, '${escapeHtml(s.id)}', '${escapeHtml(p.id)}')" title="Move to Project / Conversations"><i class="ph ph-folder-simple-plus"></i></button>
+                                <button type="button" class="btn-icon-xs ${s.pinned ? 'is-pinned' : ''}" onclick="event.stopPropagation(); togglePinSessionById('${escapeHtml(s.id)}', '${escapeHtml(p.id)}')" title="${escapeHtml(pinTip)}"><i class="${s.pinned ? 'ph-fill' : 'ph'} ph-push-pin"></i></button>
+                                <button type="button" class="btn-icon-xs btn-danger-hover" onclick='event.stopPropagation(); deleteSessionById("${escapeHtml(s.id)}", ${jsTitle}, "${escapeHtml(p.id)}")' title="${escapeHtml(t('delete_chat_tooltip'))}"><i class="ph ph-trash"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('')
+            : `<div class="ag-proj-empty">No conversations yet</div>`;
+
+        return `
+            <div class="ag-proj-group">
+                <div class="ag-proj-row ${p.id === activeProjId ? 'active' : ''}">
+                    <button type="button" class="ag-proj-header-btn" onclick="switchActiveProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+                        <i class="ph ph-folder-simple"></i>
+                        <span class="ag-proj-name">${escapeHtml(p.name)}</span>
+                    </button>
+                    <div class="ag-proj-actions">
+                        <button type="button" class="btn-icon-xs" onclick="createNewChatInProject('${escapeHtml(p.id)}')" title="New Conversation in ${escapeHtml(p.name)}"><i class="ph ph-plus"></i></button>
+                        <button type="button" class="btn-icon-xs" onclick="deleteProject('${escapeHtml(p.id)}', '${escapeHtml(p.name)}')" title="Remove Project"><i class="ph ph-trash"></i></button>
+                    </div>
+                </div>
+                <div class="ag-proj-conv-list">${convHtml}</div>
+            </div>
+        `;
+    }).filter(Boolean).join('');
+
+    treeEl.innerHTML = groupsHtml || `<div class="ag-proj-empty" style="padding:10px;">No projects pinned</div>`;
+}
+
+async function togglePinSessionById(sessionId, projectId = null) {
+    if (!sessionId) return;
+    try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/pin`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            if (data.tree) {
+                cachedProjectsTreeData = data.tree;
+                renderProjectsTreeSessions();
+            } else {
+                loadProjectsTreeSessions();
+            }
+            if (sessionId === activeSessionId) {
+                updateChatMenuPinState(data.pinned);
+            }
+            showToast(data.pinned ? t('session_pinned_toast') : t('session_unpinned_toast'));
+        } else {
+            showToast(data.error || 'Failed to update pin');
+        }
+    } catch (e) {
+        showToast('Failed to pin conversation: ' + e.message);
+    }
+}
+
+async function loadProjectsTreeSessions() {
+    try {
+        const res = await fetch('/api/projects/tree-sessions');
+        if (!res.ok) return;
+        cachedProjectsTreeData = await res.json();
+        if (Array.isArray(cachedProjectsTreeData.running_sessions)) {
+            serverRunningSessions = new Set(
+                cachedProjectsTreeData.running_sessions.filter(id => !isSessionRecentlyAborted(id))
+            );
+        }
+        renderProjectsTreeSessions();
+    } catch (_) {}
+}
+
+async function selectProjectConversation(projectId, sessionId) {
+    if (!projectId || !sessionId) return;
+    const seq = ++sessionSwitchSeq;
+    try {
+        const res = await fetch('/api/sessions/select-in-project', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project_id: projectId, session_id: sessionId })
+        });
+        const data = await res.json();
+        if (seq !== sessionSwitchSeq) return;
+        if (res.ok && data.success) {
+            if (data.tree) cachedProjectsTreeData = data.tree;
+            applyProjectSessionPayload(data);
+            await loadProjectsList();
+            await loadAgentSettings();
+            refreshWorkspaceTree();
+            renderProjectsTreeSessions();
+            updateSidebarRunningIndicators();
+            if (window.innerWidth <= 768 && typeof closeSidebar === 'function') closeSidebar();
+        }
+    } catch (e) {
+        showToast('Failed to open conversation: ' + e.message);
+    }
+}
+
+async function createNewChatInProject(projectId) {
+    if (projectId && cachedProjectsTreeData?.active_project_id !== projectId) {
+        await switchActiveProject(projectId);
+    }
+    await createNewSession(projectId || undefined);
+    loadProjectsTreeSessions();
+}
+
+async function createNewStandaloneConversation() {
+    await createNewSession(STANDALONE_PROJECT_ID);
+    loadProjectsTreeSessions();
+}
+
+let cachedSshState = {
+    active_host_id: null,
+    active_host: null,
+    saved_hosts: [],
+    config_hosts: [],
+    ssh_config_path: '~/.ssh/config',
+    connected_ids: [],
+};
+
+async function loadSshState() {
+    try {
+        const res = await fetch('/api/ssh/state');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.success) {
+            cachedSshState = data;
+            syncComposerEnvBadge();
+        }
+    } catch (_) {}
+}
+
+function getAllSshHostsCombined() {
+    const map = new Map();
+    for (const h of (cachedSshState.saved_hosts || [])) {
+        map.set(h.id, h);
+    }
+    for (const h of (cachedSshState.config_hosts || [])) {
+        if (!map.has(h.id)) map.set(h.id, h);
+    }
+    return Array.from(map.values());
+}
+
+function syncComposerEnvBadge() {
+    const pill = document.getElementById('composer-env-pill');
+    const icon = document.getElementById('composer-env-icon');
+    const label = document.getElementById('composer-env-label');
+    const termPrompt = document.querySelector('.rvp-term-prompt');
+    const active = cachedSshState?.active_host || null;
+    if (active) {
+        if (pill) {
+            pill.classList.add('is-ssh-active');
+            pill.title = `Connected SSH VPS: ${active.username}@${active.host}:${active.port || 22}`;
+        }
+        if (icon) icon.className = 'ph ph-terminal-window';
+        if (label) label.textContent = `SSH: ${active.alias || active.host}`;
+        if (termPrompt) termPrompt.textContent = `${active.username}@${active.host}$ `;
+    } else {
+        if (pill) {
+            pill.classList.remove('is-ssh-active');
+            pill.title = 'Switch Environment: This Computer or SSH VPS';
+        }
+        if (icon) icon.className = 'ph ph-desktop';
+        if (label) label.textContent = 'This Computer';
+        if (termPrompt) termPrompt.textContent = 'PS>';
+    }
+}
+
+function closeComposerEnvMenu() {
+    const menu = document.getElementById('ag-composer-env-menu');
+    if (menu) {
+        menu.classList.add('hidden');
+        menu.innerHTML = '';
+    }
+}
+
+function renderEnvSshSubmenuHosts(filterText = '') {
+    const listEl = document.getElementById('ag-env-ssh-list');
+    if (!listEl) return;
+    const all = getAllSshHostsCombined();
+    const q = String(filterText || '').trim().toLowerCase();
+    const filtered = q
+        ? all.filter(h => (h.alias || '').toLowerCase().includes(q) || (h.host || '').toLowerCase().includes(q) || (h.username || '').toLowerCase().includes(q))
+        : all;
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="ag-cpm-empty">No hosts in ~/.ssh/config yet</div>`;
+        return;
+    }
+    const activeId = cachedSshState?.active_host_id || null;
+    listEl.innerHTML = filtered.map(h => {
+        const isAct = h.id === activeId;
+        const caps = [];
+        if (h.meta?.docker) caps.push('Docker');
+        if (h.meta?.wings || h.meta?.hasPterodactylPanel) caps.push('Pterodactyl');
+        const sub = caps.length ? ` · ${caps.join(', ')}` : '';
+        return `<button type="button" class="ag-cpm-item ${isAct ? 'is-selected' : ''}" onclick="connectSshHostById('${escapeHtml(h.id)}')" title="${escapeHtml(h.username)}@${escapeHtml(h.host)}:${h.port || 22}${escapeHtml(sub)}">
+            <i class="ph ph-terminal-window"></i>
+            <span class="ag-cpm-item-label">${escapeHtml(h.alias || (h.username + '@' + h.host))}</span>
+            ${isAct ? '<i class="ph ph-check"></i>' : ''}
+        </button>`;
+    }).join('');
+}
+
+async function toggleComposerEnvMenu(ev, anchorEl) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    closeComposerProjectMenu();
+    closeMoveSessionToProjectMenu();
+    const menu = document.getElementById('ag-composer-env-menu');
+    if (!menu) return;
+    if (!menu.classList.contains('hidden')) {
+        closeComposerEnvMenu();
+        return;
+    }
+    const activeSsh = cachedSshState?.active_host || null;
+
+    clearTimeout(window._envSshHideTimer);
+    menu.innerHTML = `
+        <div class="ag-env-panel">
+            <button type="button" class="ag-cpm-item ${!activeSsh ? 'is-selected' : ''}" onmouseenter="scheduleHideEnvSshSubmenu(90)" onclick="disconnectSshHost()">
+                <i class="ph ph-desktop"></i>
+                <span class="ag-cpm-item-label">This Computer</span>
+                ${!activeSsh ? '<i class="ph ph-check"></i>' : ''}
+            </button>
+            <div class="ag-env-ssh-wrap" id="ag-env-ssh-wrap" onmouseenter="showEnvSshSubmenu()" onmouseleave="scheduleHideEnvSshSubmenu(150)">
+                <button type="button" class="ag-cpm-item ${activeSsh ? 'is-selected' : ''}" id="ag-env-ssh-trigger" aria-haspopup="true" aria-expanded="false" onclick="toggleEnvSshSubmenu(event)">
+                    <i class="ph ph-terminal-window"></i>
+                    <span class="ag-cpm-item-label">SSH Host</span>
+                    <i class="ph ph-caret-right" style="font-size:11px;opacity:0.7;"></i>
+                </button>
+                <div class="ag-env-submenu hidden" id="ag-env-ssh-submenu" onmouseenter="cancelHideEnvSshSubmenu()">
+                    <div class="ag-cpm-search-wrap">
+                        <i class="ph ph-magnifying-glass"></i>
+                        <input type="text" id="ag-env-ssh-search" class="ag-cpm-search-input" placeholder="Search Hosts..." oninput="renderEnvSshSubmenuHosts(this.value)" autocomplete="off">
+                    </div>
+                    <div class="ag-cpm-list" id="ag-env-ssh-list"></div>
+                    <div class="ag-cpm-footer">
+                        <button type="button" class="ag-cpm-item" onclick="closeComposerEnvMenu(); openSshHostModal();">
+                            <i class="ph ph-plus"></i>
+                            <span class="ag-cpm-item-label">Connect to SSH Host...</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+    renderEnvSshSubmenuHosts('');
+    menu.classList.remove('hidden');
+
+    const trigger = anchorEl || (ev && ev.currentTarget);
+    const rect = trigger ? trigger.getBoundingClientRect() : { left: 260, top: window.innerHeight - 140, bottom: window.innerHeight - 110 };
+    const panelW = 215;
+    const panelEl = menu.querySelector('.ag-env-panel');
+    const menuH = Math.min(240, (panelEl ? panelEl.offsetHeight : menu.offsetHeight) || 88);
+    const left = Math.max(8, Math.min(window.innerWidth - panelW - 10, rect.left));
+    const top = Math.max(8, rect.top - menuH - 8);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+
+    menu.style.removeProperty('pointer-events');
+    const sub = document.getElementById('ag-env-ssh-submenu');
+    if (sub) {
+        sub.classList.toggle('open-left', left + panelW + 260 > window.innerWidth);
+    }
+    loadSshState().then(() => {
+        if (!menu.classList.contains('hidden')) {
+            const searchEl = document.getElementById('ag-env-ssh-search');
+            renderEnvSshSubmenuHosts(searchEl ? searchEl.value : '');
+        }
+    }).catch(() => {});
+}
+
+function cancelHideEnvSshSubmenu() {
+    clearTimeout(window._envSshHideTimer);
+}
+
+function showEnvSshSubmenu() {
+    clearTimeout(window._envSshHideTimer);
+    const sub = document.getElementById('ag-env-ssh-submenu');
+    const trig = document.getElementById('ag-env-ssh-trigger');
+    if (sub) sub.classList.remove('hidden');
+    if (trig) trig.setAttribute('aria-expanded', 'true');
+}
+
+function scheduleHideEnvSshSubmenu(delayMs = 150) {
+    clearTimeout(window._envSshHideTimer);
+    window._envSshHideTimer = setTimeout(() => {
+        const sub = document.getElementById('ag-env-ssh-submenu');
+        const trig = document.getElementById('ag-env-ssh-trigger');
+        if (sub) sub.classList.add('hidden');
+        if (trig) trig.setAttribute('aria-expanded', 'false');
+    }, delayMs);
+}
+
+function toggleEnvSshSubmenu(ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    clearTimeout(window._envSshHideTimer);
+    const sub = document.getElementById('ag-env-ssh-submenu');
+    const trig = document.getElementById('ag-env-ssh-trigger');
+    if (!sub) return;
+    const willOpen = sub.classList.contains('hidden');
+    sub.classList.toggle('hidden', !willOpen);
+    if (trig) trig.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+}
+
+function renderSshModalHosts() {
+    const container = document.getElementById('ag-ssh-modal-hosts');
+    const cfgLabel = document.getElementById('ag-ssh-config-path-label');
+    if (cfgLabel) {
+        const pth = cachedSshState?.ssh_config_path || '';
+        const def = cachedSshState?.default_ssh_config_path || '';
+        cfgLabel.textContent = (!pth || pth === def) ? '~/.ssh/config (default)' : pth;
+    }
+    if (!container) return;
+    const all = getAllSshHostsCombined();
+    if (all.length === 0) {
+        container.innerHTML = `<div class="ag-cpm-empty" style="text-align:left;padding:6px 2px;">No hosts in ~/.ssh/config yet. Type one above.</div>`;
+        return;
+    }
+    const activeId = cachedSshState?.active_host_id || null;
+    container.innerHTML = all.map(h => {
+        const isAct = h.id === activeId;
+        const caps = [];
+        if (h.meta?.docker) caps.push('Docker');
+        if (h.meta?.wings || h.meta?.hasPterodactylPanel) caps.push('Pterodactyl');
+        const capStr = caps.length ? ` · ${caps.join(' + ')}` : '';
+        return `<div class="ag-ssh-host-row">
+            <div class="ag-ssh-host-main" onclick="connectSshHostById('${escapeHtml(h.id)}')">
+                <div class="ag-ssh-host-alias">${escapeHtml(h.alias || h.host)} ${isAct ? '<span style="color:#86efac;font-size:11px;">(Connected)</span>' : ''}</div>
+                <div class="ag-ssh-host-meta">${escapeHtml(h.username)}@${escapeHtml(h.host)}:${h.port || 22}${escapeHtml(capStr)}</div>
+            </div>
+            <button type="button" class="ag-ssh-link-btn" onclick="connectSshHostById('${escapeHtml(h.id)}')">Connect</button>
+            ${h.source !== 'ssh_config' ? `<button type="button" class="btn-icon-xs btn-danger-hover" onclick="deleteSavedSshHost('${escapeHtml(h.id)}')" title="Remove host"><i class="ph ph-trash"></i></button>` : ''}
+        </div>`;
+    }).join('');
+}
+
+async function openSshHostModal() {
+    await loadSshState();
+    const bd = document.getElementById('ag-ssh-modal-backdrop');
+    const errEl = document.getElementById('ag-ssh-modal-error');
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+    renderSshModalHosts();
+    if (bd) { bd.classList.remove('hidden'); bd.style.removeProperty('pointer-events'); }
+    const inp = document.getElementById('ag-ssh-target-input');
+    if (inp) setTimeout(() => inp.focus(), 30);
+}
+
+function closeSshHostModal() {
+    const bd = document.getElementById('ag-ssh-modal-backdrop');
+    if (bd) bd.classList.add('hidden');
+}
+
+async function connectSshFromModal() {
+    const targetInp = document.getElementById('ag-ssh-target-input');
+    const passInp = document.getElementById('ag-ssh-password-input');
+    const keyInp = document.getElementById('ag-ssh-key-input');
+    const btn = document.getElementById('ag-ssh-connect-btn');
+    const errEl = document.getElementById('ag-ssh-modal-error');
+    const target = String(targetInp?.value || '').trim();
+    if (!target) {
+        if (errEl) { errEl.textContent = 'Masukkan host SSH (contoh: root@103.x.x.x:22)'; errEl.classList.remove('hidden'); }
+        return;
+    }
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Connecting...'; }
+    try {
+        const res = await fetch('/api/ssh/connect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                target,
+                password: passInp?.value || '',
+                privateKeyPath: keyInp?.value || '',
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            if (errEl) { errEl.textContent = data.error || 'Gagal terhubung ke VPS SSH.'; errEl.classList.remove('hidden'); }
+            return;
+        }
+        cachedSshState = data;
+        syncComposerEnvBadge();
+        closeSshHostModal();
+        const caps = [data.meta?.docker ? 'Docker' : '', (data.meta?.wings || data.meta?.hasPterodactylPanel) ? 'Pterodactyl' : ''].filter(Boolean).join(', ');
+        showToast(`Connected to VPS ${data.active_host?.alias || target}${caps ? ' (' + caps + ')' : ''}`);
+    } catch (e) {
+        if (errEl) { errEl.textContent = e.message || 'Connection error'; errEl.classList.remove('hidden'); }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Connect'; }
+    }
+}
+
+async function connectSshHostById(hostId) {
+    closeComposerEnvMenu();
+    const errEl = document.getElementById('ag-ssh-modal-error');
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+    showToast('Connecting to SSH VPS...');
+    try {
+        const res = await fetch('/api/ssh/connect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ host_id: hostId }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            openSshHostModal();
+            const eBox = document.getElementById('ag-ssh-modal-error');
+            if (eBox) { eBox.textContent = data.error || 'Authentication required — masukkan password atau private key.'; eBox.classList.remove('hidden'); }
+            return;
+        }
+        cachedSshState = data;
+        syncComposerEnvBadge();
+        closeSshHostModal();
+        showToast(`Connected to VPS ${data.active_host?.alias || hostId}`);
+    } catch (e) {
+        showToast('SSH error: ' + e.message);
+    }
+}
+
+async function disconnectSshHost() {
+    closeComposerEnvMenu();
+    try {
+        const res = await fetch('/api/ssh/disconnect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            cachedSshState = data;
+            syncComposerEnvBadge();
+            showToast('Switched to This Computer (Local PC)');
+        }
+    } catch (_) {}
+}
+
+async function deleteSavedSshHost(hostId) {
+    try {
+        const res = await fetch(`/api/ssh/hosts/${encodeURIComponent(hostId)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            cachedSshState = data;
+            syncComposerEnvBadge();
+            renderSshModalHosts();
+            showToast('Removed SSH host');
+        }
+    } catch (_) {}
+}
+
+async function chooseSshConfigFile() {
+    if (!window.shiroDesktop || typeof window.shiroDesktop.selectFile !== 'function') {
+        showToast('File picker hanya tersedia di ShiroHaru Desktop.');
+        return;
+    }
+    const picked = await window.shiroDesktop.selectFile({ title: 'Select SSH Config File' });
+    if (!picked) return;
+    const res = await fetch('/api/ssh/config-path', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: picked }),
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+        cachedSshState = data;
+        renderSshModalHosts();
+        showToast('SSH config loaded');
+    }
+}
+
+async function chooseSshKeyFile() {
+    if (!window.shiroDesktop || typeof window.shiroDesktop.selectFile !== 'function') return;
+    const picked = await window.shiroDesktop.selectFile({ title: 'Select SSH Private Key (.pem / id_ed25519 / id_rsa)' });
+    const inp = document.getElementById('ag-ssh-key-input');
+    if (picked && inp) inp.value = picked;
+}
+
+function syncProjectContextBadges() {
+    const projects = cachedProjectsTreeData?.projects || [];
+    const standaloneRaw = Array.isArray(cachedProjectsTreeData?.standalone_sessions) ? cachedProjectsTreeData.standalone_sessions : [];
+    const activeProjId = cachedProjectsTreeData?.active_project_id || null;
+    const activeSessId = activeSessionId || cachedProjectsTreeData?.active_session_id || null;
+
+    let isStandalone = standaloneRaw.some(s => s.id === activeSessId);
+    if (!isStandalone && activeSessId && Array.isArray(currentSessionsData)) {
+        const curMeta = currentSessionsData.find(s => s.id === activeSessId);
+        if (curMeta && curMeta.project_id === STANDALONE_PROJECT_ID) isStandalone = true;
+    }
+    if (!isStandalone && cachedProjectsTreeData?.active_is_standalone && (!activeSessId || activeSessId === cachedProjectsTreeData.active_session_id)) {
+        isStandalone = true;
+    }
+
+    let activeProj = null;
+    if (!isStandalone) {
+        if (activeSessId) {
+            activeProj = projects.find(p => Array.isArray(p.sessions) && p.sessions.some(s => s.id === activeSessId)) || null;
+        }
+        if (!activeProj && activeProjId) {
+            activeProj = projects.find(p => p.id === activeProjId) || null;
+        }
+        if (!activeProj) isStandalone = true;
+    }
+
+    const label = isStandalone ? 'No Project' : (activeProj?.name || 'No Project');
+
+    const headerName = document.getElementById('active-project-name');
+    const headerIcon = document.getElementById('active-project-icon');
+    if (headerName) headerName.textContent = label;
+    if (headerIcon) headerIcon.className = isStandalone ? 'ph ph-desktop' : 'ph ph-folder-simple';
+
+    const compName = document.getElementById('composer-project-name');
+    const compIcon = document.getElementById('composer-project-icon');
+    const compPill = document.getElementById('composer-project-pill');
+    if (compName) compName.textContent = label;
+    if (compIcon) compIcon.className = isStandalone ? 'ph ph-folder-simple-dashed' : 'ph ph-folder-simple';
+    if (compPill) compPill.classList.toggle('is-no-project', isStandalone);
+}
+
+function closeComposerProjectMenu() {
+    const menu = document.getElementById('ag-composer-project-menu');
+    if (menu) {
+        menu.classList.add('hidden');
+        menu.innerHTML = '';
+    }
+}
+
+function renderComposerProjectMenuItems(filterText = '') {
+    const listEl = document.getElementById('ag-cpm-list');
+    if (!listEl) return;
+    const projects = cachedProjectsTreeData?.projects || [];
+    const standaloneRaw = Array.isArray(cachedProjectsTreeData?.standalone_sessions) ? cachedProjectsTreeData.standalone_sessions : [];
+    const activeSessId = activeSessionId || cachedProjectsTreeData?.active_session_id || null;
+    const isStandalone = standaloneRaw.some(s => s.id === activeSessId) || Boolean(cachedProjectsTreeData?.active_is_standalone);
+    const activeProjId = isStandalone ? null : (
+        (projects.find(p => Array.isArray(p.sessions) && p.sessions.some(s => s.id === activeSessId))?.id)
+        || cachedProjectsTreeData?.active_project_id
+        || null
+    );
+    const q = String(filterText || '').trim().toLowerCase();
+    const filtered = q
+        ? projects.filter(p => (p.name || '').toLowerCase().includes(q) || (p.path || '').toLowerCase().includes(q))
+        : projects;
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="ag-cpm-empty">No projects found</div>`;
+        return;
+    }
+    listEl.innerHTML = filtered.map(p => {
+        const sel = p.id === activeProjId;
+        return `<button type="button" class="ag-cpm-item ${sel ? 'is-selected' : ''}" onclick="selectComposerProject('${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+            <i class="ph ph-folder-simple"></i>
+            <span class="ag-cpm-item-label">${escapeHtml(p.name)}</span>
+            ${sel ? '<i class="ph ph-check"></i>' : ''}
+        </button>`;
+    }).join('');
+}
+
+function toggleComposerProjectMenu(ev, anchorEl) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    closeMoveSessionToProjectMenu();
+    const menu = document.getElementById('ag-composer-project-menu');
+    if (!menu) return;
+    if (!menu.classList.contains('hidden')) {
+        closeComposerProjectMenu();
+        closeComposerEnvMenu();
+        closeSshHostModal();
+        return;
+    }
+    const standaloneRaw = Array.isArray(cachedProjectsTreeData?.standalone_sessions) ? cachedProjectsTreeData.standalone_sessions : [];
+    const activeSessId = activeSessionId || cachedProjectsTreeData?.active_session_id || null;
+    const isStandalone = standaloneRaw.some(s => s.id === activeSessId) || Boolean(cachedProjectsTreeData?.active_is_standalone);
+
+    menu.innerHTML = `
+        <div class="ag-cpm-search-wrap">
+            <i class="ph ph-magnifying-glass"></i>
+            <input type="text" id="ag-cpm-search-input" class="ag-cpm-search-input" placeholder="Search Projects" oninput="renderComposerProjectMenuItems(this.value)" autocomplete="off">
+        </div>
+        <div class="ag-cpm-list" id="ag-cpm-list"></div>
+        <div class="ag-cpm-footer">
+            <button type="button" class="ag-cpm-item" onclick="closeComposerProjectMenu(); promptAddProject();">
+                <i class="ph ph-folder-plus"></i>
+                <span class="ag-cpm-item-label">New Project</span>
+            </button>
+            <button type="button" class="ag-cpm-item ${isStandalone ? 'is-selected' : ''}" onclick="selectComposerProject('${STANDALONE_PROJECT_ID}')">
+                <i class="ph ph-folder-simple-dashed"></i>
+                <span class="ag-cpm-item-label">No Project</span>
+                ${isStandalone ? '<i class="ph ph-check"></i>' : ''}
+            </button>
+        </div>
+    `;
+    renderComposerProjectMenuItems('');
+    menu.classList.remove('hidden');
+
+    const trigger = anchorEl || (ev && ev.currentTarget);
+    const rect = trigger ? trigger.getBoundingClientRect() : { left: 260, top: window.innerHeight - 140, bottom: window.innerHeight - 110 };
+    const menuW = 256;
+    const menuH = Math.min(340, menu.offsetHeight || 280);
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 10, rect.left));
+    const openUpward = rect.top > window.innerHeight * 0.45;
+    const top = openUpward
+        ? Math.max(8, rect.top - menuH - 8)
+        : Math.min(window.innerHeight - menuH - 10, rect.bottom + 6);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+
+    const searchInp = document.getElementById('ag-cpm-search-input');
+    if (searchInp) setTimeout(() => searchInp.focus(), 20);
+}
+
+async function selectComposerProject(targetProjectId) {
+    closeComposerProjectMenu();
+    const destId = targetProjectId || STANDALONE_PROJECT_ID;
+    if (activeSessionId) {
+        await moveSessionToProject(activeSessionId, destId);
+    } else if (destId === STANDALONE_PROJECT_ID) {
+        await createNewSession(STANDALONE_PROJECT_ID);
+    } else {
+        await switchActiveProject(destId);
+    }
+    syncProjectContextBadges();
+}
+
+function closeMoveSessionToProjectMenu() {
+    const pop = document.getElementById('ag-move-project-popover');
+    if (pop) {
+        pop.classList.add('hidden');
+        pop.innerHTML = '';
+    }
+}
+
+function openMoveSessionToProjectMenu(ev, sessionId, currentProjectId) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const pop = document.getElementById('ag-move-project-popover');
+    if (!pop || !sessionId) return;
+    const projects = cachedProjectsTreeData?.projects || [];
+    const isStandalone = currentProjectId === STANDALONE_PROJECT_ID;
+
+    const itemsHtml = [
+        `<div class="ag-move-project-title">Move conversation to</div>`,
+        `<button type="button" class="ag-move-project-item ${isStandalone ? 'is-current' : ''}" onclick="moveSessionToProject('${escapeHtml(sessionId)}', '${STANDALONE_PROJECT_ID}')">
+            <i class="ph ph-chat-circle"></i>
+            <span>Conversations (No Project)</span>
+            ${isStandalone ? '<i class="ph ph-check"></i>' : ''}
+        </button>`,
+        projects.length ? `<div class="ag-move-project-sep"></div>` : '',
+        ...projects.map(p => {
+            const isCur = p.id === currentProjectId;
+            return `<button type="button" class="ag-move-project-item ${isCur ? 'is-current' : ''}" onclick="moveSessionToProject('${escapeHtml(sessionId)}', '${escapeHtml(p.id)}')" title="${escapeHtml(p.path)}">
+                <i class="ph ph-folder-simple"></i>
+                <span>${escapeHtml(p.name)}</span>
+                ${isCur ? '<i class="ph ph-check"></i>' : ''}
+            </button>`;
+        }),
+    ].join('');
+
+    pop.innerHTML = itemsHtml;
+    pop.classList.remove('hidden');
+
+    const rect = ev && ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : { left: 160, bottom: 160 };
+    const popW = 230;
+    const popH = Math.min(320, pop.offsetHeight || 180);
+    const left = Math.max(8, Math.min(window.innerWidth - popW - 10, rect.left));
+    const top = Math.max(8, Math.min(window.innerHeight - popH - 10, rect.bottom + 6));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+}
+
+async function moveSessionToProject(sessionId, targetProjectId) {
+    closeMoveSessionToProjectMenu();
+    if (!sessionId) return;
+    try {
+        const res = await fetch('/api/sessions/move-to-project', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session_id: sessionId, project_id: targetProjectId || STANDALONE_PROJECT_ID }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            if (data.tree) cachedProjectsTreeData = data.tree;
+            applyProjectSessionPayload(data);
+            await loadProjectsList();
+            await loadAgentSettings();
+            refreshWorkspaceTree();
+            renderProjectsTreeSessions();
+            updateSidebarRunningIndicators();
+            const destLabel = data.is_standalone ? 'Conversations' : (data.active_project?.name || 'Project');
+            showToast(`Moved conversation to ${destLabel}`);
+        } else {
+            showToast(data.error || 'Failed to move conversation');
+        }
+    } catch (e) {
+        showToast('Failed to move conversation: ' + e.message);
+    }
+}
+
+document.addEventListener('click', (ev) => {
+    const pop = document.getElementById('ag-move-project-popover');
+    if (pop && !pop.classList.contains('hidden') && !pop.contains(ev.target)) {
+        closeMoveSessionToProjectMenu();
+    }
+    const cpm = document.getElementById('ag-composer-project-menu');
+    if (cpm && !cpm.classList.contains('hidden') && !cpm.contains(ev.target)) {
+        closeComposerProjectMenu();
+    }
+    const envM = document.getElementById('ag-composer-env-menu');
+    if (envM && !envM.classList.contains('hidden') && !envM.contains(ev.target)) {
+        closeComposerEnvMenu();
+    }
+});
+document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+        closeMoveSessionToProjectMenu();
+        closeComposerProjectMenu();
+        closeComposerEnvMenu();
     }
 });
 
@@ -9127,8 +11298,9 @@ async function loadProjectsList() {
         const activeId = data.active_project_id;
         const activeProj = projects.find(p => p.id === activeId) || projects[0];
 
-        const activeNameEl = document.getElementById('active-project-name');
-        if (activeNameEl) activeNameEl.textContent = activeProj ? activeProj.name : 'Home';
+        if (typeof syncProjectContextBadges === 'function') syncProjectContextBadges();
+
+        loadProjectsTreeSessions();
 
         const sidebarList = document.getElementById('sidebar-projects-list');
         if (sidebarList) {
@@ -9168,15 +11340,39 @@ async function loadProjectsList() {
 
 function applyProjectSessionPayload(data) {
     if (!data || !Array.isArray(data.sessions)) return;
+    detachAllRunDOMRefs();
+    showTyping(false);
     if (data.active_session_id) activeSessionId = data.active_session_id;
+    unreadDoneSessions.delete(activeSessionId);
+    dismissSessionDoneNotifications(activeSessionId);
     if (typeof renderMessagesList === 'function') renderMessagesList(data.messages || []);
-    if (typeof applySessionsListUI === 'function') applySessionsListUI(data.sessions, [], activeSessionId);
+    const runningIds = Array.isArray(data.running_sessions) ? data.running_sessions : Array.from(sessionRuns.keys());
+    if (typeof applySessionsListUI === 'function') applySessionsListUI(data.sessions, runningIds, activeSessionId);
+    if (typeof syncActiveSessionUI === 'function') syncActiveSessionUI();
+    if (typeof refreshChangedFilesBar === 'function') refreshChangedFilesBar(activeSessionId);
+    if (typeof refreshBrainState === 'function') refreshBrainState(activeSessionId);
 }
 
 async function deleteProject(projectId, projectName) {
     if (!projectId) return;
+    const confirmed = await showConfirmDialog({
+        title: currentLang === 'en' ? 'Delete project?' : 'Hapus project?',
+        subtitle: projectName || projectId,
+        message: currentLang === 'en'
+            ? `Remove "${projectName || projectId}" from ShiroHaru? Your project files on disk stay intact, but workspace configuration and project session links will be removed.`
+            : `Hapus "${projectName || projectId}" dari ShiroHaru? File kode di disk tidak dihapus, namun konfigurasi workspace project ini akan dihapus dan membutuhkan persetujuan Anda.`,
+        confirmText: currentLang === 'en' ? 'Delete Project' : 'Hapus Project',
+        cancelText: t('cancel'),
+        isDanger: true,
+        icon: 'ph-folder-minus'
+    });
+    if (!confirmed) return;
     try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}?confirmed=true`, {
+            method: 'DELETE',
+            headers: { 'x-shiro-confirmed': 'true', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirmed: true })
+        });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
             applyProjectSessionPayload(data);
@@ -9455,6 +11651,89 @@ function initTitlebarMenus() {
             if (btn) btn.innerHTML = `<i class="ph ${isMax ? 'ph-browsers' : 'ph-square'}"></i>`;
         });
     }
+
+    if (window.shiroDesktop && typeof window.shiroDesktop.onUpdateStatus === 'function') {
+        window.shiroDesktop.onUpdateStatus(renderDesktopUpdatePill);
+    }
+    if (window.shiroDesktop && typeof window.shiroDesktop.getUpdateStatus === 'function') {
+        window.shiroDesktop.getUpdateStatus().then(renderDesktopUpdatePill).catch(() => {});
+    }
+}
+
+let latestDesktopUpdateState = null;
+
+function renderDesktopUpdatePill(state) {
+    latestDesktopUpdateState = state || null;
+    const pill = document.getElementById('dt-update-pill');
+    const iconEl = document.getElementById('dt-update-pill-icon');
+    const labelEl = document.getElementById('dt-update-pill-label');
+    if (!pill || !iconEl || !labelEl) return;
+
+    const status = String(state?.status || 'idle');
+    pill.classList.remove('is-ready', 'is-downloading');
+    pill.disabled = false;
+
+    if (status === 'ready') {
+        pill.classList.remove('hidden');
+        pill.classList.add('is-ready');
+        iconEl.className = 'ph ph-arrow-circle-up';
+        labelEl.textContent = 'Restart to Update';
+        pill.title = `Update v${state?.latestVersion || ''} siap dipasang — klik untuk restart otomatis`;
+    } else if (status === 'downloading') {
+        pill.classList.remove('hidden');
+        pill.classList.add('is-downloading');
+        iconEl.className = 'ph ph-circle-notch ph-spin';
+        const pct = Number(state?.progress || 0);
+        labelEl.textContent = pct > 0 ? `Updating ${pct}%` : 'Downloading Update...';
+        pill.title = `Mengunduh pembaruan v${state?.latestVersion || ''}...`;
+    } else if (status === 'installing') {
+        pill.classList.remove('hidden');
+        pill.classList.add('is-downloading');
+        pill.disabled = true;
+        iconEl.className = 'ph ph-circle-notch ph-spin';
+        labelEl.textContent = 'Installing Update...';
+        pill.title = 'Memasang pembaruan dan me-restart ShiroHaru...';
+    } else {
+        pill.classList.add('hidden');
+    }
+}
+
+async function handleUpdatePillClick() {
+    const status = String(latestDesktopUpdateState?.status || '');
+    if (status !== 'ready') return;
+    if (!window.shiroDesktop || typeof window.shiroDesktop.installUpdateAndRestart !== 'function') return;
+    showToast('Memasang pembaruan terbaru dan me-restart ShiroHaru...', 4000);
+    try {
+        const res = await window.shiroDesktop.installUpdateAndRestart();
+        if (res && res.ok === false) {
+            showToast(res.error || 'Gagal menjalankan installer pembaruan.', 4500);
+        }
+    } catch (err) {
+        showToast(err?.message || 'Gagal menjalankan pembaruan.', 4500);
+    }
+}
+
+async function manualCheckForUpdates() {
+    if (!window.shiroDesktop || typeof window.shiroDesktop.checkForUpdates !== 'function') {
+        showToast('Fitur cek update tersedia di aplikasi desktop ShiroHaru.', 3000);
+        return;
+    }
+    showToast('Memeriksa rilis terbaru di GitHub...', 2500);
+    try {
+        const st = await window.shiroDesktop.checkForUpdates();
+        renderDesktopUpdatePill(st);
+        if (st?.status === 'ready') {
+            showToast(`Update v${st.latestVersion} siap — klik "Restart to Update" di pojok kiri atas.`, 5000);
+        } else if (st?.status === 'downloading') {
+            showToast(`Mengunduh update v${st.latestVersion}...`, 4000);
+        } else if (st?.status === 'up_to_date') {
+            showToast(`ShiroHaru sudah menggunakan versi terbaru (v${st.currentVersion || ''}).`, 3500);
+        } else if (st?.status === 'error') {
+            showToast(st.error || 'Gagal memeriksa pembaruan.', 4000);
+        }
+    } catch (err) {
+        showToast(err?.message || 'Gagal memeriksa pembaruan.', 4000);
+    }
 }
 
 function toggleLightDarkPreset() {
@@ -9480,14 +11759,223 @@ async function toggleAlwaysOnTopDesktop() {
     showToast(`Always on Top: ${alwaysOnTopState ? 'ON' : 'OFF'}`);
 }
 
+let currentPreviewData = null;
+let previewRawMode = false;
+let currentChangedFilesPayload = { files: [], total_added: 0, total_removed: 0 };
+let cachedBgTasks = [];
+
+function toggleAgentCardCollapse(toggleEl) {
+    const card = toggleEl?.closest('.antigravity-plan-card');
+    if (!card) return;
+    card.dataset.userToggled = '1';
+    card.classList.toggle('is-collapsed');
+}
+
+function openFileOrCopyPill(btnEl, ev) {
+    const target = btnEl?.getAttribute('data-copy') || '';
+    if (!target) return;
+    if (ev && (ev.ctrlKey || ev.altKey)) {
+        copyInlineSymbol(btnEl);
+        return;
+    }
+    if (typeof openFileInInspector === 'function') {
+        openFileInInspector(target);
+    } else {
+        copyInlineSymbol(btnEl);
+    }
+}
+
+function renderPlanVerificationCard(planReady) {
+    if (!planReady || !chatMessages) return;
+    const card = document.createElement('div');
+    card.className = 'ag-plan-verify-card';
+    const stepsHtml = Array.isArray(planReady.steps) && planReady.steps.length
+        ? `<ol class="ag-plan-verify-steps">${planReady.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>`
+        : '';
+    const fileChip = planReady.plan_file
+        ? `<button type="button" class="md-file-pill" data-copy="${escapeHtml(planReady.plan_file)}" onclick="openFileOrCopyPill(this, event)"><i class="ph ph-file-text"></i><span>${escapeHtml(planReady.plan_file.split(/[\\/]/).pop())}</span></button>`
+        : '';
+    card.innerHTML = `
+        <div class="ag-plan-verify-head">
+            <span class="ag-plan-verify-title"><i class="ph ph-list-checks"></i> ${escapeHtml(planReady.title || 'Implementation Plan')}</span>
+            ${fileChip}
+        </div>
+        ${planReady.summary ? `<div class="ag-plan-verify-summary">${escapeHtml(planReady.summary)}</div>` : ''}
+        ${stepsHtml}
+        <div class="ag-plan-verify-actions">
+            <button type="button" class="btn-primary btn-sm" onclick="proceedAgentPlan(this)"><i class="ph ph-play"></i> Proceed</button>
+            <button type="button" class="btn-secondary btn-sm" onclick="reviseAgentPlan()"><i class="ph ph-pencil-simple"></i> Revise</button>
+        </div>
+    `;
+    chatMessages.appendChild(card);
+    scrollToBottom(true);
+}
+
+function proceedAgentPlan(btnEl) {
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="ph ph-check"></i> Proceeding...';
+    }
+    if (!userInput) return;
+    userInput.value = 'Proceed and execute the approved plan step by step.';
+    adjustInputHeight();
+    sendMessage();
+}
+
+function reviseAgentPlan() {
+    if (!userInput) return;
+    userInput.value = 'Revise the plan: ';
+    adjustInputHeight();
+    userInput.focus();
+}
+
+let changedFilesDismissedByUser = false;
+
+function dismissChangedFilesBar() {
+    changedFilesDismissedByUser = true;
+    document.getElementById('ag-changed-files-bar')?.classList.add('hidden');
+}
+
+function renderChangedFilesBar(payload) {
+    const prevCount = (currentChangedFilesPayload.files || []).length;
+    currentChangedFilesPayload = payload || { files: [], total_added: 0, total_removed: 0 };
+    const count = (currentChangedFilesPayload.files || []).length;
+    if (count > prevCount || count === 0) {
+        changedFilesDismissedByUser = false;
+    }
+    const bar = document.getElementById('ag-changed-files-bar');
+    const sumEl = document.getElementById('ag-cf-summary');
+    const addEl = document.getElementById('ag-cf-add');
+    const delEl = document.getElementById('ag-cf-del');
+    if (bar) bar.classList.toggle('hidden', count === 0 || changedFilesDismissedByUser);
+    if (sumEl) {
+        sumEl.textContent = count === 1
+            ? (currentLang === 'id' ? '1 file diubah' : '1 file changed')
+            : (currentLang === 'id' ? `${count} file diubah` : `${count} files changed`);
+    }
+    if (addEl) addEl.textContent = `+${currentChangedFilesPayload.total_added || 0}`;
+    if (delEl) delEl.textContent = `-${currentChangedFilesPayload.total_removed || 0}`;
+
+    const reviewPane = document.getElementById('rvp-pane-review');
+    if (reviewPane && reviewPane.classList.contains('active')) {
+        renderChangedFilesReviewList();
+    }
+}
+
+async function refreshChangedFilesBar(sessionId) {
+    const sid = sessionId || activeSessionId;
+    if (!sid) {
+        renderChangedFilesBar({ files: [], total_added: 0, total_removed: 0 });
+        return;
+    }
+    try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/changes`);
+        if (res.ok) {
+            renderChangedFilesBar(await res.json());
+        }
+    } catch (_) {}
+}
+
+async function refreshChangedFilesReview() {
+    await refreshChangedFilesBar(activeSessionId);
+    renderChangedFilesReviewList();
+}
+
+function renderChangedFilesReviewList() {
+    const summaryEl = document.getElementById('rvp-review-summary');
+    const listEl = document.getElementById('rvp-review-files');
+    const diffEl = document.getElementById('rvp-review-diff');
+    if (!listEl || !diffEl) return;
+    const files = currentChangedFilesPayload.files || [];
+    if (summaryEl) {
+        summaryEl.textContent = files.length
+            ? `${files.length} files changed (+${currentChangedFilesPayload.total_added || 0} -${currentChangedFilesPayload.total_removed || 0})`
+            : 'No changed files in this session';
+    }
+    if (!files.length) {
+        listEl.innerHTML = '';
+        diffEl.innerHTML = '<div class="ag-row-desc" style="padding:12px;">No file edits recorded in the active session yet.</div>';
+        return;
+    }
+    listEl.innerHTML = files.map((f, idx) => `
+        <button type="button" class="rvp-review-file-btn ${idx === 0 ? 'active' : ''}" data-rpath="${escapeHtml(f.path)}" onclick="selectReviewFile(this, '${escapeHtml(f.path.replace(/\\/g, '\\\\'))}')">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f.relPath || f.path)}</span>
+            <span style="flex-shrink:0;display:inline-flex;gap:6px;"><span class="ag-cf-add">+${f.added || 0}</span><span class="ag-cf-del">-${f.removed || 0}</span></span>
+        </button>
+    `).join('');
+    renderReviewDiffForFile(files[0].path);
+}
+
+function selectReviewFile(btnEl, filePath) {
+    document.querySelectorAll('.rvp-review-file-btn').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    renderReviewDiffForFile(filePath);
+}
+
+function renderReviewDiffForFile(filePath) {
+    const diffEl = document.getElementById('rvp-review-diff');
+    if (!diffEl) return;
+    const f = (currentChangedFilesPayload.files || []).find(x => x.path === filePath);
+    if (!f) {
+        diffEl.innerHTML = '';
+        return;
+    }
+    const oldLines = String(f.oldContent || '').split(/\r?\n/);
+    const newLines = String(f.newContent || '').split(/\r?\n/);
+    const out = [];
+    if (!f.oldContent) {
+        newLines.slice(0, 400).forEach(l => out.push(`<div class="rvp-diff-line is-add">+ ${escapeHtml(l)}</div>`));
+    } else {
+        const oldSet = new Set(oldLines);
+        const newSet = new Set(newLines);
+        oldLines.slice(0, 250).forEach(l => {
+            if (!newSet.has(l)) out.push(`<div class="rvp-diff-line is-del">- ${escapeHtml(l)}</div>`);
+        });
+        newLines.slice(0, 350).forEach(l => {
+            if (!oldSet.has(l)) out.push(`<div class="rvp-diff-line is-add">+ ${escapeHtml(l)}</div>`);
+            else out.push(`<div class="rvp-diff-line">  ${escapeHtml(l)}</div>`);
+        });
+    }
+    diffEl.innerHTML = `
+        <div class="rvp-folder-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span>${escapeHtml(f.path)}</span>
+            <button type="button" class="btn-secondary btn-xs" onclick="openFileInInspector('${escapeHtml(f.path.replace(/\\/g, '\\\\'))}')">Open</button>
+        </div>
+        ${out.join('') || '<div class="rvp-diff-line">No textual line difference.</div>'}
+    `;
+}
+
 function toggleRightViewPanel(forceState) {
     const panel = document.getElementById('right-view-panel');
+    const resizer = document.getElementById('right-panel-resizer');
     const btn = document.getElementById('dt-view-toggle-btn');
     if (!panel) return;
     const show = forceState !== undefined ? Boolean(forceState) : panel.classList.contains('hidden');
     panel.classList.toggle('hidden', !show);
+    if (resizer) resizer.classList.toggle('hidden', !show);
     if (btn) btn.classList.toggle('active', show);
-    if (show) refreshWorkspaceTree();
+    if (show) {
+        if (typeof clampLayoutPanels === 'function') clampLayoutPanels();
+        refreshWorkspaceTree();
+    }
+}
+
+function toggleRightPanelExpand() {
+    const panel = document.getElementById('right-view-panel');
+    const icon = document.getElementById('rvp-expand-icon');
+    if (!panel) return;
+    const isExp = panel.classList.toggle('is-expanded');
+    if (isExp) {
+        const curW = Math.round(panel.getBoundingClientRect().width || 500);
+        panel.dataset.prevWidth = String(curW);
+        panel.style.width = `${getMaxRightPanelWidth()}px`;
+    } else {
+        const prevW = parseInt(panel.dataset.prevWidth || '500', 10);
+        const maxW = getMaxRightPanelWidth();
+        const nextW = Math.min(maxW, Math.max(MIN_RIGHT_PANEL_PX, Number.isNaN(prevW) ? 500 : prevW));
+        panel.style.width = `${nextW}px`;
+    }
+    if (icon) icon.className = isExp ? 'ph ph-arrows-in-simple' : 'ph ph-arrows-out-simple';
 }
 
 function openRightViewTab(tabName) {
@@ -9497,6 +11985,12 @@ function openRightViewTab(tabName) {
     const pane = document.getElementById(`rvp-pane-${tabName}`);
     if (pane) pane.classList.add('active');
     if (tabName === 'explorer') refreshWorkspaceTree();
+    if (tabName === 'browser' && typeof initBrowserTabs === 'function') initBrowserTabs();
+    if (tabName === 'review') refreshChangedFilesReview();
+    if (tabName === 'hub') {
+        loadBackgroundTasks();
+        refreshBrainState(activeSessionId);
+    }
 }
 
 async function refreshWorkspaceTree() {
@@ -9509,15 +12003,16 @@ async function refreshWorkspaceTree() {
         if (pathEl) pathEl.textContent = data.workspace_root || 'Workspace';
         const renderNodes = (nodes, depth = 0) => nodes.map(n => {
             const pad = 8 + depth * 14;
+            const escPath = escapeHtml(n.path.replace(/\\/g, '\\\\'));
             if (n.type === 'folder') {
                 return `
                     <div class="rvp-tree-folder">
-                        <div class="rvp-tree-item" style="padding-left:${pad}px;"><i class="ph ph-folder-simple"></i><span>${escapeHtml(n.name)}</span></div>
+                        <button type="button" class="rvp-tree-item" style="padding-left:${pad}px;" onclick="openFileInInspector('${escPath}')" title="${escapeHtml(n.path)}"><i class="ph ph-folder-simple"></i><span>${escapeHtml(n.name)}</span></button>
                         ${n.children ? renderNodes(n.children, depth + 1) : ''}
                     </div>
                 `;
             }
-            return `<button type="button" class="rvp-tree-item" style="padding-left:${pad}px;" onclick="openFileInInspector('${escapeHtml(n.path.replace(/\\/g, '\\\\'))}')"><i class="ph ph-file-code"></i><span>${escapeHtml(n.name)}</span></button>`;
+            return `<button type="button" class="rvp-tree-item" style="padding-left:${pad}px;" onclick="openFileInInspector('${escPath}')" title="${escapeHtml(n.path)}"><i class="ph ph-file-code"></i><span>${escapeHtml(n.name)}</span></button>`;
         }).join('');
         list.innerHTML = renderNodes(data.tree || []);
     } catch (_) {}
@@ -9527,13 +12022,1339 @@ async function openFileInInspector(filePath) {
     try {
         const res = await fetch(`/api/workspace/file?path=${encodeURIComponent(filePath)}`);
         const data = await res.json();
-        if (!res.ok || !data.success) return;
-        const nameEl = document.getElementById('rvp-preview-filename');
-        const codeEl = document.getElementById('rvp-preview-code');
-        if (nameEl) nameEl.textContent = data.path;
-        if (codeEl) codeEl.textContent = data.content || '';
+        if (!res.ok || !data.success) {
+            showToast(data.error || `File not found: ${filePath}`);
+            return;
+        }
+        currentPreviewData = data;
+        previewRawMode = false;
+        renderInspectorPreviewStage();
         openRightViewTab('preview');
+    } catch (e) {
+        showToast('Error opening preview: ' + e.message);
+    }
+}
+
+function renderInspectorPreviewStage() {
+    const data = currentPreviewData;
+    if (!data) return;
+    const nameEl = document.getElementById('rvp-preview-filename');
+    const codeWrap = document.getElementById('rvp-preview-code-wrap');
+    const codeEl = document.getElementById('rvp-preview-code');
+    const richEl = document.getElementById('rvp-preview-rich');
+    const modeBtn = document.getElementById('rvp-preview-mode-btn');
+
+    if (nameEl) {
+        nameEl.textContent = data.path;
+        nameEl.title = `Directory: ${data.dirPath || data.path}`;
+    }
+
+    const canToggleRaw = data.kind === 'markdown' || data.kind === 'html' || data.kind === 'csv';
+    if (modeBtn) {
+        modeBtn.classList.toggle('hidden', !canToggleRaw);
+        modeBtn.textContent = previewRawMode ? 'Rendered' : 'Source';
+    }
+
+    if (data.kind === 'folder') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            const rows = (data.entries || []).map(ent => {
+                const esc = escapeHtml(ent.path.replace(/\\/g, '\\\\'));
+                const icon = ent.type === 'folder' ? 'ph-folder-simple' : 'ph-file';
+                const sz = ent.type === 'folder' ? 'Folder' : `${Math.max(1, Math.round((ent.size || 0) / 1024))} KB`;
+                return `<button type="button" class="rvp-folder-row" onclick="openFileInInspector('${esc}')"><span><i class="ph ${icon}"></i> ${escapeHtml(ent.name)}</span><span style="color:var(--text-muted);font-size:11px;">${sz}</span></button>`;
+            }).join('');
+            richEl.innerHTML = `<div class="rvp-folder-header">Directory: ${escapeHtml(data.dirPath || data.path)}</div>${rows || '<div class="ag-row-desc">Folder is empty.</div>'}`;
+        }
+        return;
+    }
+
+    if (data.kind === 'image') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><img class="rvp-media-frame" src="${escapeHtml(data.rawUrl)}" alt="${escapeHtml(data.name)}">`;
+        }
+        return;
+    }
+    if (data.kind === 'video') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><video class="rvp-media-frame" controls src="${escapeHtml(data.rawUrl)}"></video>`;
+        }
+        return;
+    }
+    if (data.kind === 'audio') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><audio controls style="width:100%;" src="${escapeHtml(data.rawUrl)}"></audio>`;
+        }
+        return;
+    }
+    if (data.kind === 'pdf') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><iframe class="rvp-pdf-frame" src="${escapeHtml(data.rawUrl)}" title="${escapeHtml(data.name)}"></iframe>`;
+        }
+        return;
+    }
+    if (data.kind === 'docx') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            richEl.innerHTML = `<div class="rvp-folder-header">DOCX Document · ${escapeHtml(data.dirPath || '')}</div><div style="white-space:pre-wrap;line-height:1.6;font-size:13px;">${escapeHtml(data.content || '')}</div>`;
+        }
+        return;
+    }
+
+    if (!previewRawMode && data.kind === 'markdown') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            const rendered = typeof renderMarkdownSafe === 'function' ? renderMarkdownSafe(data.content || '') : `<pre>${escapeHtml(data.content || '')}</pre>`;
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><div class="markdown-body">${rendered}</div>`;
+        }
+        return;
+    }
+    if (!previewRawMode && data.kind === 'html') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><iframe class="rvp-html-frame" src="${escapeHtml(data.rawUrl)}" sandbox="allow-scripts allow-same-origin"></iframe>`;
+        }
+        return;
+    }
+    if (!previewRawMode && data.kind === 'csv') {
+        codeWrap?.classList.add('hidden');
+        if (richEl) {
+            richEl.classList.remove('hidden');
+            const sep = data.ext === '.tsv' ? '\t' : ',';
+            const rows = String(data.content || '').split(/\r?\n/).filter(Boolean).slice(0, 120);
+            const tableRows = rows.map((r, rIdx) => {
+                const tag = rIdx === 0 ? 'th' : 'td';
+                return `<tr>${r.split(sep).map(c => `<${tag}>${escapeHtml(c)}</${tag}>`).join('')}</tr>`;
+            }).join('');
+            richEl.innerHTML = `<div class="rvp-folder-header">${escapeHtml(data.dirPath || '')}</div><table class="rvp-csv-table">${tableRows}</table>`;
+        }
+        return;
+    }
+
+    richEl?.classList.add('hidden');
+    codeWrap?.classList.remove('hidden');
+    if (codeEl) codeEl.textContent = data.content || '';
+}
+
+function togglePreviewRichRaw() {
+    previewRawMode = !previewRawMode;
+    renderInspectorPreviewStage();
+}
+
+function copyCurrentPreviewPath(isWorkspaceOnly) {
+    const p = isWorkspaceOnly
+        ? (document.getElementById('rvp-ws-path')?.textContent || '')
+        : (currentPreviewData?.path || '');
+    if (!p) return;
+    navigator.clipboard?.writeText(p).then(() => showToast(`Copied: ${p}`)).catch(() => {});
+}
+
+function revealWorkspaceDir() {
+    const p = document.getElementById('rvp-ws-path')?.textContent || '';
+    if (p && window.shiroDesktop?.revealInExplorer) window.shiroDesktop.revealInExplorer(p);
+}
+
+function revealCurrentPreviewPath() {
+    const p = currentPreviewData?.path || '';
+    if (p && window.shiroDesktop?.revealInExplorer) window.shiroDesktop.revealInExplorer(p);
+}
+
+function openCurrentPreviewExternal() {
+    const p = currentPreviewData?.path || '';
+    if (p && window.shiroDesktop?.openPath) window.shiroDesktop.openPath(p);
+}
+
+// --- Hub & Background Tasks ---
+async function loadBackgroundTasks() {
+    try {
+        const res = await fetch('/api/tasks/background');
+        if (res.ok) {
+            const data = await res.json();
+            renderBackgroundTasksList(data.tasks || []);
+        }
     } catch (_) {}
+}
+
+function renderBackgroundTasksList(tasks, filterText = '') {
+    if (Array.isArray(tasks)) cachedBgTasks = tasks;
+    const listEl = document.getElementById('rvp-bg-tasks-list');
+    const countEl = document.getElementById('rvp-bg-count');
+    const q = String(filterText || document.getElementById('rvp-hub-input')?.value || '').trim().toLowerCase();
+    const filtered = cachedBgTasks.filter(t => !q || String(t.title || '').toLowerCase().includes(q) || String(t.detail || '').toLowerCase().includes(q));
+    if (countEl) countEl.textContent = String(filtered.length);
+    if (!listEl) return;
+    if (!filtered.length) {
+        listEl.innerHTML = '<div class="ag-row-desc" style="padding:8px;">No background tasks recorded yet.</div>';
+        return;
+    }
+    listEl.innerHTML = filtered.slice(0, 30).map(t => {
+        const isRunning = t.status === 'running';
+        const pidTxt = t.pid ? `PID ${escapeHtml(String(t.pid))}` : '';
+        return `
+        <div class="rvp-bg-item">
+            <div class="rvp-bg-item-top">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.title || 'Task')}</span>
+                <span class="rvp-bg-status is-${escapeHtml(t.status || 'done')}">${escapeHtml(t.status || 'done')}</span>
+            </div>
+            ${t.detail ? `<div style="font-size:11px;color:var(--text-muted);margin-top:3px;">${escapeHtml(t.detail)}</div>` : ''}
+            ${(isRunning || pidTxt) ? `
+            <div class="rvp-bg-meta-row">
+                <span style="font-size:10.5px;color:var(--text-muted);">${pidTxt || escapeHtml(t.kind || 'task')}</span>
+                ${isRunning ? `<button type="button" class="rvp-bg-cancel-btn" onclick="cancelBackgroundTask('${escapeHtml(t.id)}', this)"><i class="ph ph-stop-circle"></i> Cancel Task</button>` : ''}
+            </div>` : ''}
+        </div>`;
+    }).join('');
+}
+
+async function cancelBackgroundTask(taskId, btnEl = null) {
+    if (!taskId) return;
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="ph ph-spinner"></i> Stopping...';
+    }
+    try {
+        const res = await fetch(`/api/tasks/background/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' });
+        const data = await res.json();
+        if (Array.isArray(data.tasks)) {
+            renderBackgroundTasksList(data.tasks);
+        } else {
+            await loadBackgroundTasks();
+        }
+        if (data.success) {
+            showToast('Task dihentikan paksa.');
+        } else {
+            showToast(data.error || 'Gagal menghentikan task.');
+        }
+    } catch (err) {
+        showToast('Gagal menghentikan task: ' + err.message);
+    }
+}
+
+function filterRvpHubTasks(val) {
+    renderBackgroundTasksList(cachedBgTasks, val);
+}
+
+function handleRvpHubEnter() {
+    const val = (document.getElementById('rvp-hub-input')?.value || '').trim();
+    if (!val) return;
+    if (/^https?:\/\//i.test(val) || /^[a-z0-9\-]+\.[a-z]{2,}/i.test(val) || /^(?:localhost|127\.0\.0\.1):\d+/i.test(val)) {
+        const isLocal = /^(?:localhost|127\.0\.0\.1)(?:[:/]|$)/i.test(val);
+        const url = /^https?:\/\//i.test(val) ? val : `${isLocal ? 'http' : 'https'}://${val}`;
+        openRightViewTab('browser');
+        navigateEmbeddedBrowser(url);
+    } else {
+        openRightViewTab('explorer');
+    }
+}
+
+let shiroCursorHideTimer = null;
+let shiroCursorHighlightTimer = null;
+let shiroCursorAnimFrame = null;
+const shiroCursorPos = { x: 48, y: 48, initialized: false };
+
+function showShiroTargetHighlight(rect, durationMs = 950) {
+    const box = document.getElementById('shiro-cursor-target-box');
+    const stage = document.getElementById('rvp-webview-stage');
+    if (!box || !stage) return;
+    if (shiroCursorHighlightTimer) {
+        clearTimeout(shiroCursorHighlightTimer);
+        shiroCursorHighlightTimer = null;
+    }
+    if (!rect || !Number.isFinite(Number(rect.w)) || Number(rect.w) < 4) {
+        box.classList.remove('is-visible');
+        return;
+    }
+    const maxW = stage.clientWidth || 640;
+    const maxH = stage.clientHeight || 480;
+    const pad = 3;
+    const left = Math.max(2, Math.min(maxW - 10, Math.round(rect.left - pad)));
+    const top = Math.max(2, Math.min(maxH - 10, Math.round(rect.top - pad)));
+    const w = Math.max(12, Math.min(maxW - left - 2, Math.round(rect.w + pad * 2)));
+    const h = Math.max(12, Math.min(maxH - top - 2, Math.round(rect.h + pad * 2)));
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+    box.style.width = `${w}px`;
+    box.style.height = `${h}px`;
+    box.classList.add('is-visible');
+    if (durationMs > 0) {
+        shiroCursorHighlightTimer = setTimeout(() => {
+            box.classList.remove('is-visible');
+        }, durationMs);
+    }
+}
+
+function triggerShiroCursorClickFx(cx, cy) {
+    const cursor = document.getElementById('shiro-virtual-cursor');
+    const ripple = document.getElementById('shiro-cursor-ripple');
+    if (cursor) {
+        cursor.classList.add('is-clicking');
+        setTimeout(() => cursor.classList.remove('is-clicking'), 170);
+    }
+    if (ripple) {
+        ripple.style.left = `${cx}px`;
+        ripple.style.top = `${cy}px`;
+        ripple.classList.remove('is-active');
+        void ripple.offsetWidth;
+        ripple.classList.add('is-active');
+    }
+}
+
+function setShiroCursorTransform(cursor, x, y) {
+    cursor.style.transform = `translate3d(${(x - 2).toFixed(2)}px, ${(y - 2).toFixed(2)}px, 0)`;
+}
+
+function moveShiroVirtualCursor(x, y, _unusedLabel = 'Shiro', triggerClick = false) {
+    return glideShiroCursorTo(x, y, {
+        durationMs: 380,
+        click: Boolean(triggerClick),
+    });
+}
+
+function glideShiroCursorTo(targetX, targetY, opts = {}) {
+    const { durationMs = 420, click = false, highlightRect = null } = opts;
+    const stage = document.getElementById('rvp-webview-stage');
+    const cursor = document.getElementById('shiro-virtual-cursor');
+    const labelEl = document.getElementById('shiro-virtual-cursor-label');
+    if (!stage || !cursor) return Promise.resolve();
+    if (shiroCursorHideTimer) {
+        clearTimeout(shiroCursorHideTimer);
+        shiroCursorHideTimer = null;
+    }
+    if (shiroCursorAnimFrame) {
+        cancelAnimationFrame(shiroCursorAnimFrame);
+        shiroCursorAnimFrame = null;
+    }
+    if (labelEl) labelEl.textContent = 'Shiro';
+    const maxX = Math.max(20, (stage.clientWidth || 640) - 24);
+    const maxY = Math.max(20, (stage.clientHeight || 480) - 24);
+    const endX = Math.max(8, Math.min(maxX, Number(targetX) || maxX * 0.5));
+    const endY = Math.max(8, Math.min(maxY, Number(targetY) || maxY * 0.35));
+    const startX = shiroCursorPos.initialized ? shiroCursorPos.x : maxX * 0.18;
+    const startY = shiroCursorPos.initialized ? shiroCursorPos.y : maxY * 0.18;
+
+    const dx = endX - startX;
+    const dy = endY - startY;
+    const dist = Math.hypot(dx, dy);
+
+    if (!shiroCursorPos.initialized) {
+        setShiroCursorTransform(cursor, startX, startY);
+        shiroCursorPos.x = startX;
+        shiroCursorPos.y = startY;
+        shiroCursorPos.initialized = true;
+    }
+    cursor.classList.add('is-visible');
+
+    if (dist < 2) {
+        setShiroCursorTransform(cursor, endX, endY);
+        shiroCursorPos.x = endX;
+        shiroCursorPos.y = endY;
+        if (highlightRect) showShiroTargetHighlight(highlightRect, click ? 900 : 650);
+        if (click) {
+            return new Promise((resolve) => {
+                setTimeout(() => {
+                    triggerShiroCursorClickFx(Math.round(endX), Math.round(endY));
+                    resolve();
+                }, 70);
+            });
+        }
+        return Promise.resolve();
+    }
+
+    // Smooth human-like Cubic Bezier path with natural gentle curve
+    const perpX = -dy / dist;
+    const perpY = dx / dist;
+    const curveDir = dx >= 0 ? 1 : -1;
+    const bend = Math.min(72, Math.max(14, dist * 0.18)) * curveDir;
+    const c1x = Math.max(8, Math.min(maxX, startX + dx * 0.32 + perpX * bend * 0.85));
+    const c1y = Math.max(8, Math.min(maxY, startY + dy * 0.32 + perpY * bend * 0.85));
+    const c2x = Math.max(8, Math.min(maxX, startX + dx * 0.72 + perpX * bend * 0.45));
+    const c2y = Math.max(8, Math.min(maxY, startY + dy * 0.72 + perpY * bend * 0.45));
+
+    const dur = Math.max(260, Math.min(860, Math.round(durationMs + dist * 0.34)));
+
+    return new Promise((resolve) => {
+        const t0 = performance.now();
+        const step = (now) => {
+            const rawT = Math.min(1, (now - t0) / dur);
+            // Smooth easeInOutQuart for natural acceleration & soft landing
+            const t = rawT < 0.5
+                ? 8 * rawT * rawT * rawT * rawT
+                : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
+            const omt = 1 - t;
+            const omt2 = omt * omt;
+            const omt3 = omt2 * omt;
+            const t2 = t * t;
+            const t3 = t2 * t;
+            const x = omt3 * startX + 3 * omt2 * t * c1x + 3 * omt * t2 * c2x + t3 * endX;
+            const y = omt3 * startY + 3 * omt2 * t * c1y + 3 * omt * t2 * c2y + t3 * endY;
+
+            setShiroCursorTransform(cursor, x, y);
+            shiroCursorPos.x = x;
+            shiroCursorPos.y = y;
+            shiroCursorPos.initialized = true;
+
+            if (rawT < 1) {
+                shiroCursorAnimFrame = requestAnimationFrame(step);
+            } else {
+                shiroCursorAnimFrame = null;
+                setShiroCursorTransform(cursor, endX, endY);
+                shiroCursorPos.x = endX;
+                shiroCursorPos.y = endY;
+                if (highlightRect) showShiroTargetHighlight(highlightRect, click ? 950 : 650);
+                if (click) {
+                    setTimeout(() => {
+                        triggerShiroCursorClickFx(Math.round(endX), Math.round(endY));
+                        resolve();
+                    }, 85);
+                } else {
+                    resolve();
+                }
+            }
+        };
+        shiroCursorAnimFrame = requestAnimationFrame(step);
+    });
+}
+
+async function performShiroAutonomousScan(elements = []) {
+    const stage = document.getElementById('rvp-webview-stage');
+    if (!stage) return;
+    const w = stage.clientWidth || 640;
+    const h = stage.clientHeight || 480;
+    const list = Array.isArray(elements) ? elements.filter(e => Number.isFinite(e.x) && Number.isFinite(e.y) && e.y > 24 && e.y < h - 24) : [];
+    const primary = list.find(e => e.tag === 'input' || e.tag === 'textarea') || list[0] || null;
+    if (primary) {
+        await glideShiroCursorTo(primary.x, primary.y, {
+            durationMs: 440,
+            click: false,
+            highlightRect: {
+                left: primary.x - (primary.w || 64) / 2,
+                top: primary.y - (primary.h || 28) / 2,
+                w: primary.w || 64,
+                h: primary.h || 28,
+            },
+        });
+    } else {
+        await glideShiroCursorTo(Math.round(w * 0.46), Math.round(h * 0.30), { durationMs: 420, click: false });
+    }
+}
+
+function scheduleHideShiroVirtualCursor(delayMs = 4500) {
+    if (shiroCursorHideTimer) clearTimeout(shiroCursorHideTimer);
+    shiroCursorHideTimer = setTimeout(() => {
+        const cursor = document.getElementById('shiro-virtual-cursor');
+        const box = document.getElementById('shiro-cursor-target-box');
+        if (cursor) cursor.classList.remove('is-visible');
+        if (box) box.classList.remove('is-visible');
+    }, delayMs);
+}
+
+let browserTabs = [];
+let activeBrowserTabId = null;
+let browserTabSeq = 1;
+
+function normalizeBrowserTargetUrl(rawUrl) {
+    let url = String(rawUrl || '').trim();
+    if (!url) return 'https://www.google.com';
+    if (!/^https?:\/\//i.test(url)) {
+        const isLocal = /^(?:localhost|127\.0\.0\.1)(?:[:/]|$)/i.test(url);
+        if (isLocal) {
+            url = `http://${url}`;
+        } else if (url.includes('.') && !url.includes(' ')) {
+            url = `https://${url}`;
+        } else {
+            url = `https://www.google.com/search?q=${encodeURIComponent(url)}`;
+        }
+    }
+    return url;
+}
+
+function getShortTabLabel(title, url) {
+    const t = String(title || '').trim();
+    if (t && !/^https?:\/\//i.test(t)) return t.slice(0, 28);
+    try {
+        const u = new URL(url);
+        return (u.host || 'New Tab').slice(0, 28);
+    } catch (_) {
+        return 'New Tab';
+    }
+}
+
+function wireWebviewEvents(tabObj) {
+    const wv = tabObj.webviewEl;
+    if (!wv || wv._shiroTabWired) return;
+    wv._shiroTabWired = true;
+    const syncBar = () => {
+        if (activeBrowserTabId === tabObj.id) {
+            const urlInp = document.getElementById('rvp-browser-url');
+            if (urlInp && tabObj.url) urlInp.value = tabObj.url;
+        }
+        renderBrowserTabsBar();
+    };
+    wv.addEventListener('dom-ready', () => {
+        tabObj.domReady = true;
+        try {
+            const u = wv.getURL ? wv.getURL() : tabObj.url;
+            if (u) tabObj.url = u;
+            const tt = wv.getTitle ? wv.getTitle() : '';
+            if (tt) tabObj.title = tt;
+        } catch (_) {}
+        syncBar();
+    });
+    wv.addEventListener('did-navigate', (e) => {
+        if (e && e.url) tabObj.url = e.url;
+        syncBar();
+    });
+    wv.addEventListener('did-navigate-in-page', (e) => {
+        if (e && e.url) tabObj.url = e.url;
+        syncBar();
+    });
+    wv.addEventListener('page-title-updated', (e) => {
+        if (e && e.title) tabObj.title = e.title;
+        renderBrowserTabsBar();
+    });
+}
+
+function initBrowserTabs() {
+    if (browserTabs.length > 0) return browserTabs;
+    const initialWv = document.getElementById('ag-chrome-webview');
+    if (initialWv) {
+        const initUrl = initialWv.getAttribute('src') || 'https://www.google.com';
+        const tabObj = {
+            id: `btab_${browserTabSeq++}`,
+            title: getShortTabLabel('', initUrl),
+            url: initUrl,
+            webviewEl: initialWv,
+            domReady: false,
+        };
+        initialWv.dataset.btabId = tabObj.id;
+        wireWebviewEvents(tabObj);
+        browserTabs.push(tabObj);
+        activeBrowserTabId = tabObj.id;
+        renderBrowserTabsBar();
+    }
+    return browserTabs;
+}
+
+function renderBrowserTabsBar() {
+    const listEl = document.getElementById('rvp-browser-tabs-list');
+    if (!listEl) return;
+    listEl.innerHTML = browserTabs.map((tab, idx) => {
+        const isActive = tab.id === activeBrowserTabId;
+        const label = getShortTabLabel(tab.title, tab.url);
+        return `
+            <div class="rvp-btab ${isActive ? 'active' : ''}" role="tab" aria-selected="${isActive}" onclick="switchBrowserTab('${escapeHtml(tab.id)}')" title="${escapeHtml(tab.title || tab.url || 'Tab ' + (idx + 1))}">
+                <i class="ph ph-globe" style="font-size:12px;flex-shrink:0;opacity:0.75;"></i>
+                <span class="rvp-btab-title">${escapeHtml(label)}</span>
+                <button type="button" class="rvp-btab-close" onclick="event.stopPropagation(); closeBrowserTab('${escapeHtml(tab.id)}')" title="Close tab" aria-label="Close tab"><i class="ph ph-x"></i></button>
+            </div>
+        `;
+    }).join('');
+}
+
+const MAX_BROWSER_TABS = 6;
+
+function isLikelyAdPopupUrl(targetUrl, sourceUrl = '') {
+    try {
+        const u = new URL(targetUrl);
+        const host = u.hostname.toLowerCase();
+        const adPattern = /(qq\d{2,4}|bet\d*|slot\d*|casino|judol|gacor|doubleclick|googlesyndication|popads|popcash|propellerads|adsterra|exoclick|clickadu|juicyads|trafficjunky|hilltopads|mgid|taboola|outbrain|adnxs|acscdn|monetag|onclickalgo|syndication|shorte\.st|adf\.ly|ouo\.io)/i;
+        if (adPattern.test(host) || adPattern.test(u.pathname)) return true;
+        if (sourceUrl) {
+            const srcU = new URL(sourceUrl);
+            const srcHost = srcU.hostname.toLowerCase().replace(/^www\./, '');
+            const dstHost = host.replace(/^www\./, '');
+            if (srcHost && dstHost && srcHost !== dstHost && !dstHost.endsWith('.' + srcHost) && !srcHost.endsWith('.' + dstHost)) {
+                // Cross-domain popup from anime/streaming sites is almost always an ad redirect
+                const streamingSource = /(otakudesu|samehadaku|kusonime|oploverz|anoboy|kuramanime|nontonanime|animeindo|komikcast|shinigami|mangadex|bstation|vidio)/i;
+                if (streamingSource.test(srcHost)) return true;
+            }
+        }
+        return false;
+    } catch (_) {
+        return true;
+    }
+}
+
+let lastWebviewOpenUrlTs = 0;
+if (window.shiroDesktop && typeof window.shiroDesktop.onWebviewOpenUrl === 'function' && !window._shiroWebviewOpenWired) {
+    window._shiroWebviewOpenWired = true;
+    window.shiroDesktop.onWebviewOpenUrl(({ url, sourceUrl }) => {
+        const targetUrl = String(url || '').trim();
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
+        const now = Date.now();
+        if (now - lastWebviewOpenUrlTs < 650) return;
+        if (isLikelyAdPopupUrl(targetUrl, sourceUrl)) {
+            console.log('[Shiro Browser] Blocked popup/ad URL:', targetUrl);
+            return;
+        }
+        lastWebviewOpenUrlTs = now;
+        // Navigate in current active tab instead of spamming new tabs/windows
+        navigateEmbeddedBrowser(targetUrl);
+    });
+}
+
+function createBrowserTab(initialUrl = 'https://www.google.com', activate = true) {
+    initBrowserTabs();
+    const stage = document.getElementById('rvp-webview-stage');
+    if (!stage) return null;
+    const url = normalizeBrowserTargetUrl(initialUrl);
+    // Deduplicate: if exact same URL is already open, switch to it instead of spamming tabs
+    const existingSame = browserTabs.find(t => String(t.url || '').replace(/\/+$/, '') === url.replace(/\/+$/, ''));
+    if (existingSame) {
+        if (activate) switchBrowserTab(existingSame.id);
+        return existingSame;
+    }
+    // Cap max open tabs: recycle oldest inactive tab instead of growing unboundedly
+    if (browserTabs.length >= MAX_BROWSER_TABS) {
+        const victim = browserTabs.find(t => t.id !== activeBrowserTabId) || browserTabs[0];
+        if (victim) {
+            victim.url = url;
+            victim.title = getShortTabLabel('', url);
+            if (victim.webviewEl) {
+                try {
+                    if (victim.domReady && typeof victim.webviewEl.loadURL === 'function') victim.webviewEl.loadURL(url);
+                    else victim.webviewEl.src = url;
+                } catch (_) {
+                    victim.webviewEl.src = url;
+                }
+            }
+            if (activate) switchBrowserTab(victim.id);
+            else renderBrowserTabsBar();
+            return victim;
+        }
+    }
+    const wv = document.createElement('webview');
+    wv.className = 'ag-chrome-webview is-hidden-tab';
+    wv.setAttribute('partition', 'persist:shiroharu-browser');
+    wv.src = url;
+    const overlay = document.getElementById('shiro-cursor-overlay');
+    if (overlay && overlay.parentElement === stage) {
+        stage.insertBefore(wv, overlay);
+    } else {
+        stage.appendChild(wv);
+    }
+    const tabObj = {
+        id: `btab_${browserTabSeq++}`,
+        title: getShortTabLabel('', url),
+        url,
+        webviewEl: wv,
+        domReady: false,
+    };
+    wv.dataset.btabId = tabObj.id;
+    wireWebviewEvents(tabObj);
+    browserTabs.push(tabObj);
+    if (activate || !activeBrowserTabId) {
+        switchBrowserTab(tabObj.id);
+    } else {
+        renderBrowserTabsBar();
+    }
+    return tabObj;
+}
+
+function switchBrowserTab(tabId) {
+    initBrowserTabs();
+    const target = browserTabs.find(t => t.id === tabId) || browserTabs[0];
+    if (!target) return null;
+    activeBrowserTabId = target.id;
+    for (const t of browserTabs) {
+        if (t.webviewEl) {
+            t.webviewEl.classList.toggle('is-hidden-tab', t.id !== activeBrowserTabId);
+        }
+    }
+    const urlInp = document.getElementById('rvp-browser-url');
+    if (urlInp) urlInp.value = target.url || '';
+    renderBrowserTabsBar();
+    return target;
+}
+
+function closeBrowserTab(tabId) {
+    initBrowserTabs();
+    const idx = browserTabs.findIndex(t => t.id === tabId);
+    if (idx < 0) return false;
+    const [removed] = browserTabs.splice(idx, 1);
+    if (removed && removed.webviewEl) {
+        try { removed.webviewEl.remove(); } catch (_) {}
+    }
+    if (browserTabs.length === 0) {
+        createBrowserTab('https://www.google.com', true);
+        return true;
+    }
+    if (activeBrowserTabId === tabId) {
+        const nextTab = browserTabs[Math.max(0, idx - 1)] || browserTabs[0];
+        switchBrowserTab(nextTab.id);
+    } else {
+        renderBrowserTabsBar();
+    }
+    return true;
+}
+
+function getActiveBrowserTab() {
+    initBrowserTabs();
+    return browserTabs.find(t => t.id === activeBrowserTabId) || browserTabs[0] || null;
+}
+
+function getEmbeddedWebview() {
+    const active = getActiveBrowserTab();
+    return active ? active.webviewEl : document.getElementById('ag-chrome-webview');
+}
+
+function navigateEmbeddedBrowser(rawUrl) {
+    const url = normalizeBrowserTargetUrl(rawUrl);
+    const active = getActiveBrowserTab();
+    if (!active || !active.webviewEl) return;
+    active.url = url;
+    active.title = getShortTabLabel('', url);
+    const urlInp = document.getElementById('rvp-browser-url');
+    if (urlInp) urlInp.value = url;
+    renderBrowserTabsBar();
+    if (active.domReady && typeof active.webviewEl.loadURL === 'function') {
+        try { active.webviewEl.loadURL(url); } catch (_) { active.webviewEl.src = url; }
+    } else {
+        active.webviewEl.src = url;
+    }
+}
+
+function browserNavAction(act) {
+    const wv = getEmbeddedWebview();
+    if (!wv) return;
+    try {
+        if (act === 'back' && wv.canGoBack && wv.canGoBack()) wv.goBack();
+        else if (act === 'forward' && wv.canGoForward && wv.canGoForward()) wv.goForward();
+        else if (act === 'reload' && wv.reload) wv.reload();
+    } catch (_) {}
+}
+
+function openBrowserExternal() {
+    const active = getActiveBrowserTab();
+    let url = document.getElementById('rvp-browser-url')?.value || active?.url || 'https://www.google.com';
+    try {
+        if (active?.domReady && active?.webviewEl?.getURL) url = active.webviewEl.getURL() || url;
+    } catch (_) {}
+    if (window.shiroDesktop?.openExternal) window.shiroDesktop.openExternal(url);
+    else window.open(url, '_blank');
+}
+
+function waitForWebviewDomReady(tabObj, timeoutMs = 8000) {
+    return new Promise((resolve) => {
+        if (!tabObj || !tabObj.webviewEl) return resolve(false);
+        if (tabObj.domReady) return resolve(true);
+        let done = false;
+        const finish = (ok) => {
+            if (done) return;
+            done = true;
+            tabObj.webviewEl.removeEventListener('dom-ready', onReady);
+            resolve(ok);
+        };
+        const onReady = () => {
+            tabObj.domReady = true;
+            finish(true);
+        };
+        tabObj.webviewEl.addEventListener('dom-ready', onReady);
+        setTimeout(() => finish(Boolean(tabObj.domReady)), timeoutMs);
+    });
+}
+
+function waitForWebviewLoad(wv, timeoutMs = 14000) {
+    return new Promise((resolve) => {
+        let done = false;
+        let failInfo = null;
+        const cleanup = () => {
+            wv.removeEventListener('did-finish-load', onLoad);
+            wv.removeEventListener('did-stop-loading', onStop);
+            wv.removeEventListener('did-fail-load', onFail);
+        };
+        const finish = () => {
+            if (done) return;
+            done = true;
+            cleanup();
+            resolve({ ok: !failInfo, failInfo });
+        };
+        const onLoad = () => setTimeout(finish, 400);
+        const onStop = () => setTimeout(finish, 450);
+        const onFail = (e) => {
+            if (e && e.isMainFrame !== false && e.errorCode !== -3) {
+                failInfo = `${e.errorDescription || 'Load failed'} (${e.errorCode})`;
+                finish();
+            }
+        };
+        wv.addEventListener('did-finish-load', onLoad);
+        wv.addEventListener('did-stop-loading', onStop);
+        wv.addEventListener('did-fail-load', onFail);
+        setTimeout(finish, timeoutMs);
+    });
+}
+
+async function captureWebviewJpegBase64(wv) {
+    try {
+        if (!wv || typeof wv.capturePage !== 'function') return '';
+        const nativeImg = await Promise.race([
+            wv.capturePage(),
+            new Promise(resolve => setTimeout(() => resolve(null), 5000)),
+        ]);
+        if (!nativeImg || typeof nativeImg.toDataURL !== 'function') return '';
+        const pngDataUrl = nativeImg.toDataURL();
+        if (!pngDataUrl || !pngDataUrl.startsWith('data:image/')) return '';
+        return await new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const maxW = 1024;
+                    const scale = img.width > maxW ? (maxW / img.width) : 1;
+                    const cw = Math.max(1, Math.round(img.width * scale));
+                    const ch = Math.max(1, Math.round(img.height * scale));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = cw;
+                    canvas.height = ch;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, cw, ch);
+                    const jpegUrl = canvas.toDataURL('image/jpeg', 0.68);
+                    const b64 = jpegUrl.replace(/^data:image\/jpeg;base64,/, '');
+                    resolve(b64);
+                } catch (_) {
+                    resolve('');
+                }
+            };
+            img.onerror = () => resolve('');
+            img.src = pngDataUrl;
+        });
+    } catch (_) {
+        return '';
+    }
+}
+
+function formatBrowserTabsSummary() {
+    return browserTabs.map((t, idx) => {
+        const mark = t.id === activeBrowserTabId ? '[ACTIVE] ' : '';
+        return `Tab ${idx + 1} (${t.id}): ${mark}${getShortTabLabel(t.title, t.url)} -> ${t.url}`;
+    }).join('\n');
+}
+
+async function inspectWebviewDomAndVision(wv) {
+    const domSnap = await wv.executeJavaScript(`(() => {
+        const vw = window.innerWidth || document.documentElement.clientWidth || 800;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 600;
+        document.querySelectorAll('[data-shiro-idx]').forEach(n => n.removeAttribute('data-shiro-idx'));
+        const sel = 'a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],[role="link"],[role="tab"],[contenteditable="true"],ytd-video-renderer a#video-title,ytd-rich-item-renderer a#video-title-link';
+        const rawNodes = Array.from(document.querySelectorAll(sel));
+        const seen = new Set();
+        const elements = [];
+        for (const el of rawNodes) {
+            if (elements.length >= 50) break;
+            if (seen.has(el)) continue;
+            seen.add(el);
+            const r = el.getBoundingClientRect();
+            if (r.width < 6 || r.height < 6) continue;
+            if (r.bottom < -40 || r.top > vh + 120 || r.right < 0 || r.left > vw) continue;
+            const st = window.getComputedStyle(el);
+            if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0) continue;
+            const idx = elements.length + 1;
+            el.setAttribute('data-shiro-idx', String(idx));
+            const text = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || el.name || '').replace(/\\s+/g, ' ').trim().slice(0, 90);
+            if (!text && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') continue;
+            elements.push({
+                idx,
+                tag: el.tagName.toLowerCase(),
+                role: el.getAttribute('role') || el.type || '',
+                label: text || (el.placeholder || el.name || el.type || el.tagName.toLowerCase()),
+                href: el.tagName === 'A' ? String(el.href || '').slice(0, 140) : '',
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                w: Math.round(r.width),
+                h: Math.round(r.height),
+            });
+        }
+        const bodyText = (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim();
+        const urlNow = location.href || '';
+        const titleNow = document.title || '';
+        const hasCaptchaFrame = Boolean(document.querySelector('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],#captcha-form,.g-recaptcha'));
+        const captchaTextRx = new RegExp("unusual traffic from your computer|i'm not a robot|verify you are human|checking if the site connection is secure|please verify you are a human|complete the security check|saya bukan robot", "i");
+        const isSorryUrl = new RegExp("google\\\\.[^/]+/sorry", "i").test(urlNow);
+        const captchaDetected = isSorryUrl || hasCaptchaFrame || captchaTextRx.test(bodyText.slice(0, 2500));
+        const captchaReason = isSorryUrl ? 'Google Sorry Verification' : (hasCaptchaFrame ? 'CAPTCHA Widget' : (captchaDetected ? 'Anti-Bot Challenge Text' : ''));
+        return {
+            ok: true,
+            url: urlNow,
+            title: titleNow,
+            viewport: { width: vw, height: vh },
+            captcha_detected: captchaDetected,
+            captcha_reason: captchaReason,
+            text: bodyText.slice(0, 4200),
+            elements,
+        };
+    })()`, true);
+
+    const screenshotBase64 = await captureWebviewJpegBase64(wv);
+    const elLines = (domSnap.elements || []).map(e => {
+        const hrefPart = e.href ? ` -> ${e.href}` : '';
+        const rolePart = e.role ? ` type=${e.role}` : '';
+        return `[#${e.idx}] <${e.tag}${rolePart}> "${e.label}" (x=${e.x}, y=${e.y})${hrefPart}`;
+    });
+    const activeTab = getActiveBrowserTab();
+    if (activeTab) {
+        if (domSnap.url) activeTab.url = domSnap.url;
+        if (domSnap.title) activeTab.title = domSnap.title;
+        renderBrowserTabsBar();
+    }
+    return {
+        ok: true,
+        url: domSnap.url,
+        title: domSnap.title,
+        viewport: domSnap.viewport,
+        captcha_detected: domSnap.captcha_detected,
+        captcha_reason: domSnap.captcha_reason,
+        elements_count: (domSnap.elements || []).length,
+        _elements: domSnap.elements || [],
+        screenshot_base64: screenshotBase64,
+        screenshot_mime: 'image/jpeg',
+        output: `${domSnap.text}\n\nOpen Tabs (${browserTabs.length}):\n${formatBrowserTabsSummary()}\n\nInteractive Elements (DOM Inspect):\n${elLines.join('\n') || '(none detected)'}`,
+    };
+}
+
+async function executeEmbeddedBrowserCommand(cmdId, action, args = {}) {
+    openRightViewTab('browser');
+    initBrowserTabs();
+    const pill = document.getElementById('rvp-browser-agent-pill');
+    const pillTxt = document.getElementById('rvp-browser-agent-status');
+    const setStatus = (msg) => {
+        if (pill) pill.classList.remove('hidden');
+        if (pillTxt) pillTxt.textContent = String(msg || '').slice(0, 90);
+    };
+    setStatus(`Shiro Browser · ${action} ${args.url || args.target || (args.element_index ? '#' + args.element_index : '')}`);
+
+    let result = { ok: false, output: 'Embedded Chrome webview not available' };
+
+    try {
+        if (action === 'list_tabs') {
+            const active = getActiveBrowserTab();
+            result = {
+                ok: true,
+                url: active?.url || '',
+                title: active?.title || '',
+                output: `Open Browser Tabs (${browserTabs.length}):\n${formatBrowserTabsSummary()}`,
+            };
+        } else if (action === 'close_tab') {
+            let targetTab = null;
+            if (args.tab_id) targetTab = browserTabs.find(t => t.id === args.tab_id);
+            else if (args.tab_index) targetTab = browserTabs[Math.max(0, parseInt(args.tab_index, 10) - 1)];
+            else targetTab = getActiveBrowserTab();
+            if (!targetTab) {
+                result = { ok: false, output: 'Tab not found.' };
+            } else {
+                closeBrowserTab(targetTab.id);
+                const active = getActiveBrowserTab();
+                result = {
+                    ok: true,
+                    url: active?.url || '',
+                    title: active?.title || '',
+                    output: `Closed tab "${targetTab.title || targetTab.id}".\nRemaining Tabs (${browserTabs.length}):\n${formatBrowserTabsSummary()}`,
+                };
+            }
+        } else if (action === 'switch_tab') {
+            let targetTab = null;
+            if (args.tab_id) targetTab = browserTabs.find(t => t.id === args.tab_id);
+            else if (args.tab_index) targetTab = browserTabs[Math.max(0, parseInt(args.tab_index, 10) - 1)];
+            if (!targetTab) {
+                result = { ok: false, output: `Tab not found. Open tabs:\n${formatBrowserTabsSummary()}` };
+            } else {
+                switchBrowserTab(targetTab.id);
+                await waitForWebviewDomReady(targetTab, 6000);
+                result = await inspectWebviewDomAndVision(targetTab.webviewEl);
+            }
+        } else {
+            if (action === 'new_tab' || (action === 'open' && args.new_tab)) {
+                const targetUrl = args.url || 'https://www.google.com';
+                setStatus(`Shiro Browser · Tab Baru ${targetUrl}`);
+                const createdTab = createBrowserTab(targetUrl, true);
+                if (createdTab && createdTab.webviewEl) {
+                    const loadPromise = waitForWebviewLoad(createdTab.webviewEl, 14000);
+                    await waitForWebviewDomReady(createdTab, 8000);
+                    const loadRes = await loadPromise;
+                    await new Promise(rp => setTimeout(rp, 400));
+                    if (!loadRes.ok) {
+                        result = { ok: false, url: createdTab.url, output: `Failed to load ${createdTab.url}: ${loadRes.failInfo}` };
+                    } else {
+                        result = await inspectWebviewDomAndVision(createdTab.webviewEl);
+                    }
+                }
+            } else {
+                const activeTab = getActiveBrowserTab();
+                const wv = activeTab ? activeTab.webviewEl : null;
+                if (wv) {
+                    if (action === 'open' || action === 'search') {
+                        const targetUrl = action === 'search'
+                            ? `https://www.bing.com/search?q=${encodeURIComponent(args.query || '')}`
+                            : (args.url || 'https://www.google.com');
+                        setStatus(`Shiro Browser · Membuka ${targetUrl}`);
+                        const loadPromise = waitForWebviewLoad(wv, 14000);
+                        navigateEmbeddedBrowser(targetUrl);
+                        await waitForWebviewDomReady(activeTab, 8000);
+                        const loadRes = await loadPromise;
+                        await new Promise(rp => setTimeout(rp, 400));
+                        if (!loadRes.ok) {
+                            result = { ok: false, url: activeTab.url, output: `Failed to load ${activeTab.url}: ${loadRes.failInfo}` };
+                        } else {
+                            setStatus('Shiro Vision · Membaca tampilan visual & DOM inspect...');
+                            result = await inspectWebviewDomAndVision(wv);
+                            await performShiroAutonomousScan(result._elements);
+                        }
+                    } else if (action === 'gemini_web_ask') {
+                        setStatus('Gemini MCP: Menghubungkan ke otak Gemini Web...');
+                        let gemTab = (typeof browserTabs !== 'undefined' && Array.isArray(browserTabs))
+                            ? browserTabs.find(tb => String(tb.url || '').includes('gemini.google.com'))
+                            : null;
+                        if (!gemTab) {
+                            if (typeof createBrowserTab === 'function') {
+                                gemTab = createBrowserTab('https://gemini.google.com/app', true);
+                            } else {
+                                if (wv) wv.loadURL('https://gemini.google.com/app');
+                                gemTab = activeTab;
+                            }
+                        } else if (typeof activateBrowserTab === 'function') {
+                            activateBrowserTab(gemTab.id);
+                        }
+                        const gemWv = (gemTab && (gemTab.webviewEl || gemTab.webview)) || wv;
+                        await waitForWebviewDomReady(gemTab || activeTab, 12000);
+                        await new Promise(r => setTimeout(r, 1200));
+
+                        const curUrl = (gemWv && typeof gemWv.getURL === 'function') ? String(gemWv.getURL() || '') : '';
+                        if (curUrl.includes('accounts.google.com') || curUrl.includes('ServiceLogin')) {
+                            if (typeof openRightViewPanel === 'function') openRightViewPanel('browser');
+                            result = {
+                                ok: false,
+                                output: 'Anda belum login ke **Gemini Web** di browser bawaan ShiroHaru. Silakan login sekali di panel **Browser** sebelah kanan (akun Google Anda), lalu kirim ulang pesan Anda.',
+                            };
+                        } else {
+                            const promptJson = JSON.stringify(String(args.prompt || ''));
+                            const submitRes = await gemWv.executeJavaScript(`(async () => {
+                                const prevNodes = document.querySelectorAll('model-response, .model-response-text, message-content, [data-response-id]');
+                                const prevCount = prevNodes.length;
+                                const prevLastText = prevCount ? (prevNodes[prevCount - 1].innerText || '').trim() : '';
+                                const input = document.querySelector('div.ql-editor[contenteditable="true"], rich-textarea [contenteditable="true"], [role="textbox"][contenteditable="true"], textarea');
+                                if (!input) return { ok: false, reason: 'no_input' };
+                                input.focus();
+                                if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
+                                    input.value = ${promptJson};
+                                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                                } else {
+                                    input.innerText = ${promptJson};
+                                    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${promptJson} }));
+                                }
+                                await new Promise(r => setTimeout(r, 350));
+                                const sendBtn = document.querySelector('button[aria-label*="Send"], button[aria-label*="Kirim"], button.send-button, [data-test-id="send-button"]');
+                                if (sendBtn && !sendBtn.disabled) {
+                                    sendBtn.click();
+                                } else {
+                                    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+                                }
+                                return { ok: true, prevCount, prevLastText };
+                            })()`).catch(e => ({ ok: false, reason: e.message }));
+
+                            if (!submitRes || !submitRes.ok) {
+                                if (typeof openRightViewPanel === 'function') openRightViewPanel('browser');
+                                result = {
+                                    ok: false,
+                                    output: 'Kolom chat Gemini Web belum siap (pastikan Anda sudah masuk ke Gemini Web di tab Browser sebelah kanan, lalu coba lagi).',
+                                };
+                            } else {
+                                let lastText = '';
+                                let stableTicks = 0;
+                                const deadline = Date.now() + 150000;
+                                while (Date.now() < deadline) {
+                                    await new Promise(r => setTimeout(r, 900));
+                                    const poll = await gemWv.executeJavaScript(`(() => {
+                                        const stopBtn = document.querySelector('button[aria-label*="Stop"], button[aria-label*="Berhenti"], .stop-icon');
+                                        const nodes = Array.from(document.querySelectorAll('model-response, message-content.model-response-text, .response-content'));
+                                        const last = nodes.length ? nodes[nodes.length - 1] : null;
+                                        const txt = last ? (last.innerText || '').trim() : '';
+                                        return { count: nodes.length, txt, streaming: Boolean(stopBtn) };
+                                    })()`).catch(() => ({ count: 0, txt: '', streaming: false }));
+                                    const isNew = poll.txt && (poll.count > submitRes.prevCount || poll.txt !== submitRes.prevLastText);
+                                    if (isNew) {
+                                        if (poll.txt === lastText && !poll.streaming) {
+                                            stableTicks += 1;
+                                            if (stableTicks >= 2) break;
+                                        } else {
+                                            lastText = poll.txt;
+                                            stableTicks = 0;
+                                        }
+                                    }
+                                }
+                                result = lastText
+                                    ? { ok: true, output: lastText }
+                                    : { ok: false, output: 'Timeout menunggu respons dari Gemini Web. Cek tab Browser untuk melihat status Gemini Web.' };
+                            }
+                        }
+                    } else if (action === 'screenshot') {
+                        if (typeof openRightViewPanel === 'function') openRightViewPanel('browser');
+                        await waitForWebviewDomReady(activeTab, 6000);
+                        await new Promise(r => setTimeout(r, 320));
+                        setStatus(currentLang === 'id' ? 'Mengambil tangkapan layar Browser bawaan...' : 'Capturing screenshot from built-in Browser...');
+                        let b64 = await captureWebviewJpegBase64(wv);
+                        let capMime = 'image/jpeg';
+                        if (!b64 && wv && typeof wv.capturePage === 'function') {
+                            try {
+                                const rawImg = await wv.capturePage();
+                                if (rawImg && typeof rawImg.toPNG === 'function') {
+                                    const pngBuf = rawImg.toPNG();
+                                    if (pngBuf && pngBuf.length > 0) {
+                                        let bin = '';
+                                        for (let i = 0; i < pngBuf.length; i++) bin += String.fromCharCode(pngBuf[i]);
+                                        b64 = btoa(bin);
+                                        capMime = 'image/png';
+                                    }
+                                } else if (rawImg && typeof rawImg.toDataURL === 'function') {
+                                    const durl = rawImg.toDataURL();
+                                    if (durl && durl.startsWith('data:image/png;base64,')) {
+                                        b64 = durl.replace(/^data:image\/png;base64,/, '');
+                                        capMime = 'image/png';
+                                    }
+                                }
+                            } catch (_) {}
+                        }
+                        result = b64
+                            ? { ok: true, imageData: { mimeType: capMime, data: b64 }, output: 'Captured built-in browser screenshot.' }
+                            : { ok: false, output: 'Failed to capture screenshot from built-in browser.' };
+                    } else if (action === 'dismiss_overlay') {
+                        await waitForWebviewDomReady(activeTab, 4000);
+                        const dismissed = await wv.executeJavaScript(`(() => {
+                            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                            const btns = Array.from(document.querySelectorAll('button,a,[role="button"]')).filter(el => /^(close|skip|dismiss|no thanks|reject|tutup|lewati|×|x)$/i.test((el.innerText || el.getAttribute('aria-label') || '').trim()));
+                            if (btns[0]) { btns[0].click(); return true; }
+                            return false;
+                        })()`).catch(() => false);
+                        result = { ok: true, output: dismissed ? 'Dismissed overlay/popup element.' : 'Sent Escape key to dismiss overlay.' };
+                    } else if (action === 'read' || action === 'snapshot') {
+                        await waitForWebviewDomReady(activeTab, 8000);
+                        setStatus('Shiro Vision · Membaca tampilan visual & DOM inspect...');
+                            result = await inspectWebviewDomAndVision(wv);
+                            await performShiroAutonomousScan(result._elements);
+                    } else if (action === 'type') {
+                        await waitForWebviewDomReady(activeTab, 8000);
+                        const tJson = JSON.stringify(String(args.target || ''));
+                        const txtJson = JSON.stringify(String(args.text || ''));
+                        const elIdx = Number.isInteger(Number(args.element_index)) ? Number(args.element_index) : 0;
+                        const pe = Boolean(args.press_enter);
+                        const loc = await wv.executeJavaScript(`(() => {
+                            const idx = ${elIdx};
+                            const sel = ${tJson};
+                            const inputs = Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,[contenteditable=true]'));
+                            let el = idx > 0 ? document.querySelector('[data-shiro-idx="' + idx + '"]') : null;
+                            if (!el && sel) { try { el = document.querySelector(sel); } catch (_) {} }
+                            if (!el && sel) {
+                                const q = sel.toLowerCase();
+                                el = inputs.find(i => (i.placeholder || '').toLowerCase().includes(q) || (i.getAttribute('aria-label') || '').toLowerCase().includes(q) || (i.name || '').toLowerCase().includes(q) || (i.id || '').toLowerCase().includes(q));
+                            }
+                            if (!el) el = inputs[0] || null;
+                            if (!el) return { found: false };
+                            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                            const r = el.getBoundingClientRect();
+                            return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), left: Math.round(r.left), top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+                        })()`, true);
+
+                        if (loc && loc.found) {
+                            setStatus(`Shiro Cursor · Mengetik di (${loc.x}, ${loc.y})...`);
+                            await glideShiroCursorTo(loc.x, loc.y, {
+                                durationMs: 420,
+                                click: true,
+                                highlightRect: { left: loc.left, top: loc.top, w: loc.w, h: loc.h },
+                            });
+                            await new Promise(rp => setTimeout(rp, 120));
+                        }
+
+                        const r = await wv.executeJavaScript(`(() => {
+                            const idx = ${elIdx};
+                            const sel = ${tJson};
+                            const val = ${txtJson};
+                            const inputs = Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,[contenteditable=true]'));
+                            let el = idx > 0 ? document.querySelector('[data-shiro-idx="' + idx + '"]') : null;
+                            if (!el && sel) { try { el = document.querySelector(sel); } catch (_) {} }
+                            if (!el && sel) {
+                                const q = sel.toLowerCase();
+                                el = inputs.find(i => (i.placeholder || '').toLowerCase().includes(q) || (i.getAttribute('aria-label') || '').toLowerCase().includes(q) || (i.name || '').toLowerCase().includes(q) || (i.id || '').toLowerCase().includes(q));
+                            }
+                            if (!el) el = inputs[0] || null;
+                            if (!el) return { ok: false, url: location.href, title: document.title, output: 'Input field not found: ' + (sel || '#' + idx) };
+                            el.focus();
+                            if (el.isContentEditable) {
+                                el.textContent = val;
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                            } else {
+                                const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                                if (setter) setter.call(el, val);
+                                else el.value = val;
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                                el.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+                            if (${pe}) {
+                                el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                                el.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                                el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                                const form = el.closest('form');
+                                if (form) form.requestSubmit ? form.requestSubmit() : form.submit();
+                            }
+                            return { ok: true, url: location.href, title: document.title, output: 'Typed "' + val.slice(0, 60) + '" into input field.' };
+                        })()`, true);
+
+                        if (pe) {
+                            await waitForWebviewLoad(wv, 8000);
+                            await new Promise(rp => setTimeout(rp, 500));
+                        } else {
+                            await new Promise(rp => setTimeout(rp, 300));
+                        }
+                        const afterSnap = await inspectWebviewDomAndVision(wv);
+                        result = {
+                            ...afterSnap,
+                            ok: r.ok,
+                            output: `${r.output}\n\n${afterSnap.output}`,
+                        };
+                    } else if (action === 'click') {
+                        await waitForWebviewDomReady(activeTab, 8000);
+                        const tJson = JSON.stringify(String(args.target || ''));
+                        const elIdx = Number.isInteger(Number(args.element_index)) ? Number(args.element_index) : 0;
+                        const hasCoords = Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y)) && args.x !== undefined && args.y !== undefined;
+                        const coordX = hasCoords ? Math.round(Number(args.x)) : -1;
+                        const coordY = hasCoords ? Math.round(Number(args.y)) : -1;
+
+                        const loc = await wv.executeJavaScript(`(() => {
+                            const idx = ${elIdx};
+                            const sel = ${tJson};
+                            const hx = ${coordX};
+                            const hy = ${coordY};
+                            let el = null;
+                            if (idx > 0) el = document.querySelector('[data-shiro-idx="' + idx + '"]');
+                            if (!el && sel) { try { el = document.querySelector(sel); } catch (_) {} }
+                            if (!el && sel) {
+                                const q = sel.toLowerCase();
+                                const cands = Array.from(document.querySelectorAll('a,button,[role=button],[role=link],[role=tab],input[type=submit],ytd-video-renderer a#video-title'));
+                                el = cands.find(x => (x.innerText || x.value || x.getAttribute('aria-label') || x.getAttribute('title') || '').toLowerCase().includes(q));
+                            }
+                            if (!el && hx >= 0 && hy >= 0) {
+                                el = document.elementFromPoint(hx, hy);
+                                return { found: true, byCoords: true, x: hx, y: hy, label: el ? (el.innerText || el.getAttribute('aria-label') || el.tagName).slice(0, 60) : ('(' + hx + ',' + hy + ')') };
+                            }
+                            if (!el) return { found: false };
+                            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                            const r = el.getBoundingClientRect();
+                            return {
+                                found: true,
+                                byCoords: false,
+                                x: Math.round(r.left + r.width / 2),
+                                y: Math.round(r.top + r.height / 2),
+                                left: Math.round(r.left),
+                                top: Math.round(r.top),
+                                w: Math.round(r.width),
+                                h: Math.round(r.height),
+                                label: (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || sel || '#' + idx).replace(/\\s+/g, ' ').trim().slice(0, 60),
+                            };
+                        })()`, true);
+
+                        if (!loc || !loc.found) {
+                            const failSnap = await inspectWebviewDomAndVision(wv);
+                            result = {
+                                ...failSnap,
+                                ok: false,
+                                output: `Clickable element not found: ${args.target || ('#' + elIdx)}\n\n${failSnap.output}`,
+                            };
+                        } else {
+                            setStatus(`Shiro Cursor · Klik "${loc.label}" (${loc.x}, ${loc.y})`);
+                            await glideShiroCursorTo(loc.x, loc.y, {
+                                durationMs: 440,
+                                click: true,
+                                highlightRect: loc.byCoords ? null : { left: loc.left, top: loc.top, w: loc.w, h: loc.h },
+                            });
+                            await new Promise(rp => setTimeout(rp, 120));
+
+                            let clickMsg = `Clicked "${loc.label}" at (${loc.x}, ${loc.y})`;
+                            if (loc.byCoords && typeof wv.sendInputEvent === 'function') {
+                                wv.sendInputEvent({ type: 'mouseMove', x: loc.x, y: loc.y });
+                                wv.sendInputEvent({ type: 'mouseDown', x: loc.x, y: loc.y, button: 'left', clickCount: 1 });
+                                wv.sendInputEvent({ type: 'mouseUp', x: loc.x, y: loc.y, button: 'left', clickCount: 1 });
+                            } else {
+                                const r = await wv.executeJavaScript(`(() => {
+                                    const idx = ${elIdx};
+                                    const sel = ${tJson};
+                                    const cx = ${loc.x};
+                                    const cy = ${loc.y};
+                                    let el = null;
+                                    if (idx > 0) el = document.querySelector('[data-shiro-idx="' + idx + '"]');
+                                    if (!el && sel) { try { el = document.querySelector(sel); } catch (_) {} }
+                                    if (!el && sel) {
+                                        const q = sel.toLowerCase();
+                                        const cands = Array.from(document.querySelectorAll('a,button,[role=button],[role=link],[role=tab],input[type=submit],ytd-video-renderer a#video-title'));
+                                        el = cands.find(x => (x.innerText || x.value || x.getAttribute('aria-label') || x.getAttribute('title') || '').toLowerCase().includes(q));
+                                    }
+                                    if (!el) el = document.elementFromPoint(cx, cy);
+                                    if (!el) return { ok: false, output: 'Element vanished before click.' };
+                                    const blankAnchor = el.closest ? el.closest('a[target="_blank"]') : null;
+                                    if (blankAnchor) blankAnchor.removeAttribute('target');
+                                    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: cx, clientY: cy }));
+                                    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: cx, clientY: cy }));
+                                    el.click();
+                                    return { ok: true, output: 'Clicked: ' + (el.innerText || el.getAttribute('aria-label') || sel || '#' + idx).replace(/\\s+/g, ' ').trim().slice(0, 80) };
+                                })()`, true);
+                                clickMsg = r.output || clickMsg;
+                            }
+                            await new Promise(rp => setTimeout(rp, 1000));
+                            const afterSnap = await inspectWebviewDomAndVision(wv);
+                            result = {
+                                ...afterSnap,
+                                ok: true,
+                                output: `${clickMsg}\n\n${afterSnap.output}`,
+                            };
+                        }
+                    } else if (action === 'scroll') {
+                        await waitForWebviewDomReady(activeTab, 8000);
+                        const d = String(args.direction || 'down').toLowerCase();
+                        setStatus(`Shiro Browser · Scroll ${d}`);
+                        const stageEl = document.getElementById('rvp-webview-stage');
+                        const sw = stageEl ? stageEl.clientWidth : 640;
+                        const sh = stageEl ? stageEl.clientHeight : 480;
+                        const scrollTargetY = (d === 'up' || d === 'top') ? Math.round(sh * 0.28) : Math.round(sh * 0.68);
+                        await glideShiroCursorTo(Math.round(sw * 0.52), scrollTargetY, { durationMs: 320, click: false });
+                        await wv.executeJavaScript(`(() => {
+                            if ('${d}' === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+                            else if ('${d}' === 'bottom') window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                            else if ('${d}' === 'up') window.scrollBy({ top: -520, behavior: 'smooth' });
+                            else window.scrollBy({ top: 520, behavior: 'smooth' });
+                            return true;
+                        })()`, true);
+                        await new Promise(rp => setTimeout(rp, 400));
+                        const afterSnap = await inspectWebviewDomAndVision(wv);
+                        result = {
+                            ...afterSnap,
+                            ok: true,
+                            output: `Scrolled ${d}\n\n${afterSnap.output}`,
+                        };
+                    }
+                }
+            }
+        }
+    } catch (err) {
+        result = { ok: false, output: `Browser execution error: ${err.message}` };
+    } finally {
+        if (pill) pill.classList.add('hidden');
+        scheduleHideShiroVirtualCursor(4500);
+        try {
+            await fetch(`/api/browser/result/${encodeURIComponent(cmdId)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...result, _elements: undefined }),
+            });
+        } catch (_) {}
+    }
 }
 
 async function runRightPanelCommand() {
@@ -9553,6 +13374,7 @@ async function runRightPanelCommand() {
         const data = await res.json();
         log.textContent += (data.output || '') + '\n';
         log.scrollTop = log.scrollHeight;
+        loadBackgroundTasks();
     } catch (e) {
         log.textContent += `Error: ${e.message}\n`;
     }
@@ -9579,7 +13401,7 @@ function syncChatHeroVisibility(hasMsgs) {
 function initStartupAndWaveHero() {
     const splash = document.getElementById('startup-splash');
     if (splash) {
-        setTimeout(() => splash.classList.add('is-hidden'), 650);
+        dismissStartupSplash();
     }
 
     const canvas = document.getElementById('hero-wave-canvas');
@@ -9647,7 +13469,7 @@ function initStartupAndWaveHero() {
 
     function startHeroWaveIfVisible() {
         if (!hero.classList.contains('hidden') && !document.hidden) {
-            resizeCanvas();
+            resize();
             if (!waveRafId) waveRafId = requestAnimationFrame(drawFrame);
         } else if (waveRafId) {
             cancelAnimationFrame(waveRafId);
@@ -9666,6 +13488,8 @@ function initStartupAndWaveHero() {
 
 // Inisialisasi ShiroHaru Desktop Controller v2.0 saat halaman siap
 document.addEventListener('DOMContentLoaded', () => {
+    window.__shiroInitGuard = true;
+    window.__shiroDomReadySafe = true;
     loadFeatureFlags();
     setInterfaceLayout(currentInterfaceLayout);
     setQueuedBehavior(queuedBehavior);
@@ -9682,5 +13506,982 @@ document.addEventListener('DOMContentLoaded', () => {
     loadProviderSettings();
     loadAgentSettings();
     loadAgentPrefs();
+    refreshChangedFilesBar(activeSessionId);
+    refreshBrainState(activeSessionId);
+    loadBackgroundTasks();
+    initAllPanelResizers();
+    initAgModelPickerEvents();
+    clampLayoutPanels();
     applyI18nToDOM();
 });
+
+const MIN_CHAT_PANE_PX = 380;
+const MIN_RIGHT_PANEL_PX = 320;
+const MIN_SIDEBAR_PX = 220;
+const MAX_SIDEBAR_PX = 360;
+
+function getVisibleSidebarWidth() {
+    if (!chatSidebar || window.innerWidth <= 768 || chatSidebar.classList.contains('collapsed')) {
+        return 0;
+    }
+    return Math.max(0, Math.round(chatSidebar.getBoundingClientRect().width || 260));
+}
+
+function getMaxRightPanelWidth() {
+    return Math.max(MIN_RIGHT_PANEL_PX, window.innerWidth - getVisibleSidebarWidth() - MIN_CHAT_PANE_PX);
+}
+
+function getMaxSidebarWidth() {
+    const panel = document.getElementById('right-view-panel');
+    if (panel && !panel.classList.contains('hidden')) {
+        const panelW = Math.round(panel.getBoundingClientRect().width || MIN_RIGHT_PANEL_PX);
+        return Math.min(MAX_SIDEBAR_PX, Math.max(MIN_SIDEBAR_PX, window.innerWidth - panelW - MIN_CHAT_PANE_PX));
+    }
+    return MAX_SIDEBAR_PX;
+}
+
+function clampLayoutPanels() {
+    const panel = document.getElementById('right-view-panel');
+    if (chatSidebar && window.innerWidth > 768 && !chatSidebar.classList.contains('collapsed')) {
+        const curSide = Math.round(chatSidebar.getBoundingClientRect().width || 260);
+        const clampedSide = Math.min(MAX_SIDEBAR_PX, Math.max(MIN_SIDEBAR_PX, curSide));
+        if (Math.abs(curSide - clampedSide) > 1) {
+            document.documentElement.style.setProperty('--sidebar-width', `${clampedSide}px`);
+            chatSidebar.style.width = `${clampedSide}px`;
+        }
+    }
+    if (panel && !panel.classList.contains('hidden')) {
+        const curRight = Math.round(panel.getBoundingClientRect().width || 500);
+        const maxRight = getMaxRightPanelWidth();
+        const clampedRight = Math.min(maxRight, Math.max(MIN_RIGHT_PANEL_PX, curRight));
+        if (Math.abs(curRight - clampedRight) > 1) {
+            panel.style.width = `${clampedRight}px`;
+        }
+    }
+}
+
+// --- Drag Resizers for Side Inspector, Settings Sidebar, and Review Split ---
+function bindColumnResizer({ resizerId, targetSelector, direction = 'left', minPx = 220, maxRatio = 0.85, getMaxPx = null, storageKey, defaultPx }) {
+    const resizer = document.getElementById(resizerId);
+    if (!resizer || resizer.dataset.bound === '1') return;
+    resizer.dataset.bound = '1';
+
+    const getTarget = () => document.querySelector(targetSelector);
+    const computeMaxPx = () => (typeof getMaxPx === 'function' ? Math.max(minPx, getMaxPx()) : Math.max(minPx + 80, Math.floor(window.innerWidth * maxRatio)));
+    if (storageKey) {
+        try {
+            const saved = parseInt(localStorage.getItem(storageKey) || '', 10);
+            const t = getTarget();
+            const maxInit = computeMaxPx();
+            if (t && !Number.isNaN(saved) && saved >= minPx) {
+                t.style.width = `${Math.min(maxInit, saved)}px`;
+            }
+        } catch (_) {}
+    }
+
+    resizer.addEventListener('dblclick', () => {
+        const t = getTarget();
+        if (!t) return;
+        t.classList.remove('is-expanded');
+        const resetW = Math.min(computeMaxPx(), Math.max(minPx, defaultPx));
+        t.style.width = `${resetW}px`;
+        if (storageKey) try { localStorage.setItem(storageKey, String(resetW)); } catch (_) {}
+    });
+
+    resizer.addEventListener('pointerdown', (e) => {
+        const t = getTarget();
+        if (!t) return;
+        e.preventDefault();
+        t.classList.remove('is-expanded');
+        const expandIcon = document.getElementById('rvp-expand-icon');
+        if (resizerId === 'right-panel-resizer' && expandIcon) expandIcon.className = 'ph ph-arrows-out-simple';
+        resizer.classList.add('is-dragging');
+        resizer.classList.remove('at-limit');
+        document.body.classList.add('is-resizing-panel');
+        const startX = e.clientX;
+        const startW = t.getBoundingClientRect().width;
+        const maxPx = computeMaxPx();
+
+        const onMove = (ev) => {
+            const delta = direction === 'right' ? (startX - ev.clientX) : (ev.clientX - startX);
+            const rawW = Math.round(startW + delta);
+            const nextW = Math.min(maxPx, Math.max(minPx, rawW));
+            resizer.classList.toggle('at-limit', rawW <= minPx || rawW >= maxPx);
+            t.style.width = `${nextW}px`;
+        };
+        const onUp = () => {
+            resizer.classList.remove('is-dragging', 'at-limit');
+            document.body.classList.remove('is-resizing-panel');
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            const finalW = Math.round(t.getBoundingClientRect().width);
+            if (storageKey) try { localStorage.setItem(storageKey, String(finalW)); } catch (_) {}
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+    });
+}
+
+function initAllPanelResizers() {
+    bindColumnResizer({
+        resizerId: 'right-panel-resizer',
+        targetSelector: '#right-view-panel',
+        direction: 'right',
+        minPx: MIN_RIGHT_PANEL_PX,
+        getMaxPx: getMaxRightPanelWidth,
+        storageKey: 'shiro_right_panel_width',
+        defaultPx: 500,
+    });
+    bindColumnResizer({
+        resizerId: 'settings-nav-resizer',
+        targetSelector: '.ag-settings-sidebar',
+        direction: 'left',
+        minPx: 180,
+        maxRatio: 0.45,
+        storageKey: 'shiro_settings_nav_width',
+        defaultPx: 235,
+    });
+    window.addEventListener('resize', () => {
+        clampLayoutPanels();
+        if (typeof closeAgModelMenu === 'function') closeAgModelMenu();
+    });
+
+    const revResizer = document.getElementById('review-split-resizer');
+    const revFiles = document.getElementById('rvp-review-files');
+    if (revResizer && revFiles && revResizer.dataset.bound !== '1') {
+        revResizer.dataset.bound = '1';
+        revResizer.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            revResizer.classList.add('is-dragging');
+            document.body.classList.add('is-resizing-panel');
+            const startY = e.clientY;
+            const startH = revFiles.getBoundingClientRect().height;
+            const onMove = (ev) => {
+                const nextH = Math.min(440, Math.max(85, Math.round(startH + (ev.clientY - startY))));
+                revFiles.style.maxHeight = 'none';
+                revFiles.style.height = `${nextH}px`;
+            };
+            const onUp = () => {
+                revResizer.classList.remove('is-dragging');
+                document.body.classList.remove('is-resizing-panel');
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        });
+    }
+}
+
+// --- /brain Hub Artifacts & Custom System Diagnostics UI ---
+function applyCheckpointBannerState() {
+    // Checkpoint recovery runs silently on the backend without interrupting UI banners.
+}
+
+async function refreshBrainState(sessionId) {
+    const sid = sessionId || activeSessionId;
+    if (!sid) return;
+    try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/brain`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const listEl = document.getElementById('rvp-brain-artifacts-list');
+        const cntEl = document.getElementById('rvp-brain-count');
+        const arts = Array.isArray(data.artifacts) ? data.artifacts : [];
+        if (cntEl) cntEl.textContent = String(arts.length);
+        if (listEl) {
+            listEl.innerHTML = arts.length
+                ? arts.map(a => `<button type="button" class="rvp-hub-item" onclick="openFileInInspector('${escapeHtml(a.path.replace(/\\/g, '\\\\'))}')"><i class="ph ph-file-text"></i><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(a.name)}</span></button>`).join('')
+                : '<div class="ag-row-desc" style="padding:4px 6px;">No /brain artifacts in this session yet.</div>';
+        }
+    } catch (_) {}
+}
+
+async function openSystemDiagnosticsModal() {
+    const modal = document.getElementById('system-diagnostics-modal');
+    const grid = document.getElementById('sys-diag-grid');
+    if (!modal || !grid) return;
+    modal.classList.remove('hidden');
+    modal.style.removeProperty('pointer-events');
+    grid.innerHTML = '<div class="ag-row-desc">Collecting runtime diagnostics...</div>';
+    try {
+        const [ipcDiag, srvRes] = await Promise.all([
+            window.shiroDesktop?.getDiagnostics ? window.shiroDesktop.getDiagnostics() : Promise.resolve({}),
+            fetch('/api/diagnostics').then(r => r.ok ? r.json() : {}).catch(() => ({})),
+        ]);
+        const rows = [
+            ['Application', `ShiroHaru Desktop v${ipcDiag.version || '1.5.0'}`],
+            ['Platform', ipcDiag.platform || 'win32 (x64)'],
+            ['Runtime Engine', `Core ${ipcDiag.electronVersion || '-'} / Node ${ipcDiag.nodeVersion || '-'}`],
+            ['Active Model', srvRes.active_provider || ipcDiag.activeModelId || 'none'],
+            ['Active Workspace', srvRes.active_workspace || ipcDiag.activeWorkspace || '-'],
+            ['OS Privilege', (srvRes.os_admin ?? ipcDiag.isAdmin) ? 'Administrator (Elevated)' : 'Standard User'],
+            ['Memory RSS', `${srvRes.memory_mb ?? ipcDiag.memoryMB ?? '-'} MB`],
+            ['Uptime', `${srvRes.uptime_sec ?? ipcDiag.uptimeSec ?? 0}s`],
+            ['Active Runs / BG Tasks', `${srvRes.active_runs ?? 0} running / ${srvRes.background_tasks ?? 0} tracked`],
+        ];
+        grid.innerHTML = rows.map(([k, v]) => `
+            <div class="sys-diag-row">
+                <span class="sys-diag-key">${escapeHtml(k)}</span>
+                <span class="sys-diag-val">${escapeHtml(String(v))}</span>
+            </div>
+        `).join('');
+    } catch (e) {
+        grid.innerHTML = `<div class="ag-row-desc">Failed to read diagnostics: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+function closeSystemDiagnosticsModal() {
+    document.getElementById('system-diagnostics-modal')?.classList.add('hidden');
+}
+
+// --- Zero-Error Google Account Picker (Local Chrome/Edge Profiles & OAuth v2) ---
+function openGoogleAccountPickerModal(profiles = []) {
+    const modal = document.getElementById('google-account-picker-modal');
+    const list = document.getElementById('gap-profiles-list');
+    if (!modal || !list) return;
+    list.innerHTML = profiles.map((p, idx) => {
+        const initCh = escapeHtml((p.name || p.email || 'G')[0].toUpperCase());
+        const avSrc = p.avatar_url || p.picture || '';
+        const av = avSrc
+            ? `<img src="${escapeHtml(avSrc)}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.parentElement.textContent='${initCh}'">`
+            : initCh;
+        return `
+            <button type="button" class="gap-profile-card" data-gap-idx="${idx}">
+                <div class="account-avatar-badge lg">${av}</div>
+                <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:600;">${escapeHtml(p.name)}</div>
+                    <div style="font-size:11.5px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.email)} · ${escapeHtml(p.browser)}</div>
+                </div>
+                <i class="ph ph-caret-right" style="color:var(--text-muted);"></i>
+            </button>
+        `;
+    }).join('');
+    list.querySelectorAll('.gap-profile-card').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const prof = profiles[parseInt(btn.getAttribute('data-gap-idx'), 10)];
+            if (prof) signInWithChromeProfile(prof);
+        });
+    });
+    modal.classList.remove('hidden');
+}
+
+function closeGoogleAccountPickerModal() {
+    document.getElementById('google-account-picker-modal')?.classList.add('hidden');
+}
+
+async function signInWithChromeProfile(profile) {
+    closeGoogleAccountPickerModal();
+    try {
+        const res = await fetch('/api/auth/chrome-profile-signin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(profile)
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            loadAuthSession();
+            loadUsageQuota();
+            loadProjectsList();
+            loadSessions();
+            const em = data.account?.email || profile.email;
+            if (em && em !== lastAuthEmailToast) {
+                lastAuthEmailToast = em;
+                showToast(`Signed in: ${em}`);
+            }
+        } else {
+            showToast(data.error || 'Failed to sign in with Google profile.');
+        }
+    } catch (e) {
+        showToast('Error: ' + e.message);
+    }
+}
+
+
+
+
+async function exportActiveSession() {
+    try {
+        const sid = typeof activeSessionId === 'string' && activeSessionId ? activeSessionId : '';
+        let messages = [];
+        let title = 'ShiroHaru Conversation';
+        if (sid) {
+            const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}`);
+            if (res.ok) {
+                const data = await res.json();
+                if (data.session && data.session.title) title = data.session.title;
+                if (Array.isArray(data.messages)) messages = data.messages;
+            }
+        }
+        if (!messages.length) {
+            const domMsgs = document.querySelectorAll('#chat-messages .message:not(#typing-indicator)');
+            domMsgs.forEach((el) => {
+                const role = el.classList.contains('user') ? 'user' : 'assistant';
+                const bubble = el.querySelector('.message-content');
+                const txt = bubble ? (bubble.getAttribute('data-original-text') || bubble.innerText || '') : (el.innerText || '');
+                if (txt.trim()) messages.push({ role, content: txt.trim() });
+            });
+        }
+        if (!messages.length) {
+            showToast(currentLang === 'id' ? 'Belum ada percakapan untuk diekspor.' : 'No conversation messages to export.');
+            return;
+        }
+        const mdLines = [`# ${title}`, '', `_Exported: ${new Date().toISOString()}_`, ''];
+        for (const m of messages) {
+            const heading = m.role === 'user' ? '## User' : '## ShiroHaru';
+            mdLines.push(heading, '', String(m.content || '').trim(), '');
+        }
+        const blob = new Blob([mdLines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const safeName = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'shiroharu-chat';
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${safeName}.md`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showToast(currentLang === 'id' ? `Percakapan diekspor (${safeName}.md).` : `Conversation exported (${safeName}.md).`);
+    } catch (err) {
+        showToast('Export failed: ' + err.message);
+    }
+}
+
+
+// =========================================================================
+// PHASES 4-9 UI CONTROLLERS (Gemini Bridge, Universal Attachments, Storage, Multi-Browser)
+// =========================================================================
+
+function getAttachmentMediaUrl(att) {
+    if (!att || !att.id) return '';
+    return `/api/attachments/${encodeURIComponent(att.id)}`;
+}
+
+function formatBytesHuman(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+    if (b < 1073741824) return (b / 1048576).toFixed(2) + ' MB';
+    return (b / 1073741824).toFixed(2) + ' GB';
+}
+
+function openShiroLightbox(src, caption = '') {
+    const modal = document.getElementById('shiro-lightbox-modal');
+    const img = document.getElementById('shiro-lightbox-img');
+    const cap = document.getElementById('shiro-lightbox-caption');
+    if (img) img.src = src;
+    if (cap) cap.textContent = caption || '';
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeShiroLightbox() {
+    const modal = document.getElementById('shiro-lightbox-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+async function saveAttachmentAs(attId, fallbackPath = '') {
+    if (window.shiroDesktop && typeof window.shiroDesktop.saveFileAs === 'function') {
+        const res = await window.shiroDesktop.saveFileAs({ attachment_id: attId, path: fallbackPath });
+        if (res?.ok) showToast('Saved to ' + res.path);
+        else if (!res?.cancelled) showToast(res?.error || 'Could not save file');
+    } else {
+        window.open(`/api/attachments/${encodeURIComponent(attId)}?download=1`, '_blank');
+    }
+}
+
+async function copyAttachmentImage(attId) {
+    if (window.shiroDesktop && typeof window.shiroDesktop.copyImageToClipboard === 'function') {
+        const res = await window.shiroDesktop.copyImageToClipboard({ attachment_id: attId });
+        showToast(res?.ok ? 'Image copied to clipboard' : (res?.error || 'Failed to copy image'));
+    } else {
+        showToast('Clipboard image copy requires ShiroHaru Desktop.');
+    }
+}
+
+async function openAttachmentFolder(filePath) {
+    if (!filePath) return;
+    if (window.shiroDesktop && typeof window.shiroDesktop.openPath === 'function') {
+        await window.shiroDesktop.openPath(filePath);
+    }
+}
+
+async function toggleKeepAttachment(attId, btnEl) {
+    try {
+        const res = await fetch(`/api/storage/keep/${encodeURIComponent(attId)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: 'Pinned from chat' })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            if (btnEl) {
+                btnEl.classList.add('is-pinned');
+                btnEl.innerHTML = '<i class="ph-fill ph-push-pin"></i> Kept';
+            }
+            showToast('Attachment pinned (will not be auto-cleaned)');
+        }
+    } catch (_) {}
+}
+
+function renderAgentAttachmentsHTML(attachments) {
+    if (!Array.isArray(attachments) || attachments.length === 0) return '';
+    const cards = attachments.map((att) => {
+        if (!att) return '';
+        const url = getAttachmentMediaUrl(att);
+        const dlUrl = `/api/attachments/${encodeURIComponent(att.id)}?download=1`;
+        const sizeStr = formatBytesHuman(att.size || 0);
+        const isPurged = Boolean(att.purged);
+        const isPinned = Boolean(att.pinned || att.retention === 'pinned');
+        const folderPath = att.source_path || att.store_path || '';
+
+        let bodyHtml = '';
+        if (isPurged) {
+            bodyHtml = `
+                ${att.thumbnail_data_url ? `<img class="shiro-att-img-thumb" style="opacity:0.55;max-height:140px;" src="${escapeHtml(att.thumbnail_data_url)}" alt="${escapeHtml(att.name)}">` : ''}
+                <div class="shiro-att-purged-note"><i class="ph ph-trash"></i> File removed to save space</div>
+            `;
+        } else if (att.kind === 'image' && att.safe_inline !== false) {
+            bodyHtml = `
+                <img class="shiro-att-img-thumb" src="${escapeHtml(url)}" alt="${escapeHtml(att.name)}"
+                     onclick="openShiroLightbox('${escapeHtml(url)}', '${escapeHtml(att.caption || att.name)}')"
+                     onerror="if('${escapeHtml(att.thumbnail_data_url || '')}'){this.src='${escapeHtml(att.thumbnail_data_url || '')}';this.style.opacity='0.6';}">
+            `;
+        } else if (att.kind === 'audio' && !att.over_limit) {
+            const titleLine = att.metadata?.title ? `${att.metadata.title}${att.metadata.artist ? ' — ' + att.metadata.artist : ''}` : att.name;
+            bodyHtml = `
+                <div class="shiro-att-name">${escapeHtml(titleLine)}</div>
+                <audio class="shiro-att-audio" controls preload="metadata" src="${escapeHtml(url)}"></audio>
+            `;
+        } else if (att.kind === 'video' && !att.over_limit) {
+            bodyHtml = `<video class="shiro-att-video" controls preload="metadata" src="${escapeHtml(url)}"></video>`;
+        }
+
+        const iconMap = { image: 'ph-image', audio: 'ph-music-notes', video: 'ph-film-strip', document: 'ph-file-pdf', archive: 'ph-file-zip', executable: 'ph-warning', text: 'ph-file-text' };
+        const iconCls = iconMap[att.kind] || 'ph-file';
+        const warningBanner = att.warning
+            ? '<div class="shiro-att-purged-note"><i class="ph ph-warning-circle"></i> Executable/script file — download-only, never auto-opened.</div>'
+            : '';
+
+        const actionsHtml = isPurged ? '' : `
+            <div class="shiro-att-actions">
+                <a class="shiro-att-btn" href="${escapeHtml(dlUrl)}" download="${escapeHtml(att.name)}"><i class="ph ph-download-simple"></i> ${currentLang === 'id' ? 'Unduh' : 'Download'}</a>
+                <button type="button" class="shiro-att-btn" onclick="saveAttachmentAs('${escapeHtml(att.id)}', '${escapeHtml(folderPath)}')"><i class="ph ph-floppy-disk"></i> ${currentLang === 'id' ? 'Simpan' : 'Save As'}</button>
+                ${att.kind === 'image' ? `<button type="button" class="shiro-att-btn" onclick="copyAttachmentImage('${escapeHtml(att.id)}')"><i class="ph ph-copy"></i> ${currentLang === 'id' ? 'Salin Gambar' : 'Copy Image'}</button>` : ''}
+                ${folderPath ? `<button type="button" class="shiro-att-btn" onclick="openAttachmentFolder('${escapeHtml(folderPath)}')"><i class="ph ph-folder-open"></i> ${currentLang === 'id' ? 'Buka Folder' : 'Open Folder'}</button>` : ''}
+                ${!att.reference ? `<button type="button" class="shiro-att-btn ${isPinned ? 'is-pinned' : ''}" onclick="toggleKeepAttachment('${escapeHtml(att.id)}', this)"><i class="ph ph-push-pin"></i> ${isPinned ? (currentLang === 'id' ? 'Disimpan' : 'Kept') : (currentLang === 'id' ? 'Sematkan' : 'Keep')}</button>` : `<span class="shiro-att-sub">${currentLang === 'id' ? 'Tersimpan langsung di folder proyek/pengguna' : 'Saved directly in project/user dir'}</span>`}
+            </div>
+        `;
+
+        return `
+            <div class="shiro-att-card ${att.warning ? 'is-warning' : ''}" data-att-id="${escapeHtml(att.id)}">
+                ${bodyHtml}
+                ${warningBanner}
+                <div class="shiro-att-meta-row">
+                    <div class="shiro-att-icon"><i class="ph ${iconCls}"></i></div>
+                    <div class="shiro-att-info">
+                        <div class="shiro-att-name">${escapeHtml(att.name)}</div>
+                        <div class="shiro-att-sub">${escapeHtml(att.mime || att.kind)} · ${sizeStr}${att.width ? ` · ${att.width}x${att.height}` : ''}</div>
+                    </div>
+                </div>
+                ${actionsHtml}
+            </div>
+        `;
+    }).join('');
+    return `<div class="shiro-att-grid">${cards}</div>`;
+}
+
+function appendAttachmentsToMessageEl(msgEl, attachments) {
+    if (!msgEl || !Array.isArray(attachments) || attachments.length === 0) return;
+    const container = msgEl.querySelector('.bubble-container');
+    if (!container) return;
+    const missing = attachments.filter(att => att && att.id && !container.querySelector(`.shiro-att-card[data-att-id="${CSS.escape(String(att.id))}"]`));
+    if (missing.length === 0) return;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = renderAgentAttachmentsHTML(missing);
+    const bar = container.querySelector('.msg-actions-bar');
+    if (bar) container.insertBefore(wrap, bar);
+    else container.appendChild(wrap);
+}
+
+function renderAskUserPromptCard(question, options = []) {
+    if (!chatMessages) return;
+    const div = document.createElement('div');
+    div.className = 'shiro-ask-user-bar';
+    const optsHtml = (options || []).map(opt =>
+        `<button type="button" class="btn-secondary btn-xs" onclick="submitAskUserOption('${escapeHtml(opt)}', this)">${escapeHtml(opt)}</button>`
+    ).join('');
+    div.innerHTML = `
+        <div style="font-size:13px;font-weight:600;"><i class="ph ph-question"></i> ${escapeHtml(question)}</div>
+        ${optsHtml ? `<div class="shiro-ask-user-opts">${optsHtml}</div>` : ''}
+    `;
+    chatMessages.appendChild(div);
+    scrollToBottom(false);
+}
+
+function submitAskUserOption(optText, btnEl) {
+    if (btnEl) btnEl.closest('.shiro-ask-user-bar')?.remove();
+    if (userInput) {
+        userInput.value = optText;
+        if (typeof sendMessage === 'function') sendMessage();
+    }
+}
+
+// --- Phase 4 & 5: Gemini MCP (Web Brain + Local Random-Port Bridge + Bundled Cloudflare Tunnel) UI ---
+let _lastGeminiBridgeState = null;
+let _geminiMcpPollTimer = null;
+
+function applyGeminiMcpVisibility(enabled) {
+    const isOn = Boolean(enabled);
+    const accCard = document.getElementById('gemini-bridge-status-card');
+    if (accCard) accCard.classList.toggle('hidden', !isOn);
+    const modelBtn = document.getElementById('ag-mm-gemini-mcp');
+    if (modelBtn) modelBtn.classList.toggle('hidden', !isOn);
+    const chk = document.getElementById('pref-gemini-mcp-enabled');
+    if (chk) chk.checked = isOn;
+    const panel = document.getElementById('app-mcp-panel');
+    if (panel) panel.classList.toggle('hidden', !isOn);
+    const badge = document.getElementById('app-mcp-status-badge');
+    if (badge) {
+        badge.textContent = isOn ? (currentLang === 'id' ? 'Aktif' : 'Active') : (currentLang === 'id' ? 'Nonaktif' : 'Off');
+        badge.style.opacity = isOn ? '1' : '0.65';
+    }
+}
+
+async function loadGeminiBridgeStatus(refreshIp = false) {
+    try {
+        const res = await fetch('/api/gemini-bridge/status' + (refreshIp ? '?refresh=1' : ''));
+        if (!res.ok) return;
+        const d = await res.json();
+        _lastGeminiBridgeState = d;
+        const isOn = Boolean(d.enabled);
+        applyGeminiMcpVisibility(isOn);
+
+        if (!isOn) {
+            if (_geminiMcpPollTimer) { clearInterval(_geminiMcpPollTimer); _geminiMcpPollTimer = null; }
+            return;
+        }
+
+        const webEl = document.getElementById('gb-web-state');
+        const ipEl = document.getElementById('gb-public-ip');
+        const brEl = document.getElementById('gb-bridge-state');
+        const webChip = document.getElementById('gb-web-chip');
+        const brChip = document.getElementById('gb-bridge-chip');
+        const accUrl = document.getElementById('gb-acc-mcp-url');
+        if (webEl) webEl.textContent = d.gemini_web_active ? (currentLang === 'id' ? 'Aktif' : 'Active') : (currentLang === 'id' ? 'Siap' : 'Ready');
+        if (webChip) webChip.classList.toggle('is-online', Boolean(d.gemini_web_active || d.public_mcp_url));
+        if (ipEl) ipEl.textContent = d.public_ip || 'Detecting...';
+        if (brEl) brEl.textContent = d.bridge_active ? `${currentLang === 'id' ? 'Aktif' : 'Active'} (:${d.bridge_port})` : (currentLang === 'id' ? 'Menyiapkan...' : 'Starting...');
+        if (brChip) brChip.classList.toggle('is-online', Boolean(d.bridge_active));
+        if (accUrl) accUrl.value = d.public_mcp_url || (d.tunnel_status === 'error' ? `Tunnel error: ${d.tunnel_error}` : 'Menghasilkan link tunnel MCP publik...');
+
+        const portVal = document.getElementById('app-mcp-port-val');
+        const portChip = document.getElementById('app-mcp-port-chip');
+        const tunVal = document.getElementById('app-mcp-tunnel-val');
+        const tunChip = document.getElementById('app-mcp-tunnel-chip');
+        const pinVal = document.getElementById('app-mcp-pin-val');
+        const urlIn = document.getElementById('app-mcp-url-input');
+        if (portVal) portVal.textContent = d.bridge_port ? `:${d.bridge_port}` : '-';
+        if (portChip) portChip.classList.toggle('is-online', Boolean(d.bridge_active));
+        if (tunVal) tunVal.textContent = d.tunnel_status === 'running' ? (currentLang === 'id' ? 'Terhubung (Cloudflare)' : 'Connected (Cloudflare)') : (d.tunnel_status === 'error' ? `Error: ${d.tunnel_error || 'gagal'}` : (currentLang === 'id' ? 'Menyiapkan...' : 'Starting...'));
+        if (tunChip) tunChip.classList.toggle('is-online', d.tunnel_status === 'running');
+        if (pinVal) pinVal.textContent = d.oauth_pin || '-';
+        if (urlIn) urlIn.value = d.public_mcp_url || (d.tunnel_status === 'error' ? `Error: ${d.tunnel_error}` : 'Menghasilkan link tunnel MCP publik...');
+
+        if (d.tunnel_status === 'starting' && !d.public_mcp_url && !_geminiMcpPollTimer) {
+            let tries = 0;
+            _geminiMcpPollTimer = setInterval(async () => {
+                tries += 1;
+                if (tries > 20) { clearInterval(_geminiMcpPollTimer); _geminiMcpPollTimer = null; return; }
+                await loadGeminiBridgeStatus(false);
+                if (_lastGeminiBridgeState?.public_mcp_url || _lastGeminiBridgeState?.tunnel_status !== 'starting') {
+                    clearInterval(_geminiMcpPollTimer);
+                    _geminiMcpPollTimer = null;
+                }
+            }, 1200);
+        }
+    } catch (_) {}
+}
+
+async function toggleGeminiMcpFeature(enabled) {
+    const isOn = Boolean(enabled);
+    applyGeminiMcpVisibility(isOn);
+    showToast(isOn ? 'Mengaktifkan Gemini MCP (port acak & tunnel Cloudflare)...' : 'Menonaktifkan Gemini MCP...');
+    try {
+        const res = await fetch('/api/gemini-bridge/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: isOn })
+        });
+        const d = await res.json();
+        if (res.ok && d.success) {
+            await loadGeminiBridgeStatus(isOn);
+            if (typeof loadProviderSettings === 'function') await loadProviderSettings();
+            if (isOn) {
+                showToast(d.public_mcp_url
+                    ? `Gemini MCP aktif! Link siap di-copy (port :${d.bridge_port})`
+                    : `Gemini MCP aktif di port :${d.bridge_port}, menyiapkan tunnel...`);
+            } else {
+                showToast('Gemini MCP dinonaktifkan.');
+            }
+        } else {
+            showToast(d.error || 'Gagal mengubah status Gemini MCP.');
+            await loadGeminiBridgeStatus(false);
+        }
+    } catch (e) {
+        showToast('Error Gemini MCP: ' + e.message);
+    }
+}
+
+async function restartGeminiMcpTunnel() {
+    showToast('Membuat ulang link tunnel MCP...');
+    try {
+        const res = await fetch('/api/gemini-bridge/restart-tunnel', { method: 'POST' });
+        if (res.ok) await loadGeminiBridgeStatus(false);
+    } catch (_) {}
+}
+
+async function copyGeminiMcpUrl() {
+    const url = _lastGeminiBridgeState?.public_mcp_url || document.getElementById('app-mcp-url-input')?.value || '';
+    if (!url || !url.startsWith('https://')) {
+        showToast('Link MCP masih disiapkan, tunggu beberapa detik...');
+        return;
+    }
+    try {
+        await navigator.clipboard.writeText(url);
+        showToast('Link MCP disalin! Paste ke Connectors / MCP di Gemini Web.');
+    } catch (_) {
+        showToast('Link MCP: ' + url);
+    }
+}
+
+async function copyGeminiMcpPin() {
+    const pin = _lastGeminiBridgeState?.oauth_pin || document.getElementById('app-mcp-pin-val')?.textContent || '';
+    if (!pin || pin === '-') return;
+    try {
+        await navigator.clipboard.writeText(pin);
+        showToast('PIN OAuth disalin: ' + pin);
+    } catch (_) {}
+}
+
+async function openGeminiWebSession() {
+    if (typeof openRightViewPanel === 'function' && typeof createBrowserTab === 'function') {
+        openRightViewPanel('browser');
+        const existing = (typeof browserTabs !== 'undefined' && Array.isArray(browserTabs))
+            ? browserTabs.find(tb => String(tb.url || '').includes('gemini.google.com'))
+            : null;
+        if (existing && typeof activateBrowserTab === 'function') activateBrowserTab(existing.id);
+        else createBrowserTab('https://gemini.google.com/app', true);
+    } else if (window.shiroDesktop && typeof window.shiroDesktop.openGeminiWebLogin === 'function') {
+        await window.shiroDesktop.openGeminiWebLogin();
+    } else {
+        window.open('https://gemini.google.com/app', '_blank');
+    }
+    await fetch('/api/gemini-bridge/web-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: true, url: 'https://gemini.google.com/app' })
+    }).catch(() => {});
+    loadGeminiBridgeStatus(false);
+}
+
+// --- Phase 7.8: Settings -> Storage UI ---
+async function loadStorageSettingsUI() {
+    try {
+        const res = await fetch('/api/storage/status');
+        if (!res.ok) return;
+        const st = await res.json();
+        const badge = document.getElementById('stg-free-disk-badge');
+        if (badge) badge.textContent = `Free: ${st.free_disk_gb} GB${st.low_disk ? ' (Low Disk!)' : ''}`;
+        const cats = st.categories || {};
+        const setBar = (valId, fillId, cat) => {
+            const vEl = document.getElementById(valId);
+            const fEl = document.getElementById(fillId);
+            if (vEl) vEl.textContent = `${formatBytesHuman(cat?.bytes || 0)} (${cat?.count || 0} files)`;
+            if (fEl) {
+                const pct = cat?.quota_bytes > 0 ? Math.min(100, Math.round(((cat?.bytes || 0) / cat.quota_bytes) * 100)) : 0;
+                fEl.style.width = pct + '%';
+            }
+        };
+        setBar('stg-temp-val', 'stg-temp-fill', cats.temp);
+        setBar('stg-brain-val', 'stg-brain-fill', cats.brain);
+        setBar('stg-att-val', 'stg-att-fill', cats.attachments);
+        setBar('stg-trash-val', 'stg-trash-fill', cats.trash);
+        const cfg = st.settings || {};
+        const setV = (id, val, isChk = false) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            if (isChk) el.checked = Boolean(val);
+            else el.value = val;
+        };
+        setV('stg-autoclean-chk', cfg.auto_clean, true);
+        setV('stg-grace-hours', cfg.grace_period_hours ?? 24);
+        setV('stg-idle-min', cfg.idle_timeout_min ?? 30);
+        setV('stg-temp-quota', cfg.temp_quota_mb ?? 500);
+        setV('stg-att-quota', cfg.attachments_quota_mb ?? 2048);
+        setV('stg-lowdisk-gb', cfg.low_disk_threshold_gb ?? 5);
+    } catch (_) {}
+}
+
+async function saveStorageSettingsUI() {
+    await fetch('/api/storage/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            auto_clean: Boolean(document.getElementById('stg-autoclean-chk')?.checked),
+            grace_period_hours: Number(document.getElementById('stg-grace-hours')?.value || 24),
+            idle_timeout_min: Number(document.getElementById('stg-idle-min')?.value || 30),
+            temp_quota_mb: Number(document.getElementById('stg-temp-quota')?.value || 500),
+            attachments_quota_mb: Number(document.getElementById('stg-att-quota')?.value || 2048),
+            low_disk_threshold_gb: Number(document.getElementById('stg-lowdisk-gb')?.value || 5),
+        })
+    });
+    loadStorageSettingsUI();
+}
+
+async function clearTempStorageNow() {
+    const res = await fetch('/api/storage/clear-temp', { method: 'POST' });
+    const d = await res.json().catch(() => ({}));
+    showToast(`Freed ${formatBytesHuman(d.freed_bytes || 0)}`);
+    loadStorageSettingsUI();
+}
+
+async function emptyTrashStorageNow() {
+    const res = await fetch('/api/storage/empty-trash', { method: 'POST' });
+    const d = await res.json().catch(() => ({}));
+    showToast(`Trash emptied (${formatBytesHuman(d.freed_bytes || 0)} freed)`);
+    loadStorageSettingsUI();
+}
+
+async function clearAllAgentStorageConfirm() {
+    const stRes = await fetch('/api/storage/status');
+    const st = await stRes.json().catch(() => ({}));
+    const ok = await showConfirmDialog({
+        title: 'Clear All Managed Agent Data?',
+        subtitle: formatBytesHuman(st.total_managed_bytes || 0) + ' managed data',
+        message: 'This will remove all temp files, session brain files, chat attachments, and trash inside ShiroHaru storage. Your project files are never touched.',
+        confirmText: 'Clear All',
+        cancelText: t('cancel'),
+        isDanger: true,
+        icon: 'ph-trash'
+    });
+    if (!ok) return;
+    const res = await fetch('/api/storage/clear-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-shiro-confirmed': 'true' },
+        body: JSON.stringify({ confirmed: true })
+    });
+    const d = await res.json().catch(() => ({}));
+    showToast(`Cleared agent storage (${formatBytesHuman(d.freed_bytes || 0)} freed)`);
+    loadStorageSettingsUI();
+}
+
+// --- Phase 8.7: Settings -> Browsers & Browser Panel Target Selector ---
+async function loadBrowsersSettingsUI() {
+    try {
+        const res = await fetch('/api/browsers?session_id=' + encodeURIComponent(activeSessionId || 'default'));
+        if (!res.ok) return;
+        const d = await res.json();
+        const listEl = document.getElementById('browsers-detected-list');
+        const selEl = document.getElementById('rvp-browser-target');
+        const sys = Array.isArray(d.system) ? d.system : [];
+        if (listEl) {
+            listEl.innerHTML = sys.length === 0
+                ? '<div class="ag-row-desc">No system browsers detected yet. Click Re-scan.</div>'
+                : sys.map(b => `
+                    <div class="br-detected-row">
+                        <div>
+                            <div style="font-size:13px;font-weight:600;">${escapeHtml(b.name)} ${b.is_default ? '<span class="badge-active" style="font-size:10px;margin-left:6px;">Default</span>' : ''}</div>
+                            <div style="font-size:11.5px;color:var(--text-secondary);">v${escapeHtml(b.version || 'unknown')} · ${escapeHtml(b.engine)} · ${b.control_level === 'automation_cdp' ? 'CDP Automation (Level B)' : 'Launch-only (Level A)'}</div>
+                        </div>
+                    </div>
+                `).join('');
+        }
+        if (selEl) {
+            const curTarget = d.session_target?.target === 'system' ? ('system:' + (d.session_target.browser || 'default')) : 'embedded';
+            selEl.innerHTML = '<option value="embedded">Built-in Browser</option>' + sys.map(b =>
+                `<option value="system:${escapeHtml(b.id)}">${escapeHtml(b.name)}${b.is_default ? ' (Default)' : ''}</option>`
+            ).join('');
+            selEl.value = curTarget;
+        }
+        const prefs = d.prefs || {};
+        if (document.getElementById('br-default-target')) document.getElementById('br-default-target').value = prefs.default_target || 'embedded';
+        if (document.getElementById('br-profile-mode')) document.getElementById('br-profile-mode').value = prefs.profile_mode || 'isolated';
+        if (document.getElementById('br-allow-system')) document.getElementById('br-allow-system').checked = prefs.allow_system_browsers !== false;
+        if (document.getElementById('br-keep-logins')) document.getElementById('br-keep-logins').checked = Boolean(prefs.keep_logins);
+        if (document.getElementById('br-adblock-enabled')) document.getElementById('br-adblock-enabled').checked = prefs.adblock_enabled !== false;
+        if (d.active_cdp) syncBrowserCdpBadge({ target: 'system', browser: d.active_cdp.browser_name, control_level: 'automation_cdp' });
+    } catch (_) {}
+}
+
+async function rescanSystemBrowsers() {
+    await fetch('/api/browsers/rescan', { method: 'POST' });
+    await loadBrowsersSettingsUI();
+    showToast('Browser list refreshed');
+}
+
+async function saveBrowsersPrefsUI() {
+    await fetch('/api/browsers/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            default_target: document.getElementById('br-default-target')?.value || 'embedded',
+            profile_mode: document.getElementById('br-profile-mode')?.value || 'isolated',
+            allow_system_browsers: Boolean(document.getElementById('br-allow-system')?.checked),
+            keep_logins: Boolean(document.getElementById('br-keep-logins')?.checked),
+            adblock_enabled: Boolean(document.getElementById('br-adblock-enabled')?.checked),
+        })
+    });
+    loadBrowsersSettingsUI();
+}
+
+async function onBrowserPanelTargetChange(val) {
+    const isSys = String(val || '').startsWith('system:');
+    await fetch('/api/browsers/target', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            session_id: activeSessionId || 'default',
+            target: isSys ? 'system' : 'embedded',
+            browser: isSys ? val.slice(7) : '',
+        })
+    });
+    showToast(isSys ? `Browser target: ${val.slice(7)}` : 'Browser target: Built-in');
+}
+
+function syncBrowserCdpBadge(info) {
+    const badge = document.getElementById('rvp-browser-cdp-badge');
+    const txt = document.getElementById('rvp-browser-cdp-text');
+    if (!badge) return;
+    if (info && info.target === 'system' && info.control_level === 'automation_cdp') {
+        if (txt) txt.textContent = `Agent controlling ${info.browser || 'System Browser'}`;
+        badge.classList.remove('hidden');
+    } else {
+        badge.classList.add('hidden');
+    }
+}
+
+async function stopActiveCdpBrowser() {
+    await fetch('/api/browsers/stop-cdp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: activeSessionId || 'default' })
+    });
+    syncBrowserCdpBadge(null);
+    showToast('Detached & closed system browser CDP session');
+}
+
+// Wire Electron IPC auth callback & webview download events
+if (window.shiroDesktop) {
+    if (typeof window.shiroDesktop.onAuthCallback === 'function') {
+        window.shiroDesktop.onAuthCallback((payload) => {
+            if (payload && payload.ok === false) {
+                handleLlmErrorAction({ code: payload.code || 'AUTH_FAILED', message: payload.error || 'Login gagal.', action: payload.action || 'relogin' });
+                return;
+            }
+            if (payload && payload.entitlements_state) {
+                shiroEntitlementsState = payload.entitlements_state;
+                renderCommercialModelUI();
+            }
+            if (typeof loadAuthSession === 'function') loadAuthSession();
+            if (typeof loadProviderSettings === 'function') loadProviderSettings();
+            if (typeof loadProjectsList === 'function') loadProjectsList();
+            if (typeof loadSessions === 'function') loadSessions();
+        });
+    }
+    if (typeof window.shiroDesktop.onEntitlementsChanged === 'function') {
+        window.shiroDesktop.onEntitlementsChanged((st) => {
+            shiroEntitlementsState = st || null;
+            renderCommercialModelUI();
+        });
+    }
+    if (typeof window.shiroDesktop.onWebviewDownload === 'function') {
+        window.shiroDesktop.onWebviewDownload((rec) => {
+            if (rec && rec.status === 'blocked') {
+                showToast('Blocked unsafe download: ' + (rec.filename || rec.error || ''));
+            } else if (rec && rec.status === 'completed' && rec.attachment) {
+                showToast('Downloaded & verified: ' + rec.filename);
+            }
+        });
+    }
+}
+setTimeout(() => {
+    if (typeof loadBrowsersSettingsUI === 'function') loadBrowsersSettingsUI();
+    if (typeof loadGeminiBridgeStatus === 'function') loadGeminiBridgeStatus(false);
+}, 900);
+
+window.addEventListener('online', () => {
+    renderCommercialModelUI();
+    if (typeof syncEntitlementsAccess === 'function') syncEntitlementsAccess(null, true);
+});
+window.addEventListener('offline', () => {
+    renderCommercialModelUI();
+});
+
+
+
+
+(function shiroDesktopOverlayGuard() {
+  if (window.__shiroDesktopOverlayGuardInstalled) return;
+  window.__shiroDesktopOverlayGuardInstalled = true;
+
+  function syncOverlays() {
+    try {
+      const splash = document.getElementById('startup-splash');
+      if (splash) {
+        splash.classList.add('is-hidden');
+        splash.style.setProperty('display', 'none', 'important');
+        splash.style.setProperty('pointer-events', 'none', 'important');
+        splash.style.setProperty('visibility', 'hidden', 'important');
+        splash.style.setProperty('opacity', '0', 'important');
+      }
+      const sb = document.getElementById('sidebar-backdrop');
+      if (sb) {
+        if (sb.classList.contains('is-open')) {
+          sb.classList.remove('hidden');
+          sb.style.removeProperty('pointer-events');
+        } else {
+          sb.classList.add('hidden');
+          sb.style.setProperty('pointer-events', 'none', 'important');
+        }
+      }
+      document.querySelectorAll('.modal-backdrop, .image-lightbox-backdrop, .shiro-lightbox-backdrop, .ag-ssh-modal-backdrop, .ag-composer-env-menu, .ag-composer-project-menu, .ag-move-project-popover, .ag-model-menu, .ag-usage-popover, .dt-menu-dropdown, .chat-actions-dropdown, .composer-plus-menu, .composer-autocomplete-menu, .tab-content, .right-view-panel, .pinned-drawer').forEach((el) => {
+        el.style.removeProperty('pointer-events');
+      });
+    } catch (_) {}
+  }
+
+  function bindMissingControlsOnly() {
+    const sidebarSettingsBtn = document.getElementById('sidebar-settings-btn');
+    if (sidebarSettingsBtn && !sidebarSettingsBtn.getAttribute('onclick') && sidebarSettingsBtn.dataset.shiroGuardBound !== '1') {
+      sidebarSettingsBtn.dataset.shiroGuardBound = '1';
+      sidebarSettingsBtn.addEventListener('click', () => {
+        syncOverlays();
+        if (typeof openSettings === 'function') openSettings();
+      });
+    }
+    const closeSettingsBtn = document.getElementById('close-settings');
+    if (closeSettingsBtn && !closeSettingsBtn.getAttribute('onclick') && closeSettingsBtn.dataset.shiroGuardBound !== '1') {
+      closeSettingsBtn.dataset.shiroGuardBound = '1';
+      closeSettingsBtn.addEventListener('click', () => {
+        if (typeof closeSettings === 'function') closeSettings();
+      });
+    }
+  }
+
+  window.addEventListener('pointerdown', syncOverlays, true);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      syncOverlays();
+      bindMissingControlsOnly();
+      setTimeout(syncOverlays, 250);
+    }, { once: true });
+  } else {
+    syncOverlays();
+    bindMissingControlsOnly();
+    setTimeout(syncOverlays, 250);
+  }
+  window.addEventListener('load', () => {
+    syncOverlays();
+    bindMissingControlsOnly();
+  }, { once: true });
+})();

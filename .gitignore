@@ -28,15 +28,34 @@ data/uploads/
 data/generated_files/
 clean_and_disable_winupdate.ps1
 
-# Node.js
+# Node.js & Desktop Build Artifacts
 node_modules/
 Preview-Demo/node_modules/
 desktop/node_modules/
 desktop/dist/
+desktop/dist_build_out/
+desktop/dist_build.exit
+desktop/.hardened-stage/
+desktop/.oauth_state.json
+desktop/bin/
 oauth_config.json
 providers_config.json
 auth_session.json
+entitlements_cache.json
+installer_permissions.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Secrets, local state & large media/archives
+.env
+.env.*
+*.vault
+*.exe
+*.zip
+files.zip
+files/
+respons.mp4
+ingatan_shiro.json
+training_data/
 

@@ -4,7 +4,8 @@ const os = require('os');
 const crypto = require('crypto');
 
 const DEFAULT_MODEL_DISPLAY = 'ShiroHaru-Lyra-Agent';
-const DEV_EMAILS = new Set(['rendywidjaya9@gmail.com', 'rendywidjaya9@gmai.com']);
+const STANDALONE_PROJECT_ID = '__standalone__';
+const DEV_EMAILS = new Set(['rendywidjaya9@gmail.com']);
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const FIVE_HOUR_LIMIT = 40;
@@ -42,7 +43,6 @@ function createStore({ userDataDir, safeStorage }) {
     const baseDir = ensureDir(userDataDir || path.join(os.homedir(), '.shiroharu'));
     const accountsDir = ensureDir(path.join(baseDir, 'accounts'));
     const authFile = path.join(baseDir, 'auth_session.json');
-    const oauthCfgFile = path.join(baseDir, 'oauth_config.json');
     const installerPermFile = path.join(baseDir, 'installer_permissions.json');
     const keyFile = path.join(baseDir, 'local_api_key.txt');
 
@@ -79,39 +79,26 @@ function createStore({ userDataDir, safeStorage }) {
     }
 
     function getAuthSession() {
-        const sess = readJsonSafe(authFile, { authenticated: false, account: null });
-        const oauth = readJsonSafe(oauthCfgFile, { google_client_id: '', google_client_secret: '' });
-        const account = (sess && sess.account) || null;
+        const sess = readJsonSafe(authFile, { authenticated: false, account: null, session_enc: '' });
+        let account = (sess && sess.account) || null;
+        if (!account && sess && sess.session_enc) {
+            try {
+                const dec = decryptSecret(sess.session_enc);
+                if (dec) account = JSON.parse(dec);
+            } catch (_) {}
+        }
         const emailLower = String(account?.email || '').trim().toLowerCase();
         return {
             authenticated: Boolean(account && account.id),
             account,
             is_developer: DEV_EMAILS.has(emailLower),
-            google_client_id: oauth.google_client_id || '',
-            has_client_id: Boolean(oauth.google_client_id),
-        };
-    }
-
-    function saveOAuthConfig({ google_client_id, google_client_secret }) {
-        const cur = readJsonSafe(oauthCfgFile, { google_client_id: '', google_client_secret: '' });
-        if (typeof google_client_id === 'string') cur.google_client_id = google_client_id.trim();
-        if (typeof google_client_secret === 'string' && google_client_secret.trim()) {
-            cur.google_client_secret = encryptSecret(google_client_secret.trim());
-        }
-        writeJsonSafe(oauthCfgFile, cur);
-        return getAuthSession();
-    }
-
-    function getOAuthCredentials() {
-        const cur = readJsonSafe(oauthCfgFile, { google_client_id: '', google_client_secret: '' });
-        return {
-            client_id: cur.google_client_id || '',
-            client_secret: decryptSecret(cur.google_client_secret || ''),
         };
     }
 
     function setActiveAccount(account) {
-        writeJsonSafe(authFile, { authenticated: true, account });
+        const cleanAcc = account ? { ...account, signed_in_at: Date.now() } : null;
+        const session_enc = cleanAcc ? encryptSecret(JSON.stringify(cleanAcc)) : '';
+        writeJsonSafe(authFile, { authenticated: Boolean(cleanAcc), account: cleanAcc, session_enc });
         return getAuthSession();
     }
 
@@ -151,17 +138,24 @@ function createStore({ userDataDir, safeStorage }) {
         return { file, cur };
     }
 
-    function formatQuotaView(cur) {
+    function isEntitlementUnlimited(entitlementState = null) {
+        const plan = String(entitlementState?.user?.plan || '').toLowerCase();
+        const role = String(entitlementState?.user?.role || '').toLowerCase();
+        if (plan === 'paid' || plan === 'owner' || role === 'owner') return true;
+        return Array.isArray(entitlementState?.models) && entitlementState.models.some(m => m && m.access === 'server');
+    }
+
+    function formatQuotaView(cur, entitlementState = null) {
         const auth = getAuthSession();
         const emailLower = String(auth.account?.email || '').trim().toLowerCase();
-        const isDev = DEV_EMAILS.has(emailLower);
+        const isDev = DEV_EMAILS.has(emailLower); const isPaid = isEntitlementUnlimited(entitlementState);
         const now = Date.now();
-        if (isDev) {
+        if (isDev || isPaid) {
             return {
-                is_developer: true,
+                is_developer: isDev,
                 unlimited: true,
-                account_email: auth.account?.email || '',
-                plan_label: 'Developer · Unlimited',
+                account_email: auth.account?.email || entitlementState?.user?.email || '',
+                plan_label: isDev ? 'Developer · Unlimited' : 'Paid · Unlimited',
                 five_hour: {
                     used: cur.five_hour_used || 0,
                     limit: null,
@@ -208,33 +202,33 @@ function createStore({ userDataDir, safeStorage }) {
         };
     }
 
-    function getUsageQuota() {
+    function getUsageQuota(entitlementState = null) {
         const { cur } = loadRawQuota();
-        return formatQuotaView(cur);
+        return formatQuotaView(cur, entitlementState);
     }
 
-    function consumeUsageQuota() {
+    function consumeUsageQuota(entitlementState = null) {
         const { file, cur } = loadRawQuota();
         const auth = getAuthSession();
         const emailLower = String(auth.account?.email || '').trim().toLowerCase();
-        if (DEV_EMAILS.has(emailLower)) {
+        if (DEV_EMAILS.has(emailLower) || isEntitlementUnlimited(entitlementState)) {
             cur.five_hour_used = (cur.five_hour_used || 0) + 1;
             cur.weekly_used = (cur.weekly_used || 0) + 1;
             writeJsonSafe(file, cur);
-            return { allowed: true, quota: formatQuotaView(cur) };
+            return { allowed: true, quota: formatQuotaView(cur, entitlementState) };
         }
         if ((cur.five_hour_used || 0) >= FIVE_HOUR_LIMIT) {
             return {
                 allowed: false,
                 reason: 'Kuota 5 jam Anda telah habis. Reset otomatis pada ' + new Date(cur.five_hour_reset_at).toLocaleString(),
-                quota: formatQuotaView(cur),
+                quota: formatQuotaView(cur, entitlementState),
             };
         }
         if ((cur.weekly_used || 0) >= WEEKLY_LIMIT) {
             return {
                 allowed: false,
                 reason: 'Kuota mingguan (7 hari) Anda telah habis. Reset otomatis pada ' + new Date(cur.weekly_reset_at).toLocaleString(),
-                quota: formatQuotaView(cur),
+                quota: formatQuotaView(cur, entitlementState),
             };
         }
         cur.five_hour_used = (cur.five_hour_used || 0) + 1;
@@ -243,34 +237,135 @@ function createStore({ userDataDir, safeStorage }) {
         return { allowed: true, quota: formatQuotaView(cur) };
     }
 
-    // --- API Keys (Sandbase AI, Google AI Studio + Auto-Switch, ShiroHaru-KEY) ---
+    // --- Commercial Model Selection, Route Prefs, BYOK Keys & Connectors (Schema v2) ---
+    const PROVIDERS_SCHEMA_VERSION = 2;
+    const VALID_MODEL_IDS = new Set(['shiroharu', 'gemini-high', 'gemini-flash', 'sandbase']);
+    const VALID_ROUTE_PREFS = new Set(['auto', 'server', 'byok']);
+
+    function normalizeRoutePref(prefObj) {
+        const pObj = prefObj && typeof prefObj === 'object' ? prefObj : {};
+        const pick = (val, allowByok) => {
+            const v = String(val || 'auto').trim().toLowerCase();
+            if (!VALID_ROUTE_PREFS.has(v)) return 'auto';
+            if (!allowByok && v === 'byok') return 'server';
+            return v;
+        };
+        return {
+            gemini: pick(pObj.gemini, true),
+            sandbase: pick(pObj.sandbase, true),
+            shiroharu: 'server',
+        };
+    }
+
+    function migrateProvidersPayload(rawObj) {
+        const src = rawObj && typeof rawObj === 'object' ? rawObj : {};
+        let changed = Number(src.schema_version) !== PROVIDERS_SCHEMA_VERSION;
+        if ('shiroharu_key' in src) changed = true;
+        if ('active_provider' in src) changed = true;
+        if (src.google_studio?.api_key || src.sandbase?.api_key || src.byok?.google_studio?.api_key || src.byok?.sandbase?.api_key) {
+            changed = true;
+        }
+
+        const rawGs = src.byok?.google_studio || src.google_studio || {};
+        const rawSb = src.byok?.sandbase || src.sandbase || {};
+        const gsPlain = decryptSecret(rawGs.api_key_enc || '') || String(rawGs.api_key || '').trim();
+        const sbPlain = decryptSecret(rawSb.api_key_enc || '') || String(rawSb.api_key || '').trim();
+
+        let activeModelId = null;
+        let forceModelPicker = Boolean(src.force_model_picker);
+        let geminiMcpEnabled = Boolean(src.connectors?.gemini_mcp?.enabled);
+
+        if (typeof src.active_model_id === 'string' && VALID_MODEL_IDS.has(src.active_model_id)) {
+            activeModelId = src.active_model_id;
+        } else if (src.active_model_id === null) {
+            activeModelId = null;
+        } else if (typeof src.active_provider === 'string') {
+            const leg = src.active_provider.trim().toLowerCase();
+            if (leg === 'gemini_mcp') {
+                activeModelId = null;
+                forceModelPicker = true;
+                geminiMcpEnabled = true;
+            } else if (leg === 'google_studio') {
+                activeModelId = 'gemini-flash';
+            } else if (leg === 'sandbase') {
+                activeModelId = 'sandbase';
+            } else {
+                // shiroharu_key, local, or unknown removed providers -> reset to null
+                activeModelId = null;
+            }
+        }
+
+        const serialized = {
+            schema_version: PROVIDERS_SCHEMA_VERSION,
+            active_model_id: activeModelId,
+            force_model_picker: forceModelPicker,
+            route_pref: normalizeRoutePref(src.route_pref),
+            byok: {
+                google_studio: {
+                    api_key_enc: gsPlain ? encryptSecret(gsPlain) : '',
+                    model: String(rawGs.model || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash',
+                    custom_model_id: String(rawGs.custom_model_id || rawGs.custom_model || '').trim(),
+                },
+                sandbase: {
+                    api_key_enc: sbPlain ? encryptSecret(sbPlain) : '',
+                    base_url: String(rawSb.base_url || '').trim().replace(/\/+$/, ''),
+                    model: String(rawSb.model || '').trim(),
+                },
+            },
+            connectors: {
+                gemini_mcp: {
+                    enabled: geminiMcpEnabled,
+                },
+            },
+        };
+
+        return { serialized, changed, gsPlain, sbPlain };
+    }
+
+    function readAndMigrateProvidersFile(filePath) {
+        if (!fs.existsSync(filePath)) return null;
+        const raw = readJsonSafe(filePath, {});
+        const mig = migrateProvidersPayload(raw);
+        if (mig.changed) {
+            // Persist migrated v2 format immediately (deletes shiroharu_key & wipes plaintext keys in same write)
+            writeJsonSafe(filePath, mig.serialized);
+        }
+        return mig;
+    }
+
     function getProvidersRaw() {
         const accDir = getAccountDir();
         const file = path.join(accDir, 'providers.json');
-        const fallback = {
-            active_provider: 'shiroharu_key',
-            sandbase: { api_key_enc: '', base_url: 'https://api.sandbase.ai/v1', model: 'sandbase-pro' },
-            google_studio: { api_key_enc: '', model: 'gemini-3.8-flash', custom_model: '', auto_switch_model: true },
-            shiroharu_key: { api_key_enc: '', endpoint_url: '', model: DEFAULT_MODEL_DISPLAY },
-        };
-        const raw = readJsonSafe(file, fallback);
+        const vaultFile = path.join(baseDir, 'providers_vault.json');
+
+        const accMig = readAndMigrateProvidersFile(file);
+        const vaultMig = readAndMigrateProvidersFile(vaultFile);
+        const primary = accMig?.serialized || vaultMig?.serialized || migrateProvidersPayload({}).serialized;
+
+        const gsKey = accMig?.gsPlain || vaultMig?.gsPlain || '';
+        const sbKey = accMig?.sbPlain || vaultMig?.sbPlain || '';
+
         return {
-            active_provider: raw.active_provider || 'shiroharu_key',
-            sandbase: {
-                api_key: decryptSecret(raw.sandbase?.api_key_enc || raw.sandbase?.api_key || ''),
-                base_url: (raw.sandbase?.base_url || 'https://api.sandbase.ai/v1').trim(),
-                model: (raw.sandbase?.model || 'sandbase-pro').trim(),
+            schema_version: PROVIDERS_SCHEMA_VERSION,
+            active_model_id: primary.active_model_id ?? null,
+            force_model_picker: Boolean(primary.force_model_picker),
+            route_pref: normalizeRoutePref(primary.route_pref),
+            byok: {
+                google_studio: {
+                    api_key: gsKey,
+                    model: primary.byok.google_studio.model || 'gemini-2.5-flash',
+                    custom_model_id: primary.byok.google_studio.custom_model_id || '',
+                },
+                sandbase: {
+                    api_key: sbKey,
+                    base_url: primary.byok.sandbase.base_url || '',
+                    model: primary.byok.sandbase.model || '',
+                },
             },
-            google_studio: {
-                api_key: decryptSecret(raw.google_studio?.api_key_enc || raw.google_studio?.api_key || ''),
-                model: (raw.google_studio?.model || 'gemini-3.8-flash').trim(),
-                custom_model: (raw.google_studio?.custom_model || '').trim(),
-                auto_switch_model: raw.google_studio?.auto_switch_model !== false,
-            },
-            shiroharu_key: {
-                api_key: decryptSecret(raw.shiroharu_key?.api_key_enc || raw.shiroharu_key?.api_key || ''),
-                endpoint_url: (raw.shiroharu_key?.endpoint_url || '').trim(),
-                model: (raw.shiroharu_key?.model || DEFAULT_MODEL_DISPLAY).trim(),
+            connectors: {
+                gemini_mcp: {
+                    enabled: Boolean(primary.connectors?.gemini_mcp?.enabled),
+                },
             },
         };
     }
@@ -278,39 +373,36 @@ function createStore({ userDataDir, safeStorage }) {
     function getPublicProviders() {
         const raw = getProvidersRaw();
         return {
-            active_provider: raw.active_provider,
-            sandbase: {
-                has_key: Boolean(raw.sandbase.api_key),
-                api_key_masked: maskSecret(raw.sandbase.api_key),
-                base_url: raw.sandbase.base_url,
-                model: raw.sandbase.model,
+            schema_version: raw.schema_version,
+            active_model_id: raw.active_model_id,
+            force_model_picker: raw.force_model_picker,
+            route_pref: raw.route_pref,
+            byok: {
+                google_studio: {
+                    has_key: Boolean(raw.byok.google_studio.api_key),
+                    api_key_masked: maskSecret(raw.byok.google_studio.api_key),
+                    model: raw.byok.google_studio.model,
+                    custom_model_id: raw.byok.google_studio.custom_model_id,
+                },
+                sandbase: {
+                    has_key: Boolean(raw.byok.sandbase.api_key),
+                    api_key_masked: maskSecret(raw.byok.sandbase.api_key),
+                    base_url: raw.byok.sandbase.base_url,
+                    model: raw.byok.sandbase.model,
+                },
             },
-            google_studio: {
-                has_key: Boolean(raw.google_studio.api_key),
-                api_key_masked: maskSecret(raw.google_studio.api_key),
-                model: raw.google_studio.model,
-                custom_model: raw.google_studio.custom_model,
-                auto_switch_model: raw.google_studio.auto_switch_model !== false,
-            },
-            shiroharu_key: {
-                has_key: Boolean(raw.shiroharu_key.api_key),
-                api_key_masked: maskSecret(raw.shiroharu_key.api_key),
-                endpoint_url: raw.shiroharu_key.endpoint_url,
-                model: raw.shiroharu_key.model,
+            connectors: {
+                gemini_mcp: {
+                    enabled: Boolean(raw.connectors.gemini_mcp.enabled),
+                },
             },
         };
     }
 
-    function providerIsConfigured(current, id) {
-        if (id === 'google_studio') return Boolean(current.google_studio?.api_key);
-        if (id === 'sandbase') return Boolean(current.sandbase?.api_key);
-        if (id === 'shiroharu_key') return Boolean(current.shiroharu_key?.api_key && current.shiroharu_key?.endpoint_url);
-        return false;
-    }
-
-    function saveProviders(payload) {
+    function saveProviders(payload = {}) {
         const current = getProvidersRaw();
-        const mergeKey = (incoming, oldVal) => {
+        const mergeKey = (incoming, oldVal, clearFlag) => {
+            if (clearFlag) return '';
             if (typeof incoming !== 'string') return oldVal;
             const trimmed = incoming.replace(/[\r\n]/g, '').trim();
             if (!trimmed) return oldVal;
@@ -318,75 +410,75 @@ function createStore({ userDataDir, safeStorage }) {
             return trimmed;
         };
 
-        let newlyConfigured = null;
-        if (payload.sandbase) {
-            const newK = mergeKey(payload.sandbase.api_key, current.sandbase.api_key);
-            if (newK && newK !== current.sandbase.api_key) newlyConfigured = 'sandbase';
-            current.sandbase.api_key = newK;
-            if (typeof payload.sandbase.base_url === 'string' && payload.sandbase.base_url.trim()) {
-                current.sandbase.base_url = payload.sandbase.base_url.trim().replace(/\/+$/, '');
+        const gsIn = payload.byok?.google_studio || payload.google_studio;
+        if (gsIn && typeof gsIn === 'object') {
+            current.byok.google_studio.api_key = mergeKey(gsIn.api_key, current.byok.google_studio.api_key, Boolean(gsIn.clear_key));
+            if (typeof gsIn.model === 'string' && gsIn.model.trim()) {
+                current.byok.google_studio.model = gsIn.model.trim();
             }
-            if (typeof payload.sandbase.model === 'string' && payload.sandbase.model.trim()) {
-                current.sandbase.model = payload.sandbase.model.trim();
-            }
-        }
-        if (payload.google_studio) {
-            const newK = mergeKey(payload.google_studio.api_key, current.google_studio.api_key);
-            if (newK && newK !== current.google_studio.api_key) newlyConfigured = 'google_studio';
-            current.google_studio.api_key = newK;
-            if (typeof payload.google_studio.model === 'string' && payload.google_studio.model.trim()) {
-                current.google_studio.model = payload.google_studio.model.trim();
-            }
-            if (typeof payload.google_studio.custom_model === 'string') {
-                current.google_studio.custom_model = payload.google_studio.custom_model.trim();
-            }
-            if (typeof payload.google_studio.auto_switch_model === 'boolean') {
-                current.google_studio.auto_switch_model = payload.google_studio.auto_switch_model;
-            }
-        }
-        if (payload.shiroharu_key) {
-            const newK = mergeKey(payload.shiroharu_key.api_key, current.shiroharu_key.api_key);
-            if (newK && newK !== current.shiroharu_key.api_key) newlyConfigured = 'shiroharu_key';
-            current.shiroharu_key.api_key = newK;
-            if (typeof payload.shiroharu_key.endpoint_url === 'string') {
-                current.shiroharu_key.endpoint_url = payload.shiroharu_key.endpoint_url.trim().replace(/\/+$/, '');
-            }
-            if (typeof payload.shiroharu_key.model === 'string' && payload.shiroharu_key.model.trim()) {
-                current.shiroharu_key.model = payload.shiroharu_key.model.trim();
+            if (typeof gsIn.custom_model_id === 'string') {
+                current.byok.google_studio.custom_model_id = gsIn.custom_model_id.trim();
+            } else if (typeof gsIn.custom_model === 'string') {
+                current.byok.google_studio.custom_model_id = gsIn.custom_model.trim();
             }
         }
 
-        if (['sandbase', 'google_studio', 'shiroharu_key', 'local'].includes(payload.active_provider)) {
-            const requested = payload.active_provider === 'local' ? 'shiroharu_key' : payload.active_provider;
-            if (!providerIsConfigured(current, requested) && newlyConfigured && providerIsConfigured(current, newlyConfigured)) {
-                current.active_provider = newlyConfigured;
-            } else {
-                current.active_provider = requested;
+        const sbIn = payload.byok?.sandbase || payload.sandbase;
+        if (sbIn && typeof sbIn === 'object') {
+            current.byok.sandbase.api_key = mergeKey(sbIn.api_key, current.byok.sandbase.api_key, Boolean(sbIn.clear_key));
+            if (typeof sbIn.base_url === 'string') {
+                current.byok.sandbase.base_url = sbIn.base_url.trim().replace(/\/+$/, '');
             }
-        } else if (newlyConfigured && !providerIsConfigured(current, current.active_provider)) {
-            current.active_provider = newlyConfigured;
+            if (typeof sbIn.model === 'string') {
+                current.byok.sandbase.model = sbIn.model.trim();
+            }
+        }
+
+        if (payload.route_pref && typeof payload.route_pref === 'object') {
+            current.route_pref = normalizeRoutePref({ ...current.route_pref, ...payload.route_pref });
+        }
+
+        if (payload.connectors?.gemini_mcp && typeof payload.connectors.gemini_mcp.enabled === 'boolean') {
+            current.connectors.gemini_mcp.enabled = payload.connectors.gemini_mcp.enabled;
+        }
+
+        if (payload.active_model_id === null) {
+            current.active_model_id = null;
+        } else if (typeof payload.active_model_id === 'string' && VALID_MODEL_IDS.has(payload.active_model_id.trim())) {
+            current.active_model_id = payload.active_model_id.trim();
+            current.force_model_picker = false;
+        }
+
+        if (typeof payload.force_model_picker === 'boolean') {
+            current.force_model_picker = payload.force_model_picker;
         }
 
         const accDir = getAccountDir();
-        writeJsonSafe(path.join(accDir, 'providers.json'), {
-            active_provider: current.active_provider,
-            sandbase: {
-                api_key_enc: encryptSecret(current.sandbase.api_key),
-                base_url: current.sandbase.base_url,
-                model: current.sandbase.model,
+        const serialized = {
+            schema_version: PROVIDERS_SCHEMA_VERSION,
+            active_model_id: current.active_model_id,
+            force_model_picker: current.force_model_picker,
+            route_pref: normalizeRoutePref(current.route_pref),
+            byok: {
+                google_studio: {
+                    api_key_enc: current.byok.google_studio.api_key ? encryptSecret(current.byok.google_studio.api_key) : '',
+                    model: current.byok.google_studio.model,
+                    custom_model_id: current.byok.google_studio.custom_model_id,
+                },
+                sandbase: {
+                    api_key_enc: current.byok.sandbase.api_key ? encryptSecret(current.byok.sandbase.api_key) : '',
+                    base_url: current.byok.sandbase.base_url,
+                    model: current.byok.sandbase.model,
+                },
             },
-            google_studio: {
-                api_key_enc: encryptSecret(current.google_studio.api_key),
-                model: current.google_studio.model,
-                custom_model: current.google_studio.custom_model,
-                auto_switch_model: current.google_studio.auto_switch_model,
+            connectors: {
+                gemini_mcp: {
+                    enabled: Boolean(current.connectors.gemini_mcp.enabled),
+                },
             },
-            shiroharu_key: {
-                api_key_enc: encryptSecret(current.shiroharu_key.api_key),
-                endpoint_url: current.shiroharu_key.endpoint_url,
-                model: current.shiroharu_key.model,
-            },
-        });
+        };
+        writeJsonSafe(path.join(accDir, 'providers.json'), serialized);
+        writeJsonSafe(path.join(baseDir, 'providers_vault.json'), serialized);
         return getPublicProviders();
     }
 
@@ -434,6 +526,135 @@ function createStore({ userDataDir, safeStorage }) {
         return active && active.path && fs.existsSync(active.path) ? active.path : os.homedir();
     }
 
+    function getProjectRootForSession(sessionId) {
+        if (sessionId) {
+            const rawSess = loadRawSessionsStore();
+            const projData = loadProjects();
+            const sess = rawSess.sessions.find(s => s.id === sessionId);
+            if (sess && sess.project_id === STANDALONE_PROJECT_ID) {
+                return os.homedir();
+            }
+            if (sess && sess.project_id) {
+                const proj = projData.projects.find(p => p.id === sess.project_id);
+                if (proj && proj.path && fs.existsSync(proj.path)) {
+                    return proj.path;
+                }
+            }
+        }
+        return getActiveProjectRoot();
+    }
+
+    function getGlobalActiveSessionId() {
+        const raw = loadRawSessionsStore();
+        if (raw.active_session_id && raw.sessions.some(s => s.id === raw.active_session_id)) {
+            return raw.active_session_id;
+        }
+        const st = loadSessionsState();
+        return st.active_session_id || null;
+    }
+
+    function findSessionById(sessionId) {
+        if (!sessionId) return null;
+        const raw = loadRawSessionsStore();
+        return raw.sessions.find(s => s.id === sessionId) || null;
+    }
+
+    function isSessionStandalone(sessionId) {
+        if (!sessionId) return false;
+        const rawSess = loadRawSessionsStore();
+        const found = rawSess.sessions.find(s => s.id === sessionId);
+        return Boolean(found && found.project_id === STANDALONE_PROJECT_ID);
+    }
+
+    function moveSessionToProject(sessionId, targetProjectId) {
+        const raw = loadRawSessionsStore();
+        const found = raw.sessions.find(s => s.id === sessionId);
+        if (!found) throw new Error('Conversation not found');
+        const destId = String(targetProjectId || '').trim() || STANDALONE_PROJECT_ID;
+        const projData = loadProjects();
+        let targetProj = null;
+        if (destId !== STANDALONE_PROJECT_ID) {
+            targetProj = projData.projects.find(p => p.id === destId);
+            if (!targetProj) throw new Error('Target project not found');
+            projData.active_project_id = targetProj.id;
+            saveProjects(projData);
+        }
+        const prevProjId = found.project_id;
+        if (prevProjId && raw.active_by_project[prevProjId] === sessionId) {
+            delete raw.active_by_project[prevProjId];
+        }
+        found.project_id = destId;
+        found.updated_at = Date.now();
+        raw.active_by_project[destId] = sessionId;
+        raw.active_session_id = sessionId;
+        saveRawSessionsStore(raw);
+        return {
+            session: found,
+            active_project_id: destId === STANDALONE_PROJECT_ID ? (projData.active_project_id || null) : targetProj.id,
+            active_project: targetProj,
+            is_standalone: destId === STANDALONE_PROJECT_ID,
+            sessions_state: loadSessionsState(destId),
+            tree: loadProjectsWithSessions(),
+        };
+    }
+
+    function loadProjectsWithSessions() {
+        const projData = loadProjects();
+        const rawSess = loadRawSessionsStore();
+        const activeProjId = projData.active_project_id || null;
+        const rawActiveObj = rawSess.sessions.find(s => s.id === rawSess.active_session_id) || null;
+        const activeIsStandalone = Boolean(rawActiveObj && rawActiveObj.project_id === STANDALONE_PROJECT_ID);
+        const activeSessId = activeIsStandalone
+            ? rawActiveObj.id
+            : ((activeProjId && rawSess.active_by_project?.[activeProjId]) || rawSess.active_session_id || null);
+        const pinnedSessions = [];
+        const standaloneSessions = rawSess.sessions
+            .filter(s => s.project_id === STANDALONE_PROJECT_ID)
+            .sort((a, b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
+        for (const s of standaloneSessions) {
+            if (s.pinned) {
+                pinnedSessions.push({
+                    ...s,
+                    project_id: STANDALONE_PROJECT_ID,
+                    project_name: 'Conversations',
+                    project_path: '',
+                });
+            }
+        }
+        const projects = projData.projects.map((p) => {
+            const sessions = rawSess.sessions
+                .filter(s => s.project_id === p.id)
+                .sort((a, b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
+            for (const s of sessions) {
+                if (s.pinned) {
+                    pinnedSessions.push({
+                        ...s,
+                        project_id: p.id,
+                        project_name: p.name,
+                        project_path: p.path,
+                    });
+                }
+            }
+            return {
+                id: p.id,
+                name: p.name,
+                path: p.path,
+                added_at: p.added_at,
+                sessions,
+            };
+        });
+        pinnedSessions.sort((a, b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
+        return {
+            active_project_id: activeProjId,
+            active_session_id: activeSessId,
+            active_is_standalone: activeIsStandalone,
+            standalone_project_id: STANDALONE_PROJECT_ID,
+            standalone_sessions: standaloneSessions,
+            projects,
+            pinned_sessions: pinnedSessions,
+        };
+    }
+
     // --- Per-Project Sessions & History ---
     function getSessionsIndexPath() {
         return path.join(getAccountDir(), 'sessions_index.json');
@@ -466,6 +687,70 @@ function createStore({ userDataDir, safeStorage }) {
 
     function saveRawSessionsStore(data) {
         writeJsonSafe(getSessionsIndexPath(), data);
+    }
+
+    function isDefaultSessionTitle(title) {
+        const norm = String(title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return !norm || norm === 'new conversation' || norm === 'new chat' || norm === 'chat baru' || norm === 'obrolan baru' || norm === 'untitled conversation';
+    }
+
+    function generateSessionTitleFromMessage(text) {
+        let s = String(text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+        const withoutPrefix = s.replace(/^(?:(?:@[\w./\\-]+|\/[\w-]+)\s+)+/g, '').trim();
+        if (withoutPrefix) s = withoutPrefix;
+        s = s.replace(/[`*_#>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
+        if (!s) return 'New Conversation';
+        const maxLen = 46;
+        if (s.length <= maxLen) return s;
+        const sliced = s.slice(0, maxLen).trim();
+        const lastSpace = sliced.lastIndexOf(' ');
+        const clean = (lastSpace >= 20 ? sliced.slice(0, lastSpace) : sliced).trim();
+        return (clean || sliced) + '…';
+    }
+
+    function isSessionUnusedDraft(sessionObj, runningSet) {
+        if (!sessionObj || sessionObj.pinned) return false;
+        if (runningSet && runningSet.has(sessionObj.id)) return false;
+        if (!isDefaultSessionTitle(sessionObj.title)) return false;
+        if ((sessionObj.message_count || 0) > 0) return false;
+        return getSessionMessages(sessionObj.id).length === 0;
+    }
+
+    function pruneEmptyDraftSessions({ keepSessionId = null, runningIds = [], onlyProjectId = null } = {}) {
+        const raw = loadRawSessionsStore();
+        const runningSet = new Set(Array.isArray(runningIds) ? runningIds : []);
+        const removedIds = new Set();
+        raw.sessions = raw.sessions.filter((s) => {
+            if (!s) return false;
+            if (onlyProjectId && s.project_id !== onlyProjectId) return true;
+            if (keepSessionId && s.id === keepSessionId) return true;
+            if (raw.active_session_id && s.id === raw.active_session_id) return true;
+            if (isSessionUnusedDraft(s, runningSet)) {
+                removedIds.add(s.id);
+                return false;
+            }
+            return true;
+        });
+        if (removedIds.size > 0) {
+            for (const sid of removedIds) {
+                try {
+                    const f = path.join(getSessionsDir(), `${sid}.json`);
+                    if (fs.existsSync(f)) fs.unlinkSync(f);
+                    const cf = path.join(getSessionsDir(), `changes_${sid}.json`);
+                    if (fs.existsSync(cf)) fs.unlinkSync(cf);
+                } catch (_) {}
+            }
+            for (const [pid, activeSid] of Object.entries(raw.active_by_project || {})) {
+                if (removedIds.has(activeSid)) {
+                    delete raw.active_by_project[pid];
+                }
+            }
+            if (removedIds.has(raw.active_session_id)) {
+                raw.active_session_id = null;
+            }
+            saveRawSessionsStore(raw);
+        }
+        return removedIds.size;
     }
 
     function loadSessionsState(projectIdOverride = null) {
@@ -521,19 +806,33 @@ function createStore({ userDataDir, safeStorage }) {
         if (item) {
             item.updated_at = Date.now();
             item.message_count = messages.length;
-            if ((!item.title || item.title === 'New Conversation' || item.title === 'Obrolan Baru') && messages.length > 0) {
-                const firstUser = messages.find(m => m.role === 'user');
-                if (firstUser && firstUser.content) {
-                    item.title = firstUser.content.replace(/\s+/g, ' ').trim().slice(0, 44) || 'New Conversation';
+            if (isDefaultSessionTitle(item.title) && messages.length > 0) {
+                const firstUser = messages.find(m => m.role === 'user' && String(m.content || '').trim());
+                if (firstUser) {
+                    item.title = generateSessionTitleFromMessage(firstUser.content);
                 }
             }
             saveRawSessionsStore(raw);
+            return item.title;
         }
+        return null;
     }
 
-    function createSession(title, projectIdOverride = null) {
+    function createSession(title, projectIdOverride = null, runningIds = []) {
         const targetProjId = projectIdOverride || getActiveProjectId();
-        const raw = loadRawSessionsStore();
+        const runningSet = new Set(Array.isArray(runningIds) ? runningIds : []);
+        let raw = loadRawSessionsStore();
+        const existingDraft = raw.sessions.find(s => s.project_id === targetProjId && isSessionUnusedDraft(s, runningSet));
+        if (existingDraft) {
+            pruneEmptyDraftSessions({ keepSessionId: existingDraft.id, runningIds, onlyProjectId: targetProjId });
+            raw = loadRawSessionsStore();
+            const kept = raw.sessions.find(s => s.id === existingDraft.id) || existingDraft;
+            kept.updated_at = Date.now();
+            raw.active_by_project[targetProjId] = kept.id;
+            raw.active_session_id = kept.id;
+            saveRawSessionsStore(raw);
+            return { session: kept, state: loadSessionsState(targetProjId), reused: true };
+        }
         const id = 'sess-' + crypto.randomBytes(6).toString('hex');
         const entry = {
             id,
@@ -549,10 +848,11 @@ function createStore({ userDataDir, safeStorage }) {
         raw.active_session_id = id;
         saveRawSessionsStore(raw);
         saveSessionMessages(id, []);
-        return { session: entry, state: loadSessionsState(targetProjId) };
+        return { session: entry, state: loadSessionsState(targetProjId), reused: false };
     }
 
-    function switchSession(sessionId) {
+    function switchSession(sessionId, runningIds = []) {
+        pruneEmptyDraftSessions({ keepSessionId: sessionId, runningIds });
         const raw = loadRawSessionsStore();
         const found = raw.sessions.find(s => s.id === sessionId);
         if (!found) return null;
@@ -571,12 +871,75 @@ function createStore({ userDataDir, safeStorage }) {
         try {
             const f = path.join(getSessionsDir(), `${sessionId}.json`);
             if (fs.existsSync(f)) fs.unlinkSync(f);
+            const cf = path.join(getSessionsDir(), `changes_${sessionId}.json`);
+            if (fs.existsSync(cf)) fs.unlinkSync(cf);
         } catch (_) {}
         if (raw.active_by_project[projId] === sessionId) {
             delete raw.active_by_project[projId];
         }
         saveRawSessionsStore(raw);
         return loadSessionsState(projId);
+    }
+
+    function summarizeChangesList(list) {
+        let totalAdded = 0;
+        let totalRemoved = 0;
+        for (const item of list) {
+            totalAdded += Number(item.added || 0);
+            totalRemoved += Number(item.removed || 0);
+        }
+        return { files: list, total_added: totalAdded, total_removed: totalRemoved };
+    }
+
+    function getSessionChanges(sessionId) {
+        if (!sessionId) return { files: [], total_added: 0, total_removed: 0 };
+        const file = path.join(getSessionsDir(), `changes_${sessionId}.json`);
+        const raw = readJsonSafe(file, []);
+        return summarizeChangesList(Array.isArray(raw) ? raw : []);
+    }
+
+    function recordSessionChange(sessionId, changeObj, computeDiffFn = null) {
+        if (!sessionId || !changeObj || !changeObj.path) return getSessionChanges(sessionId);
+        const file = path.join(getSessionsDir(), `changes_${sessionId}.json`);
+        const list = readJsonSafe(file, []);
+        const key = String(changeObj.path).toLowerCase();
+        const idx = list.findIndex(item => String(item.path || '').toLowerCase() === key);
+        if (idx >= 0) {
+            const origOld = list[idx].oldContent !== undefined ? list[idx].oldContent : (changeObj.oldContent || '');
+            const stats = typeof computeDiffFn === 'function'
+                ? computeDiffFn(origOld, changeObj.newContent || '')
+                : { added: changeObj.added || 0, removed: changeObj.removed || 0 };
+            list[idx] = {
+                ...list[idx],
+                relPath: changeObj.relPath || list[idx].relPath,
+                action: list[idx].action === 'created' ? 'created' : (changeObj.action || 'modified'),
+                added: stats.added,
+                removed: stats.removed,
+                oldContent: origOld,
+                newContent: String(changeObj.newContent || '').slice(0, 120000),
+                updated_at: Date.now(),
+            };
+        } else {
+            list.push({
+                path: changeObj.path,
+                relPath: changeObj.relPath || path.basename(changeObj.path),
+                action: changeObj.action || 'modified',
+                added: Number(changeObj.added || 0),
+                removed: Number(changeObj.removed || 0),
+                oldContent: String(changeObj.oldContent || '').slice(0, 120000),
+                newContent: String(changeObj.newContent || '').slice(0, 120000),
+                updated_at: Date.now(),
+            });
+        }
+        writeJsonSafe(file, list);
+        return summarizeChangesList(list);
+    }
+
+    function clearSessionChanges(sessionId) {
+        if (!sessionId) return { files: [], total_added: 0, total_removed: 0 };
+        const file = path.join(getSessionsDir(), `changes_${sessionId}.json`);
+        writeJsonSafe(file, []);
+        return { files: [], total_added: 0, total_removed: 0 };
     }
 
     function clearAllSessions(projectIdOverride = null) {
@@ -617,11 +980,12 @@ function createStore({ userDataDir, safeStorage }) {
         return loadSessionsState(projId);
     }
 
-    function addOrActivateProject(folderPath, customName) {
+    function addOrActivateProject(folderPath, customName, runningIds = []) {
         const resolved = path.resolve(folderPath);
         if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
             throw new Error(`Folder not found: ${folderPath}`);
         }
+        pruneEmptyDraftSessions({ keepSessionId: null, runningIds });
         const data = loadProjects();
         let found = data.projects.find(p => path.resolve(p.path).toLowerCase() === resolved.toLowerCase());
         let isBrandNew = false;
@@ -640,7 +1004,7 @@ function createStore({ userDataDir, safeStorage }) {
 
         // Isolated per-project session: newly opened project always creates a brand-new conversation!
         const sessState = isBrandNew
-            ? createSession('New Conversation', found.id).state
+            ? createSession('New Conversation', found.id, runningIds).state
             : loadSessionsState(found.id);
 
         return {
@@ -650,10 +1014,11 @@ function createStore({ userDataDir, safeStorage }) {
         };
     }
 
-    function switchProject(projectId) {
+    function switchProject(projectId, runningIds = [], keepSessionId = null) {
         const data = loadProjects();
         const found = data.projects.find(p => p.id === projectId);
         if (!found) throw new Error('Project not found');
+        pruneEmptyDraftSessions({ keepSessionId, runningIds });
         data.active_project_id = found.id;
         saveProjects(data);
         return {
@@ -734,6 +1099,7 @@ function createStore({ userDataDir, safeStorage }) {
             deep_workspace_index: true,
             auto_open_artifacts: true,
             native_os_notifications: true,
+            gemini_mcp_enabled: false,
             terminal_timeout_sec: 120,
             command_denylist: [],
         });
@@ -748,6 +1114,7 @@ function createStore({ userDataDir, safeStorage }) {
             'deep_workspace_index',
             'auto_open_artifacts',
             'native_os_notifications',
+            'gemini_mcp_enabled',
         ];
         for (const k of boolKeys) {
             if (typeof patch[k] === 'boolean') cur[k] = patch[k];
@@ -853,6 +1220,122 @@ function createStore({ userDataDir, safeStorage }) {
         return cur;
     }
 
+    // --- SSH / VPS Hosts (Encrypted Credentials via Windows DPAPI) ---
+    function getSshStorePath() {
+        return path.join(getAccountDir(), 'ssh_hosts.json');
+    }
+
+    function loadSshStore() {
+        const data = readJsonSafe(getSshStorePath(), {
+            active_host_id: null,
+            ssh_config_path: '',
+            hosts: [],
+        });
+        if (!Array.isArray(data.hosts)) data.hosts = [];
+        return data;
+    }
+
+    function saveSshStore(data) {
+        writeJsonSafe(getSshStorePath(), data);
+    }
+
+    function getSshConfigPath() {
+        return String(loadSshStore().ssh_config_path || '').trim();
+    }
+
+    function setSshConfigPath(cfgPath) {
+        const data = loadSshStore();
+        data.ssh_config_path = String(cfgPath || '').trim();
+        saveSshStore(data);
+        return data.ssh_config_path;
+    }
+
+    function getSshHostsPublic() {
+        const data = loadSshStore();
+        return data.hosts.map(h => ({
+            id: h.id,
+            alias: h.alias || `${h.username}@${h.host}`,
+            host: h.host,
+            username: h.username,
+            port: h.port || 22,
+            privateKeyPath: h.privateKeyPath || '',
+            has_password: Boolean(h.password_enc),
+            source: h.source || 'saved',
+            meta: h.meta || null,
+            last_connected_at: h.last_connected_at || null,
+        }));
+    }
+
+    function getSshHostCredentials(hostId) {
+        if (!hostId) return null;
+        const data = loadSshStore();
+        const h = data.hosts.find(x => x.id === hostId);
+        if (!h) return null;
+        return {
+            id: h.id,
+            alias: h.alias || `${h.username}@${h.host}`,
+            host: h.host,
+            username: h.username,
+            port: h.port || 22,
+            privateKeyPath: h.privateKeyPath || '',
+            password: decryptSecret(h.password_enc || ''),
+            passphrase: decryptSecret(h.passphrase_enc || ''),
+            meta: h.meta || null,
+        };
+    }
+
+    function saveSshHost(entry) {
+        const data = loadSshStore();
+        const host = String(entry.host || '').trim();
+        const username = String(entry.username || 'root').trim();
+        const port = parseInt(entry.port, 10) || 22;
+        if (!host) throw new Error('Host is required');
+        const id = entry.id || `ssh_${username}_${host}_${port}`.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const idx = data.hosts.findIndex(x => x.id === id || (x.host === host && x.username === username && (x.port || 22) === port));
+        const existing = idx >= 0 ? data.hosts[idx] : {};
+        const updated = {
+            id: existing.id || id,
+            alias: String(entry.alias || existing.alias || `${username}@${host}`).trim(),
+            host,
+            username,
+            port,
+            privateKeyPath: entry.privateKeyPath !== undefined ? String(entry.privateKeyPath || '').trim() : (existing.privateKeyPath || ''),
+            password_enc: entry.password ? encryptSecret(String(entry.password)) : (existing.password_enc || ''),
+            passphrase_enc: entry.passphrase ? encryptSecret(String(entry.passphrase)) : (existing.passphrase_enc || ''),
+            source: entry.source || existing.source || 'saved',
+            meta: entry.meta || existing.meta || null,
+            last_connected_at: Date.now(),
+        };
+        if (idx >= 0) data.hosts[idx] = updated;
+        else data.hosts.unshift(updated);
+        saveSshStore(data);
+        return getSshHostCredentials(updated.id);
+    }
+
+    function deleteSshHost(hostId) {
+        const data = loadSshStore();
+        data.hosts = data.hosts.filter(h => h.id !== hostId);
+        if (data.active_host_id === hostId) data.active_host_id = null;
+        saveSshStore(data);
+        return getSshHostsPublic();
+    }
+
+    function getActiveSshHostId() {
+        return loadSshStore().active_host_id || null;
+    }
+
+    function setActiveSshHostId(hostId) {
+        const data = loadSshStore();
+        data.active_host_id = hostId ? String(hostId) : null;
+        saveSshStore(data);
+        return data.active_host_id;
+    }
+
+    function getActiveSshHost() {
+        const id = getActiveSshHostId();
+        return id ? getSshHostCredentials(id) : null;
+    }
+
     function getLocalApiKey() {
         if (fs.existsSync(keyFile)) {
             const existing = fs.readFileSync(keyFile, 'utf8').trim();
@@ -873,8 +1356,6 @@ function createStore({ userDataDir, safeStorage }) {
         baseDir,
         getAccountDir,
         getAuthSession,
-        saveOAuthConfig,
-        getOAuthCredentials,
         setActiveAccount,
         clearActiveAccount,
         getUsageQuota,
@@ -883,11 +1364,13 @@ function createStore({ userDataDir, safeStorage }) {
         getPublicProviders,
         saveProviders,
         loadProjects,
+        loadProjectsWithSessions,
         addOrActivateProject,
         switchProject,
         removeProject,
         getActiveProjectId,
         getActiveProjectRoot,
+        getProjectRootForSession,
         getAgentSettings,
         saveAgentSettings,
         getAgentPrefs,
@@ -901,15 +1384,34 @@ function createStore({ userDataDir, safeStorage }) {
         loadSessionsState,
         getSessionMessages,
         saveSessionMessages,
+        getSessionChanges,
+        recordSessionChange,
+        clearSessionChanges,
         createSession,
         switchSession,
         deleteSession,
         clearAllSessions,
         renameSession,
         pinSession,
+        isSessionStandalone,
+        getGlobalActiveSessionId,
+        findSessionById,
+        moveSessionToProject,
+        STANDALONE_PROJECT_ID,
+        pruneEmptyDraftSessions,
+        isDefaultSessionTitle,
+        getSshConfigPath,
+        setSshConfigPath,
+        getSshHostsPublic,
+        getSshHostCredentials,
+        saveSshHost,
+        deleteSshHost,
+        getActiveSshHostId,
+        setActiveSshHostId,
+        getActiveSshHost,
         getLocalApiKey,
         regenerateLocalApiKey,
     };
 }
 
-module.exports = { createStore, DEFAULT_MODEL_DISPLAY, DEV_EMAILS };
+module.exports = { createStore, DEFAULT_MODEL_DISPLAY, DEV_EMAILS, STANDALONE_PROJECT_ID };

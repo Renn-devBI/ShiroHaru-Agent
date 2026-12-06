@@ -1,7 +1,42 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { exec, spawn } = require('child_process');
+const zlib = require('zlib');
+const { exec, spawn, execFileSync } = require('child_process');
+const { isCriticalAction } = require('./guardrails');
+const { isBrowserLaunchCommand } = require('./browserManager');
+
+const activeProcessTrees = new Map();
+const managedServers = new Map();
+
+function killProcessTree(pid, child = null) {
+    let killedByTree = false;
+    if (process.platform === 'win32' && pid && pid > 0) {
+        try {
+            execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+                windowsHide: true,
+                stdio: 'ignore',
+                timeout: 4000,
+            });
+            killedByTree = true;
+        } catch (_) {}
+    }
+    if (child && !killedByTree) {
+        try { child.kill('SIGKILL'); } catch (_) {
+            try { child.kill('SIGTERM'); } catch (_) {}
+        }
+    }
+}
+
+function cancelTrackedProcess(taskId) {
+    if (!taskId) return false;
+    const entry = activeProcessTrees.get(String(taskId));
+    if (!entry) return false;
+    try { entry.cancelled = true; } catch (_) {}
+    killProcessTree(entry.pid, entry.child);
+    activeProcessTrees.delete(String(taskId));
+    return true;
+}
 
 const IGNORE_DIRS = new Set([
     '.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build',
@@ -61,12 +96,124 @@ function expandUserVariables(rawPath) {
     return p;
 }
 
-function resolveWorkspacePath(workspaceRoot, targetPath) {
+function resolveWorkspacePath(workspaceRoot, targetPath, registeredProjects = []) {
     const root = path.resolve(workspaceRoot || os.homedir());
-    const expanded = expandUserVariables(targetPath);
+    const rawStr = String(targetPath || '').trim();
+    if (rawStr.startsWith('@') && Array.isArray(registeredProjects) && registeredProjects.length > 0) {
+        const cleaned = rawStr.slice(1).replace(/\\/g, '/');
+        const slashIdx = cleaned.indexOf('/');
+        const projName = (slashIdx === -1 ? cleaned : cleaned.slice(0, slashIdx)).trim().toLowerCase();
+        const subPart = slashIdx === -1 ? '' : cleaned.slice(slashIdx + 1).replace(/^\/+/, '');
+        const matchedProj = registeredProjects.find((p) => {
+            if (!p || !p.path) return false;
+            const n = String(p.name || '').trim().toLowerCase();
+            const b = path.basename(String(p.path)).trim().toLowerCase();
+            return n === projName || b === projName;
+        });
+        if (matchedProj) {
+            return subPart ? path.resolve(matchedProj.path, subPart) : path.resolve(matchedProj.path);
+        }
+    }
+    const expanded = expandUserVariables(rawStr);
     if (!expanded || expanded === '.' || expanded === './') return root;
     if (path.isAbsolute(expanded)) return path.resolve(expanded);
     return path.resolve(root, expanded);
+}
+
+function computeLineDiffStats(oldText, newText) {
+    const aRaw = oldText ? String(oldText).replace(/\r\n/g, '\n').split('\n') : [];
+    const bRaw = newText ? String(newText).replace(/\r\n/g, '\n').split('\n') : [];
+    if (aRaw.length === 0) return { added: bRaw.length, removed: 0 };
+    if (bRaw.length === 0) return { added: 0, removed: aRaw.length };
+    if (oldText === newText) return { added: 0, removed: 0 };
+
+    // Fast exact DP LCS for reasonable file sizes
+    if (aRaw.length <= 450 && bRaw.length <= 450) {
+        const m = aRaw.length;
+        const n = bRaw.length;
+        const dp = new Int32Array((m + 1) * (n + 1));
+        for (let i = 1; i <= m; i++) {
+            for (let j = 1; j <= n; j++) {
+                if (aRaw[i - 1] === bRaw[j - 1]) {
+                    dp[i * (n + 1) + j] = dp[(i - 1) * (n + 1) + (j - 1)] + 1;
+                } else {
+                    const up = dp[(i - 1) * (n + 1) + j];
+                    const left = dp[i * (n + 1) + (j - 1)];
+                    dp[i * (n + 1) + j] = up > left ? up : left;
+                }
+            }
+        }
+        const common = dp[m * (n + 1) + n];
+        return { added: Math.max(0, n - common), removed: Math.max(0, m - common) };
+    }
+
+    // Frequency multiset fallback for large files
+    const counts = new Map();
+    for (const ln of aRaw) counts.set(ln, (counts.get(ln) || 0) + 1);
+    let common = 0;
+    for (const ln of bRaw) {
+        const c = counts.get(ln) || 0;
+        if (c > 0) {
+            common++;
+            counts.set(ln, c - 1);
+        }
+    }
+    return { added: Math.max(0, bRaw.length - common), removed: Math.max(0, aRaw.length - common) };
+}
+
+function extractDocxPlainText(filePath) {
+    try {
+        const buf = fs.readFileSync(filePath);
+        // Locate End of Central Directory (PK\x05\x06)
+        let eocd = -1;
+        for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
+            if (buf.readUInt32LE(i) === 0x06054b50) {
+                eocd = i;
+                break;
+            }
+        }
+        if (eocd === -1) return '[Unable to read DOCX archive structure]';
+        const cdOffset = buf.readUInt32LE(eocd + 16);
+        const cdSize = buf.readUInt32LE(eocd + 12);
+        let pos = cdOffset;
+        const cdEnd = cdOffset + cdSize;
+        while (pos + 46 <= cdEnd && pos + 46 <= buf.length) {
+            if (buf.readUInt32LE(pos) !== 0x02014b50) break;
+            const method = buf.readUInt16LE(pos + 10);
+            const compSize = buf.readUInt32LE(pos + 20);
+            const nameLen = buf.readUInt16LE(pos + 28);
+            const extraLen = buf.readUInt16LE(pos + 30);
+            const commentLen = buf.readUInt16LE(pos + 32);
+            const localHdrOffset = buf.readUInt32LE(pos + 42);
+            const entryName = buf.toString('utf8', pos + 46, pos + 46 + nameLen);
+            if (entryName === 'word/document.xml') {
+                if (buf.readUInt32LE(localHdrOffset) !== 0x04034b50) break;
+                const lNameLen = buf.readUInt16LE(localHdrOffset + 26);
+                const lExtraLen = buf.readUInt16LE(localHdrOffset + 28);
+                const dataStart = localHdrOffset + 30 + lNameLen + lExtraLen;
+                const compressed = buf.subarray(dataStart, dataStart + compSize);
+                const xmlBuf = method === 8 ? zlib.inflateRawSync(compressed) : (method === 0 ? compressed : null);
+                if (!xmlBuf) return '[Unsupported DOCX compression method]';
+                const xml = xmlBuf.toString('utf8');
+                return xml
+                    .replace(/<\/w:p>/g, '\n')
+                    .replace(/<w:br[^>]*\/>/g, '\n')
+                    .replace(/<w:tab[^>]*\/>/g, '\t')
+                    .replace(/<[^>]+>/g, '')
+                    .replace(/&amp;/g, '&')
+                    .replace(/&lt;/g, '<')
+                    .replace(/&gt;/g, '>')
+                    .replace(/&quot;/g, '"')
+                    .replace(/&apos;/g, "'")
+                    .replace(/\n{3,}/g, '\n\n')
+                    .trim();
+            }
+            pos += 46 + nameLen + extraLen + commentLen;
+        }
+        return '[word/document.xml not found in DOCX]';
+    } catch (err) {
+        return `[Error extracting DOCX: ${err.message}]`;
+    }
 }
 
 // --- Cached Universal Project Indexer (@ mentions) & Explorer Tree ---
@@ -169,20 +316,98 @@ function getWorkspaceTree(rootDir, maxDepth = 2, currentDepth = 0) {
     return out;
 }
 
-function readWorkspaceFilePreview(workspaceRoot, filePath) {
-    const target = resolveWorkspacePath(workspaceRoot, filePath);
-    if (!fs.existsSync(target)) throw new Error('File not found: ' + target);
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico']);
+const VIDEO_EXT = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi']);
+const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac']);
+
+function readWorkspaceFilePreview(workspaceRoot, filePath, registeredProjects = []) {
+    const target = resolveWorkspacePath(workspaceRoot, filePath, registeredProjects);
+    if (!fs.existsSync(target)) throw new Error('File or folder not found: ' + target);
     const st = fs.statSync(target);
-    if (st.isDirectory()) throw new Error('Target is a directory');
-    const ext = path.extname(target).toLowerCase();
-    if (SKIP_BINARY_EXT.has(ext)) {
-        return { path: target, binary: true, size: st.size, content: `[Binary file: ${st.size} bytes]` };
+    const rootResolved = path.resolve(workspaceRoot || os.homedir());
+    const relPath = path.relative(rootResolved, target).replace(/\\/g, '/');
+    const rawUrl = `/api/workspace/file-raw?path=${encodeURIComponent(target)}`;
+
+    if (st.isDirectory()) {
+        let entries = [];
+        try {
+            entries = fs.readdirSync(target, { withFileTypes: true })
+                .filter(e => !IGNORE_DIRS.has(e.name))
+                .map((e) => {
+                    const full = path.join(target, e.name);
+                    let size = 0;
+                    let mtime = 0;
+                    try {
+                        const s = fs.statSync(full);
+                        size = s.size;
+                        mtime = s.mtimeMs;
+                    } catch (_) {}
+                    return {
+                        name: e.name,
+                        path: full,
+                        type: e.isDirectory() ? 'folder' : 'file',
+                        size,
+                        mtime,
+                    };
+                })
+                .sort((a, b) => (a.type !== b.type ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name)));
+        } catch (_) {}
+        return {
+            path: target,
+            relPath: relPath || '.',
+            dirPath: target,
+            name: path.basename(target) || target,
+            ext: '',
+            kind: 'folder',
+            binary: false,
+            size: 0,
+            mtime: st.mtimeMs,
+            entries: entries.slice(0, 300),
+            content: '',
+        };
     }
-    return {
+
+    const ext = path.extname(target).toLowerCase();
+    const baseMeta = {
         path: target,
-        binary: false,
+        relPath,
+        dirPath: path.dirname(target),
+        name: path.basename(target),
+        ext,
         size: st.size,
-        content: fs.readFileSync(target, 'utf8').slice(0, 60000),
+        mtime: st.mtimeMs,
+        rawUrl,
+    };
+
+    if (IMAGE_EXT.has(ext)) {
+        return { ...baseMeta, kind: 'image', binary: true, content: '' };
+    }
+    if (VIDEO_EXT.has(ext)) {
+        return { ...baseMeta, kind: 'video', binary: true, content: '' };
+    }
+    if (AUDIO_EXT.has(ext)) {
+        return { ...baseMeta, kind: 'audio', binary: true, content: '' };
+    }
+    if (ext === '.pdf') {
+        return { ...baseMeta, kind: 'pdf', binary: true, content: '' };
+    }
+    if (ext === '.docx') {
+        return { ...baseMeta, kind: 'docx', binary: false, content: extractDocxPlainText(target).slice(0, 80000) };
+    }
+    if (SKIP_BINARY_EXT.has(ext)) {
+        return { ...baseMeta, kind: 'binary', binary: true, content: `[Binary file: ${st.size} bytes]` };
+    }
+
+    let kind = 'code';
+    if (ext === '.md' || ext === '.markdown') kind = 'markdown';
+    else if (ext === '.html' || ext === '.htm') kind = 'html';
+    else if (ext === '.csv' || ext === '.tsv') kind = 'csv';
+
+    return {
+        ...baseMeta,
+        kind,
+        binary: false,
+        content: fs.readFileSync(target, 'utf8').slice(0, 120000),
     };
 }
 
@@ -218,7 +443,7 @@ function buildProjectOverview(workspaceRoot, maxChars = 10000) {
     return out.slice(0, maxChars);
 }
 
-function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = '') {
+function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = '', registeredProjects = []) {
     const rawTags = new Set(Array.isArray(mentions) ? mentions : []);
     const regex = /@([A-Za-z0-9_.\-\/\\]+)/g;
     let m;
@@ -239,18 +464,21 @@ function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = ''
             chunks.push(`### @terminal Context\nOS: ${os.platform()} ${os.release()}\nHome: ${os.homedir()}\nCWD: ${workspaceRoot}\nPowerShell Ready: Yes`);
             continue;
         }
-        const resolved = resolveWorkspacePath(workspaceRoot, tag.replace(/\/+$/, ''));
-        if (!fs.existsSync(resolved)) continue;
-        const st = fs.statSync(resolved);
+        const resolved = resolveWorkspacePath(workspaceRoot, '@' + tag.replace(/\/+$/, ''), registeredProjects);
+        const fallbackLocal = fs.existsSync(resolved) ? resolved : resolveWorkspacePath(workspaceRoot, tag.replace(/\/+$/, ''));
+        if (!fs.existsSync(fallbackLocal)) continue;
+        const st = fs.statSync(fallbackLocal);
         if (st.isDirectory()) {
-            const sub = walkProject(resolved, 250, 3).slice(0, 120).map(x => x.path).join('\n');
+            const sub = walkProject(fallbackLocal, 250, 3).slice(0, 120).map(x => x.path).join('\n');
             chunks.push(`### @${tag} (Folder)\n${sub}`);
         } else if (st.isFile()) {
-            const ext = path.extname(resolved).toLowerCase();
-            if (SKIP_BINARY_EXT.has(ext)) {
-                chunks.push(`### @${tag}\n[Binary file: ${st.size} bytes]`);
+            const ext = path.extname(fallbackLocal).toLowerCase();
+            if (ext === '.docx') {
+                chunks.push(`### @${tag}\n\`\`\`\n${extractDocxPlainText(fallbackLocal).slice(0, 18000)}\n\`\`\``);
+            } else if (SKIP_BINARY_EXT.has(ext) || IMAGE_EXT.has(ext) || VIDEO_EXT.has(ext) || AUDIO_EXT.has(ext)) {
+                chunks.push(`### @${tag}\n[Media/Binary file: ${st.size} bytes (${fallbackLocal})]`);
             } else {
-                const txt = fs.readFileSync(resolved, 'utf8').slice(0, 18000);
+                const txt = fs.readFileSync(fallbackLocal, 'utf8').slice(0, 18000);
                 chunks.push(`### @${tag}\n\`\`\`\n${txt}\n\`\`\``);
             }
         }
@@ -340,11 +568,37 @@ function resolveSkillsContext(workspaceRoot, skills = [], userMessage = '') {
 
 // --- Async Non-Blocking Local PC & PowerShell Tool Execution ---
 function classifyToolRisk(tool, args = {}) {
+    const crit = isCriticalAction(tool, args || {});
+    if (crit.critical) {
+        return {
+            risk: 'critical',
+            critical: true,
+            category: crit.category,
+            what: crit.what,
+            why: crit.why,
+            reason: crit.what,
+        };
+    }
+    if (tool === 'ssh_exec') return { risk: 'exec', reason: `SSH command: ${String(args.command || '').slice(0, 100)}` };
+    if (tool === 'ssh_write_file') return { risk: 'write', reason: `Write remote file: ${args.path || ''}` };
+    if (tool === 'ssh_read_file' || tool === 'ssh_list_dir' || tool === 'vps_inspect') return { risk: 'read', reason: `Inspect VPS: ${args.path || 'status'}` };
+    if (tool === 'download_file') return { risk: 'write', reason: `Download file: ${String(args.url || '').slice(0, 90)}` };
+    if (tool === 'send_to_chat' || tool === 'attach_file' || tool === 'ask_user' || tool === 'keep_file' || tool === 'release_file' || tool === 'storage_status') {
+        return { risk: 'read', reason: `Agent utility: ${tool}` };
+    }
     if (tool === 'run_admin_command') return { risk: 'admin', reason: 'Elevated Administrator PowerShell (UAC)' };
     if (tool === 'run_command') return { risk: 'exec', reason: `Run command: ${String(args.command || '').slice(0, 100)}` };
     if (tool === 'open_app') return { risk: 'exec', reason: `Open target: ${String(args.target || '').slice(0, 100)}` };
     if (tool === 'write_file' || tool === 'edit_file' || tool === 'restore_file_backup') return { risk: 'write', reason: `Modify file: ${args.path || args.backup_id || ''}` };
     if (tool === 'delete_file') return { risk: 'delete', reason: `Delete file: ${args.path || ''}` };
+    if (tool === 'web_search') return { risk: 'read', reason: `Web search: ${String(args.query || '').slice(0, 80)}` };
+    if (tool.startsWith('browser_')) return { risk: 'read', reason: `Browser ${tool.replace('browser_', '')}: ${String(args.url || args.target || args.text || args.direction || '').slice(0, 80)}` };
+    if (tool === 'present_plan') return { risk: 'read', reason: `Present plan: ${String(args.title || '').slice(0, 80)}` };
+    if (tool === 'brain_note' || tool === 'brain_scratch') return { risk: 'read', reason: `Save /brain staging file: ${String(args.filename || '')}` };
+    if (tool === 'start_server') return { risk: 'exec', reason: `Start server: ${String(args.name || args.command || '').slice(0, 90)}` };
+    if (tool === 'stop_server') return { risk: 'exec', reason: `Stop server: ${String(args.server_id || args.port || args.pid || (args.all ? 'all' : '')).slice(0, 80)}` };
+    if (tool === 'list_servers' || tool === 'get_server_logs') return { risk: 'read', reason: `Inspect server: ${String(args.server_id || 'all')}` };
+    if (tool === 'create_project') return { risk: 'write', reason: `Create project workspace: ${String(args.name || args.path || '')}` };
     return { risk: 'read', reason: `Inspect: ${args.path || args.pattern || 'workspace'}` };
 }
 
@@ -362,7 +616,7 @@ function createBackupSnapshot(filePath, backupDir) {
     }
 }
 
-function runPowerShellAsync(command, cwd, timeoutMs = 120000, extraDeny = []) {
+function runPowerShellAsync(command, cwd, timeoutMs = 120000, extraDeny = [], taskOpts = {}) {
     return new Promise((resolve) => {
         if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
             return resolve({ ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' });
@@ -381,11 +635,45 @@ function runPowerShellAsync(command, cwd, timeoutMs = 120000, extraDeny = []) {
         let stdout = '';
         let stderr = '';
         let settled = false;
+        const taskKey = taskOpts && taskOpts.taskId ? String(taskOpts.taskId) : '';
+        const trackedEntry = taskKey ? { child, pid: child.pid, cancelled: false } : null;
+        if (trackedEntry) activeProcessTrees.set(taskKey, trackedEntry);
+
+        const cleanupTrack = () => {
+            if (taskKey && activeProcessTrees.get(taskKey) === trackedEntry) {
+                activeProcessTrees.delete(taskKey);
+            }
+            if (taskOpts && taskOpts.signal && onAbort) {
+                try { taskOpts.signal.removeEventListener('abort', onAbort); } catch (_) {}
+            }
+        };
+
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            killProcessTree(child.pid, child);
+            cleanupTrack();
+            resolve({
+                ok: false,
+                cancelled: true,
+                returncode: -1,
+                output: (stdout + '\n' + stderr + '\n[Force stopped by user]').trim().slice(0, 12000),
+            });
+        };
+
+        if (taskOpts && taskOpts.signal) {
+            if (taskOpts.signal.aborted) {
+                return onAbort();
+            }
+            taskOpts.signal.addEventListener('abort', onAbort, { once: true });
+        }
 
         const timer = setTimeout(() => {
             if (!settled) {
                 settled = true;
-                try { child.kill('SIGTERM'); } catch (_) {}
+                killProcessTree(child.pid, child);
+                cleanupTrack();
                 resolve({ ok: false, returncode: -1, output: (stdout + '\n' + stderr + '\n[Command timed out]').trim().slice(0, 12000) });
             }
         }, timeoutMs);
@@ -400,6 +688,7 @@ function runPowerShellAsync(command, cwd, timeoutMs = 120000, extraDeny = []) {
             if (!settled) {
                 settled = true;
                 clearTimeout(timer);
+                cleanupTrack();
                 resolve({ ok: false, returncode: -1, output: String(err.message) });
             }
         });
@@ -407,18 +696,23 @@ function runPowerShellAsync(command, cwd, timeoutMs = 120000, extraDeny = []) {
             if (!settled) {
                 settled = true;
                 clearTimeout(timer);
+                const wasCancelled = Boolean(trackedEntry && trackedEntry.cancelled);
+                cleanupTrack();
                 const combined = (stdout + (stderr ? '\n' + stderr : '')).trim();
                 resolve({
-                    ok: code === 0,
+                    ok: !wasCancelled && code === 0,
+                    cancelled: wasCancelled,
                     returncode: code ?? -1,
-                    output: combined.slice(0, 12000) || '(completed with empty output)',
+                    output: wasCancelled
+                        ? (combined ? `${combined}\n[Force stopped by user]` : '[Force stopped by user]').slice(0, 12000)
+                        : (combined.slice(0, 12000) || '(completed with empty output)'),
                 });
             }
         });
     });
 }
 
-function runAdminPowerShellAsync(command, cwd) {
+function runAdminPowerShellAsync(command, cwd, taskOpts = {}) {
     return new Promise((resolve) => {
         if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(command))) {
             return resolve({ ok: false, returncode: -1, output: 'Blocked by security guard: potentially destructive OS command.' });
@@ -451,20 +745,53 @@ function runAdminPowerShellAsync(command, cwd) {
         fs.writeFileSync(ps1, scriptBody, 'utf8');
         const launch = `Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${ps1.replace(/'/g, "''")}'`;
         const child = spawn('powershell.exe', ['-NoProfile', '-Command', launch], { windowsHide: true });
+        let settled = false;
+        const taskKey = taskOpts && taskOpts.taskId ? String(taskOpts.taskId) : '';
+        const trackedEntry = taskKey ? { child, pid: child.pid, cancelled: false } : null;
+        if (trackedEntry) activeProcessTrees.set(taskKey, trackedEntry);
 
         const cleanup = () => {
+            if (taskKey && activeProcessTrees.get(taskKey) === trackedEntry) {
+                activeProcessTrees.delete(taskKey);
+            }
+            if (taskOpts && taskOpts.signal && onAbort) {
+                try { taskOpts.signal.removeEventListener('abort', onAbort); } catch (_) {}
+            }
             [ps1, out, codeFile].forEach(f => { try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {} });
         };
 
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            killProcessTree(child.pid, child);
+            cleanup();
+            resolve({ ok: false, cancelled: true, returncode: -1, output: '[Administrator command force stopped by user]' });
+        };
+
+        if (taskOpts && taskOpts.signal) {
+            if (taskOpts.signal.aborted) return onAbort();
+            taskOpts.signal.addEventListener('abort', onAbort, { once: true });
+        }
+
         const timer = setTimeout(() => {
-            try { child.kill('SIGTERM'); } catch (_) {}
+            if (settled) return;
+            settled = true;
+            killProcessTree(child.pid, child);
             cleanup();
             resolve({ ok: false, returncode: -1, output: 'Administrator command timed out.' });
         }, 180000);
 
         child.on('close', (status) => {
+            if (settled) return;
+            settled = true;
             clearTimeout(timer);
+            const wasCancelled = Boolean(trackedEntry && trackedEntry.cancelled);
             try {
+                if (wasCancelled) {
+                    resolve({ ok: false, cancelled: true, returncode: -1, output: '[Administrator command force stopped by user]' });
+                    return;
+                }
                 if (status !== 0 && !fs.existsSync(codeFile)) {
                     resolve({ ok: false, returncode: -1, output: 'Administrator UAC prompt cancelled or denied by user.' });
                     return;
@@ -482,9 +809,22 @@ function runAdminPowerShellAsync(command, cwd) {
 async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {}) {
     const backupDir = options.autoSnapshots ? options.backupDir : null;
     const timeoutMs = (options.timeoutSec || 120) * 1000;
+    const projects = Array.isArray(options.registeredProjects) ? options.registeredProjects : [];
     try {
+        if (options.enforceCriticalGuardrail && !options.approvedCritical) {
+            const crit = isCriticalAction(tool, args || {});
+            if (crit.critical) {
+                return { ok: false, cancelled: true, requires_approval: true, approval: crit, output: `Critical approval required: ${crit.what}` };
+            }
+        }
+        if (tool === 'run_command' || tool === 'run_admin_command') {
+            const browserCheck = isBrowserLaunchCommand(args.command);
+            if (browserCheck.blocked) {
+                return { ok: false, output: browserCheck.message };
+            }
+        }
         if (tool === 'list_dir') {
-            const target = resolveWorkspacePath(workspaceRoot, args.path || '.');
+            const target = resolveWorkspacePath(workspaceRoot, args.path || '.', projects);
             if (!fs.existsSync(target)) return { ok: false, output: `Folder not found: ${target}` };
             const entries = fs.readdirSync(target, { withFileTypes: true }).filter(e => !IGNORE_DIRS.has(e.name));
             const lines = entries.slice(0, 300).map(e => (e.isDirectory() ? `[DIR]  ${e.name}/` : `[FILE] ${e.name}`));
@@ -492,14 +832,15 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
         }
         if (tool === 'search_files') {
             const pattern = String(args.pattern || '').toLowerCase();
-            const target = resolveWorkspacePath(workspaceRoot, args.path || '.');
+            const target = resolveWorkspacePath(workspaceRoot, args.path || '.', projects);
             const items = walkProject(target, 2000, 5).filter(it => !pattern || it.path.toLowerCase().includes(pattern));
             return { ok: true, output: items.slice(0, 150).map(i => i.path).join('\n') || 'No matching files found.' };
         }
         if (tool === 'read_file') {
-            const target = resolveWorkspacePath(workspaceRoot, args.path);
+            const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
             if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
-            const content = fs.readFileSync(target, 'utf8');
+            const ext = path.extname(target).toLowerCase();
+            const content = ext === '.docx' ? extractDocxPlainText(target) : fs.readFileSync(target, 'utf8');
             const lines = content.split(/\r?\n/);
             const start = Math.max(1, parseInt(args.start_line || 1, 10));
             const end = Math.min(lines.length, parseInt(args.end_line || Math.min(lines.length, start + 349), 10));
@@ -507,15 +848,36 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             return { ok: true, output: `File: ${target} (lines ${start}-${end} of ${lines.length})\n${slice}`.slice(0, 18000) };
         }
         if (tool === 'write_file') {
-            const target = resolveWorkspacePath(workspaceRoot, args.path);
+            const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
+            const existed = fs.existsSync(target);
+            const oldContent = existed ? fs.readFileSync(target, 'utf8') : '';
+            const newContent = String(args.content ?? '');
+            const diffStats = computeLineDiffStats(oldContent, newContent);
             const backupId = createBackupSnapshot(target, backupDir);
             fs.mkdirSync(path.dirname(target), { recursive: true });
-            fs.writeFileSync(target, String(args.content ?? ''), 'utf8');
+            fs.writeFileSync(target, newContent, 'utf8');
+            if (options.storageManager && options.storageManager.isInsideManagedRoots(target)) {
+                options.storageManager.registerExisting(target, 'ephemeral', options.sessionId || 'default', options.taskId || '');
+            }
             walkCache.clear();
-            return { ok: true, backup_id: backupId, output: `Successfully wrote file: ${target}` };
+            const relPath = path.relative(path.resolve(workspaceRoot || os.homedir()), target).replace(/\\/g, '/');
+            return {
+                ok: true,
+                backup_id: backupId,
+                output: `Successfully wrote file: ${target} (+${diffStats.added} -${diffStats.removed})`,
+                changed_file: {
+                    path: target,
+                    relPath,
+                    action: existed ? 'modified' : 'created',
+                    added: diffStats.added,
+                    removed: diffStats.removed,
+                    oldContent: oldContent.slice(0, 120000),
+                    newContent: newContent.slice(0, 120000),
+                },
+            };
         }
         if (tool === 'edit_file') {
-            const target = resolveWorkspacePath(workspaceRoot, args.path);
+            const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
             if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
             const oldTxt = fs.readFileSync(target, 'utf8');
             const findStr = String(args.target || '');
@@ -524,11 +886,26 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             }
             const backupId = createBackupSnapshot(target, backupDir);
             const nextTxt = oldTxt.replace(findStr, String(args.replacement ?? ''));
+            const diffStats = computeLineDiffStats(oldTxt, nextTxt);
             fs.writeFileSync(target, nextTxt, 'utf8');
-            return { ok: true, backup_id: backupId, output: `Successfully updated file: ${target}` };
+            const relPath = path.relative(path.resolve(workspaceRoot || os.homedir()), target).replace(/\\/g, '/');
+            return {
+                ok: true,
+                backup_id: backupId,
+                output: `Successfully updated file: ${target} (+${diffStats.added} -${diffStats.removed})`,
+                changed_file: {
+                    path: target,
+                    relPath,
+                    action: 'modified',
+                    added: diffStats.added,
+                    removed: diffStats.removed,
+                    oldContent: oldTxt.slice(0, 120000),
+                    newContent: nextTxt.slice(0, 120000),
+                },
+            };
         }
         if (tool === 'delete_file') {
-            const target = resolveWorkspacePath(workspaceRoot, args.path);
+            const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
             if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
             const backupId = createBackupSnapshot(target, backupDir);
             fs.unlinkSync(target);
@@ -548,9 +925,27 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             return { ok: true, output: `Restored file ${meta.originalPath} from backup ${args.backup_id}` };
         }
         if (tool === 'open_app') {
-            const target = resolveWorkspacePath(workspaceRoot, args.target || '');
-            const safeTarget = String(target || args.target || '').replace(/'/g, "''");
-            return await runPowerShellAsync(`Start-Process -FilePath '${safeTarget}'`, workspaceRoot, timeoutMs);
+            const rawTarget = String(args.target || '').trim();
+            const isUrl = /^https?:\/\//i.test(rawTarget);
+            const target = isUrl ? rawTarget : resolveWorkspacePath(workspaceRoot, rawTarget, projects);
+            if (!isUrl && fs.existsSync(target) && typeof options.onOpenLocalPath === 'function') {
+                const errStr = await options.onOpenLocalPath(target);
+                if (!errStr) {
+                    return { ok: true, output: `Opened with Windows default handler: ${target}` };
+                }
+            }
+            const openTaskOpts = { taskId: options.taskId || null, signal: options.signal || null };
+            const safeTarget = String(target || rawTarget).replace(/'/g, "''");
+            const firstTry = await runPowerShellAsync(`Start-Process -FilePath '${safeTarget}'`, workspaceRoot, timeoutMs, [], openTaskOpts);
+            if (firstTry.ok || firstTry.cancelled) return firstTry;
+            const fallbackScript = [
+                `$t = '${safeTarget}'`,
+                `$browsers = @("$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe", "\${env:ProgramFiles(x86)}\\Google\\Chrome\\Application\\chrome.exe", "$env:LocalAppData\\Google\\Chrome\\Application\\chrome.exe", "\${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe", "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe") | Where-Object { Test-Path $_ }`,
+                `if ($browsers -and ($t -match '^https?://' -or $t -match '\\.html?$')) { Start-Process -FilePath $browsers[0] -ArgumentList $t; Write-Output "Opened in browser: $t"; exit 0 }`,
+                `cmd /c start "" "$t"`,
+            ].join('; ');
+            const fbTry = await runPowerShellAsync(fallbackScript, workspaceRoot, timeoutMs, [], openTaskOpts);
+            return fbTry.ok ? { ok: true, output: `Opened target via Windows Shell fallback: ${target}` } : firstTry;
         }
         if (tool === 'get_system_info') {
             const info = {
@@ -569,17 +964,55 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             return { ok: true, output: JSON.stringify(info, null, 2) };
         }
         if (tool === 'run_command') {
+            const targetCwd = args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd, projects) : workspaceRoot;
+            const taskOpts = { taskId: options.taskId || null, signal: options.signal || null };
+            if (args.background) {
+                return await runBackgroundCommandAsync(
+                    String(args.command || ''),
+                    targetCwd,
+                    options.commandDenylist,
+                    taskOpts
+                );
+            }
             return await runPowerShellAsync(
                 String(args.command || ''),
-                args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot,
+                targetCwd,
                 timeoutMs,
-                options.commandDenylist
+                options.commandDenylist,
+                taskOpts
             );
+        }
+        if (tool === 'start_server') {
+            const targetCwd = args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd, projects) : workspaceRoot;
+            return await startManagedServer({
+                command: String(args.command || ''),
+                cwd: targetCwd,
+                name: String(args.name || '').trim(),
+                port: args.port ? parseInt(args.port, 10) : null,
+                healthUrl: String(args.health_url || '').trim(),
+                extraDeny: options.commandDenylist,
+                taskId: options.taskId || null,
+            });
+        }
+        if (tool === 'list_servers') {
+            return listManagedServers();
+        }
+        if (tool === 'get_server_logs') {
+            return getManagedServerLogs(args.server_id, args.tail_chars);
+        }
+        if (tool === 'stop_server') {
+            return await stopManagedServer({
+                serverId: args.server_id,
+                pid: args.pid,
+                port: args.port,
+                all: Boolean(args.all),
+            });
         }
         if (tool === 'run_admin_command') {
             return await runAdminPowerShellAsync(
                 String(args.command || ''),
-                args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd) : workspaceRoot
+                args.cwd ? resolveWorkspacePath(workspaceRoot, args.cwd, projects) : workspaceRoot,
+                { taskId: options.taskId || null, signal: options.signal || null }
             );
         }
         return { ok: false, output: `Unknown tool: ${tool}` };
@@ -588,10 +1021,346 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
     }
 }
 
+async function probeServerHealth(url, timeoutMs = 1500) {
+    if (!url) return false;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const res = await fetch(url, { signal: ctrl.signal });
+        clearTimeout(t);
+        return res.status < 500;
+    } catch (_) {
+        clearTimeout(t);
+        return false;
+    }
+}
+
+function appendRollingLog(entry, chunk) {
+    const text = String(chunk || '');
+    if (!text) return;
+    entry.logs = (entry.logs + text).slice(-20000);
+}
+
+function startManagedServer({ command, cwd, name = '', port = null, healthUrl = '', extraDeny = [], taskId = null }) {
+    return new Promise((resolve) => {
+        const cmd = String(command || '').trim();
+        if (!cmd) return resolve({ ok: false, output: 'Server command is empty.' });
+        if (DANGEROUS_COMMAND_PATTERNS.some(rx => rx.test(cmd))) {
+            return resolve({ ok: false, output: 'Blocked by security guard: potentially destructive OS command.' });
+        }
+        if (Array.isArray(extraDeny) && extraDeny.some(pat => pat && cmd.toLowerCase().includes(String(pat).toLowerCase()))) {
+            return resolve({ ok: false, output: 'Blocked by user command denylist.' });
+        }
+        const workdir = fs.existsSync(cwd) ? cwd : os.homedir();
+        const exe = process.platform === 'win32' ? 'powershell.exe' : 'sh';
+        const args = process.platform === 'win32'
+            ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+                `try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}; $OutputEncoding=[System.Text.Encoding]::UTF8; $USER = $env:USERPROFILE; ${cmd}`]
+            : ['-c', cmd];
+
+        const child = spawn(exe, args, {
+            cwd: workdir,
+            detached: process.platform !== 'win32',
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        const serverId = `srv_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 6)}`;
+        const entry = {
+            id: serverId,
+            taskId: taskId ? String(taskId) : serverId,
+            name: name || cmd.slice(0, 64),
+            command: cmd,
+            cwd: workdir,
+            port: Number.isFinite(port) && port > 0 ? port : null,
+            healthUrl: healthUrl || (Number.isFinite(port) && port > 0 ? `http://127.0.0.1:${port}` : ''),
+            pid: child.pid || 0,
+            status: 'running',
+            startedAt: Date.now(),
+            endedAt: null,
+            exitCode: null,
+            logs: '',
+            child,
+        };
+        managedServers.set(serverId, entry);
+        const tracked = { child, pid: child.pid, cancelled: false, serverId };
+        activeProcessTrees.set(serverId, tracked);
+        if (taskId && String(taskId) !== serverId) {
+            activeProcessTrees.set(String(taskId), tracked);
+        }
+
+        let settled = false;
+        let pollTimer = null;
+        let maxTimer = null;
+
+        const finish = (earlyExitCode = null, healthOk = false) => {
+            if (settled) return;
+            settled = true;
+            if (pollTimer) clearInterval(pollTimer);
+            if (maxTimer) clearTimeout(maxTimer);
+            if (process.platform !== 'win32') { try { child.unref(); } catch (_) {} }
+            const logPreview = entry.logs.trim().slice(-6000);
+            if (earlyExitCode !== null && earlyExitCode !== 0) {
+                entry.status = 'exited';
+                entry.exitCode = earlyExitCode;
+                entry.endedAt = Date.now();
+                activeProcessTrees.delete(serverId);
+                if (taskId) activeProcessTrees.delete(String(taskId));
+                resolve({
+                    ok: false,
+                    background: false,
+                    server_id: serverId,
+                    pid: entry.pid,
+                    status: 'exited',
+                    output: `Server "${entry.name}" exited early with code ${earlyExitCode}.\n${logPreview || '(no output)'}`.trim(),
+                });
+                return;
+            }
+            const statusLine = earlyExitCode === 0 ? 'exited (code 0)' : 'running';
+            const healthLine = entry.healthUrl ? `\nHealth Check (${entry.healthUrl}): ${healthOk ? 'READY' : 'starting / not yet responding'}` : '';
+            resolve({
+                ok: true,
+                background: earlyExitCode === null,
+                server_id: serverId,
+                task_id: entry.taskId,
+                pid: entry.pid,
+                port: entry.port,
+                status: earlyExitCode === null ? 'running' : 'exited',
+                health_ok: healthOk,
+                output: `Managed server started.\nserver_id: ${serverId}\npid: ${entry.pid}\nstatus: ${statusLine}${entry.port ? `\nport: ${entry.port}` : ''}${healthLine}\n\nStartup Logs:\n${logPreview || '(Running silently in background)'}`.trim(),
+            });
+        };
+
+        child.stdout.on('data', (d) => appendRollingLog(entry, d.toString('utf8')));
+        child.stderr.on('data', (d) => appendRollingLog(entry, d.toString('utf8')));
+        child.on('error', (err) => {
+            entry.status = 'error';
+            entry.endedAt = Date.now();
+            activeProcessTrees.delete(serverId);
+            if (taskId) activeProcessTrees.delete(String(taskId));
+            if (!settled) {
+                settled = true;
+                if (pollTimer) clearInterval(pollTimer);
+                if (maxTimer) clearTimeout(maxTimer);
+                resolve({ ok: false, background: false, server_id: serverId, output: `Failed to start server: ${err.message}` });
+            }
+        });
+        child.on('close', (code) => {
+            if (entry.status === 'running') {
+                entry.status = tracked.cancelled ? 'stopped' : 'exited';
+                entry.exitCode = code;
+                entry.endedAt = Date.now();
+            }
+            activeProcessTrees.delete(serverId);
+            if (taskId) activeProcessTrees.delete(String(taskId));
+            finish(code, false);
+        });
+
+        if (entry.healthUrl) {
+            pollTimer = setInterval(async () => {
+                if (settled) return;
+                const ready = await probeServerHealth(entry.healthUrl, 1200);
+                if (ready) finish(null, true);
+            }, 650);
+        }
+        maxTimer = setTimeout(async () => {
+            const ready = entry.healthUrl ? await probeServerHealth(entry.healthUrl, 1200) : false;
+            finish(null, ready);
+        }, 3500);
+    });
+}
+
+function listManagedServers() {
+    const items = [];
+    for (const s of managedServers.values()) {
+        const uptimeSec = Math.max(0, Math.round(((s.endedAt || Date.now()) - s.startedAt) / 1000));
+        items.push({
+            server_id: s.id,
+            name: s.name,
+            command: s.command,
+            pid: s.pid,
+            port: s.port,
+            status: s.status,
+            exit_code: s.exitCode,
+            uptime_sec: uptimeSec,
+            log_tail: s.logs.trim().slice(-300),
+        });
+    }
+    if (!items.length) {
+        return { ok: true, servers: [], output: 'No managed servers have been started in this session.' };
+    }
+    const lines = items.map(it =>
+        `- ${it.server_id} | status=${it.status} | pid=${it.pid}${it.port ? ` | port=${it.port}` : ''} | uptime=${it.uptime_sec}s | ${it.name}`
+    );
+    return { ok: true, servers: items, output: `Managed Servers (${items.length}):\n${lines.join('\n')}` };
+}
+
+function getManagedServerLogs(serverId, tailChars = 6000) {
+    const id = String(serverId || '').trim();
+    const s = id ? managedServers.get(id) : Array.from(managedServers.values()).reverse()[0];
+    if (!s) {
+        return { ok: false, output: `Server not found: ${id || '(none active)'}` };
+    }
+    const limit = Math.max(200, Math.min(18000, parseInt(tailChars || 6000, 10) || 6000));
+    const uptimeSec = Math.max(0, Math.round(((s.endedAt || Date.now()) - s.startedAt) / 1000));
+    return {
+        ok: true,
+        server_id: s.id,
+        pid: s.pid,
+        status: s.status,
+        exit_code: s.exitCode,
+        output: `server_id: ${s.id} | status: ${s.status} | pid: ${s.pid} | uptime: ${uptimeSec}s${s.exitCode !== null ? ` | exit_code: ${s.exitCode}` : ''}\n\nLogs:\n${s.logs.trim().slice(-limit) || '(empty log buffer)'}`,
+    };
+}
+
+async function killProcessByPortWindows(port) {
+    const pNum = parseInt(port, 10);
+    if (!Number.isFinite(pNum) || pNum <= 0 || process.platform !== 'win32') return [];
+    const res = await runPowerShellAsync(
+        `$pids = @(Get-NetTCPConnection -LocalPort ${pNum} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique); foreach ($p in $pids) { if ($p -gt 0) { taskkill /PID $p /T /F 2>$null | Out-Null; Write-Output $p } }`,
+        os.homedir(),
+        10000
+    );
+    return String(res.output || '').split(/\r?\n/).map(x => parseInt(x.trim(), 10)).filter(n => Number.isFinite(n) && n > 0);
+}
+
+async function stopManagedServer({ serverId = '', pid = null, port = null, all = false } = {}) {
+    const stoppedIds = [];
+    const stoppedPids = [];
+
+    const stopEntry = (s) => {
+        if (!s) return;
+        const tracked = activeProcessTrees.get(s.id);
+        if (tracked) tracked.cancelled = true;
+        killProcessTree(s.pid, s.child);
+        s.status = 'stopped';
+        s.endedAt = Date.now();
+        activeProcessTrees.delete(s.id);
+        if (s.taskId) activeProcessTrees.delete(s.taskId);
+        stoppedIds.push(s.id);
+        if (s.pid) stoppedPids.push(s.pid);
+    };
+
+    if (all || String(serverId || '').trim().toLowerCase() === 'all') {
+        for (const s of managedServers.values()) {
+            if (s.status === 'running') stopEntry(s);
+        }
+    } else if (serverId) {
+        const s = managedServers.get(String(serverId).trim());
+        if (s) stopEntry(s);
+    }
+
+    const pidNum = pid ? parseInt(pid, 10) : 0;
+    if (pidNum > 0 && !stoppedPids.includes(pidNum)) {
+        for (const s of managedServers.values()) {
+            if (s.pid === pidNum) stopEntry(s);
+        }
+        if (!stoppedPids.includes(pidNum)) {
+            killProcessTree(pidNum, null);
+            stoppedPids.push(pidNum);
+        }
+    }
+
+    const portNum = port ? parseInt(port, 10) : 0;
+    if (portNum > 0) {
+        for (const s of managedServers.values()) {
+            if (s.port === portNum && s.status === 'running') stopEntry(s);
+        }
+        const killedByPort = await killProcessByPortWindows(portNum);
+        for (const kp of killedByPort) {
+            if (!stoppedPids.includes(kp)) stoppedPids.push(kp);
+        }
+    }
+
+    if (!stoppedIds.length && !stoppedPids.length) {
+        return { ok: false, stopped_ids: [], stopped_pids: [], output: 'No matching running server or process found to stop.' };
+    }
+    return {
+        ok: true,
+        stopped_ids: stoppedIds,
+        stopped_pids: stoppedPids,
+        output: `Stopped server(s) cleanly. IDs: ${stoppedIds.join(', ') || '-'} | PIDs: ${stoppedPids.join(', ') || '-'}.`,
+    };
+}
+
+function runBackgroundCommandAsync(command, cwd, extraDeny = [], taskOpts = {}) {
+    return startManagedServer({
+        command,
+        cwd,
+        name: String(command || '').slice(0, 64),
+        extraDeny,
+        taskId: taskOpts && taskOpts.taskId ? String(taskOpts.taskId) : null,
+    });
+}
+
+function detectLocalChromeGoogleProfiles() {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const candidates = [
+        { browser: 'Google Chrome', userDataDir: path.join(localAppData, 'Google', 'Chrome', 'User Data') },
+        { browser: 'Microsoft Edge', userDataDir: path.join(localAppData, 'Microsoft', 'Edge', 'User Data') },
+        { browser: 'Brave', userDataDir: path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+    ];
+    const seen = new Set();
+    const profiles = [];
+
+    for (const src of candidates) {
+        const stateFile = path.join(src.userDataDir, 'Local State');
+        if (!fs.existsSync(stateFile)) continue;
+        try {
+            const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+            const cache = parsed && parsed.profile && parsed.profile.info_cache;
+            if (!cache || typeof cache !== 'object') continue;
+            for (const [dirName, info] of Object.entries(cache)) {
+                if (!info || typeof info !== 'object') continue;
+                const email = String(info.user_name || '').trim();
+                const name = String(info.gaia_name || info.name || '').trim();
+                const picUrl = String(info.last_downloaded_gaia_picture_url_with_size || '').trim();
+                const picFileName = String(info.gaia_picture_file_name || '').trim();
+                let localPicturePath = '';
+                if (picFileName) {
+                    const candidatePic = path.join(src.userDataDir, dirName, picFileName);
+                    if (fs.existsSync(candidatePic)) localPicturePath = candidatePic;
+                }
+                if (!localPicturePath) {
+                    for (const fallbackName of ['Google Profile Picture.png', 'Edge Profile Picture.png']) {
+                        const candidatePic = path.join(src.userDataDir, dirName, fallbackName);
+                        if (fs.existsSync(candidatePic)) {
+                            localPicturePath = candidatePic;
+                            break;
+                        }
+                    }
+                }
+                if (!email || !email.includes('@')) continue;
+                const key = email.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                profiles.push({
+                    browser: src.browser,
+                    profile_dir: dirName,
+                    name: name || email.split('@')[0],
+                    email,
+                    picture: /^https?:\/\//i.test(picUrl) ? picUrl : '',
+                    local_picture_path: localPicturePath,
+                });
+            }
+        } catch (_) {}
+    }
+    return profiles;
+}
+
+function findLocalChromeProfilePicture(email) {
+    const target = String(email || '').trim().toLowerCase();
+    if (!target) return '';
+    const profiles = detectLocalChromeGoogleProfiles();
+    const found = profiles.find(p => String(p.email || '').trim().toLowerCase() === target && p.local_picture_path);
+    return found && fs.existsSync(found.local_picture_path) ? found.local_picture_path : '';
+}
+
 module.exports = {
     checkIsOsAdmin,
     expandUserVariables,
     resolveWorkspacePath,
+    computeLineDiffStats,
+    extractDocxPlainText,
     indexProjectItems,
     buildProjectOverview,
     getWorkspaceTree,
@@ -601,4 +1370,13 @@ module.exports = {
     resolveSkillsContext,
     classifyToolRisk,
     executeLocalToolAsync,
+    runBackgroundCommandAsync,
+    startManagedServer,
+    listManagedServers,
+    getManagedServerLogs,
+    stopManagedServer,
+    killProcessTree,
+    cancelTrackedProcess,
+    detectLocalChromeGoogleProfiles,
+    findLocalChromeProfilePicture,
 };

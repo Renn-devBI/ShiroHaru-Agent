@@ -19,6 +19,8 @@
   Page custom ShiroPermissionsPageCreate ShiroPermissionsPageLeave
 
   Function ShiroPermissionsPageCreate
+    IfSilent 0 +2
+      Abort
     ${if} ${isUpdated}
       Abort
     ${endif}
@@ -78,4 +80,11 @@
       SetShellVarContext all
     ${endif}
   !endif
+!macroend
+
+!macro customUnInstall
+  MessageBox MB_YESNO|MB_ICONQUESTION "Hapus juga seluruh data lokal ShiroHaru (sesi chat, cache, dan pengaturan) di %APPDATA%\ShiroHaru?" IDNO skip_remove_appdata
+    SetShellVarContext current
+    RMDir /r "$APPDATA\ShiroHaru"
+  skip_remove_appdata:
 !macroend
