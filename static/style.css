@@ -6071,6 +6071,7 @@ body.desktop-shell .app-layout {
 .hero-wave-canvas {
     position: absolute;
     inset: 0;
+    display: block;
     width: 100%;
     height: 100%;
     pointer-events: none;
@@ -6574,6 +6575,27 @@ body.desktop-shell .app-layout {
     padding: 8px 12px 10px;
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
     z-index: 9505;
+}
+
+.ag-sub-flyout {
+    width: 248px;
+    padding: 6px;
+}
+
+.ag-mm-sub-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.ag-mm-caret {
+    font-size: 12px;
+    color: var(--text-muted);
+    opacity: 0.85;
+}
+
+.ag-mm-item.is-flyout-open {
+    background: var(--bg-elevated);
 }
 
 .ag-up-group-title {

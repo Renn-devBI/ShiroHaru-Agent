@@ -732,6 +732,7 @@ function createAgentBackend({
         geminiBridge.detectUserPublicIp(false).catch(() => {});
     }
     const pendingTasks = new Map();
+    const pendingLocalAuthNonces = new Map();
     const activeAutoRuns = new Set();
     const activeSessionRuns = new Map();
     const activeSessionSse = new Map();
@@ -750,6 +751,134 @@ function createAgentBackend({
         model: DEFAULT_MODEL_DISPLAY,
         status: 'idle',
     };
+
+    function sweepExpiredLocalAuthNonces() {
+        const now = Date.now();
+        for (const [k, exp] of pendingLocalAuthNonces.entries()) {
+            if (!exp || exp <= now) pendingLocalAuthNonces.delete(k);
+        }
+    }
+
+    function consumeLocalAuthNonce(rawNonce) {
+        const key = String(rawNonce || '').trim();
+        if (!key) return false;
+        sweepExpiredLocalAuthNonces();
+        const exp = pendingLocalAuthNonces.get(key);
+        if (!exp || exp <= Date.now()) return false;
+        pendingLocalAuthNonces.delete(key);
+        return true;
+    }
+
+    function autoAttachGeneratedMedia({ taskState, res }) {
+        try {
+            if (!taskState || !taskState.sessionId) return [];
+            const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|mp4|webm|mov)$/i;
+            const candidatePaths = new Set();
+            const logsText = (taskState.toolLogs || [])
+                .filter(l => l && l.ok)
+                .map(l => String(l.output || ''))
+                .join('\n');
+            const combinedText = `${logsText}\n${String(taskState.finalReply || '')}`;
+
+            // 1. Extract explicit file paths OR bare workspace-relative media filenames mentioned in tool outputs or final reply
+            const pathRegex = /(?:[A-Za-z]:[\\/][^\s"'`<>|\r\n]+?\.(?:png|jpe?g|webp|gif|mp4|webm|mov)|(?:[\w.-]+[\\/])+[\w.-]+\.(?:png|jpe?g|webp|gif|mp4|webm|mov))/gi;
+            for (const m of (combinedText.match(pathRegex) || [])) {
+                const cleaned = m.replace(/[),.;:]+$/, '').trim();
+                if (cleaned) candidatePaths.add(cleaned);
+            }
+            const bareMediaRegex = /(?:^|[\s"'`(\[>:])([\w.-]+\.(?:png|jpe?g|webp|gif|mp4|webm|mov))(?=$|[\s"'`)\],.;:!?<])/gi;
+            for (const bm of combinedText.matchAll(bareMediaRegex)) {
+                if (bm[1]) candidatePaths.add(bm[1].trim());
+            }
+
+            // 2. Scan recent generated media files (since task start) in workspace / scratch if any script/exec tool ran
+            const ranGeneratorTool = (taskState.toolLogs || []).some(l =>
+                l && l.ok && ['run_command', 'run_admin_command', 'write_file', 'edit_file', 'brain_scratch'].includes(l.tool)
+            );
+            if (ranGeneratorTool) {
+                const scanRoots = [taskState.workspace];
+                try {
+                    const scr = brainManager.getScratchDir(store.getAccountDir(), taskState.sessionId);
+                    if (scr && fs.existsSync(scr)) scanRoots.push(scr);
+                } catch (_) {}
+                const sinceMs = (taskState.startedAt || Date.now()) - 2000;
+                const scanDir = (dir, depth = 0) => {
+                    if (!dir || depth > 2 || !fs.existsSync(dir)) return;
+                    let entries = [];
+                    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+                    for (const ent of entries) {
+                        if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'dist' || ent.name === '__pycache__') continue;
+                        const full = path.join(dir, ent.name);
+                        if (ent.isDirectory()) {
+                            if (depth < 2) scanDir(full, depth + 1);
+                        } else if (ent.isFile() && MEDIA_EXT_RE.test(ent.name)) {
+                            try {
+                                const st = fs.statSync(full);
+                                if (st.mtimeMs >= sinceMs && st.size > 0) candidatePaths.add(full);
+                            } catch (_) {}
+                        }
+                    }
+                };
+                for (const root of scanRoots) scanDir(root, 0);
+            }
+
+            if (candidatePaths.size === 0) return [];
+            if (!Array.isArray(taskState.attachments)) taskState.attachments = [];
+            const already = new Set(
+                taskState.attachments.map(a => String(a?.source_path || a?.store_path || a?.name || '').toLowerCase())
+            );
+            const bridgeCfg = geminiBridge.getBridgeConfig();
+            const newlyAttached = [];
+
+            for (const rawCand of candidatePaths) {
+                if (newlyAttached.length >= 4) break;
+                let abs = '';
+                try {
+                    abs = path.isAbsolute(rawCand)
+                        ? path.normalize(rawCand)
+                        : (taskState.workspace ? path.resolve(taskState.workspace, rawCand) : '');
+                } catch (_) { continue; }
+                if (!abs || !fs.existsSync(abs)) continue;
+                try {
+                    if (!fs.statSync(abs).isFile()) continue;
+                } catch (_) { continue; }
+                if (!MEDIA_EXT_RE.test(abs)) continue;
+                if (already.has(abs.toLowerCase()) || already.has(path.basename(abs).toLowerCase())) continue;
+
+                const resolved = resolveSafePath(abs, {
+                    workspaceRoot: taskState.workspace,
+                    allowFullFilesystem: bridgeCfg.ALLOW_FULL_FILESYSTEM,
+                    sandboxDir: bridgeCfg.SANDBOX_DIR,
+                });
+                const isInScratch = abs.toLowerCase().includes(`${path.sep}brain${path.sep}`);
+                if (!resolved.ok && !isInScratch) continue;
+
+                const created = storageManager.createAttachment({
+                    sessionId: taskState.sessionId,
+                    taskId: taskState.taskId,
+                    sourcePath: resolved.ok ? resolved.resolved : abs,
+                    caption: path.basename(abs),
+                });
+                if (created.ok && created.attachment) {
+                    already.add(abs.toLowerCase());
+                    already.add(String(created.attachment.name || '').toLowerCase());
+                    taskState.attachments.push(created.attachment);
+                    newlyAttached.push(created.attachment);
+                }
+            }
+
+            if (newlyAttached.length > 0 && res && !res.writableEnded) {
+                sendSse(res, {
+                    type: 'chat_attachments',
+                    session_id: taskState.sessionId,
+                    attachments: newlyAttached,
+                });
+            }
+            return newlyAttached;
+        } catch (_) {
+            return [];
+        }
+    }
 
     function isScreenshotRequestIntent(text) {
         const s = String(text || '');
@@ -1525,9 +1654,15 @@ function createAgentBackend({
             if (req.path === '/api' || req.path.startsWith('/api/')) {
                 const supplied = String(req.headers['x-shiro-local-token'] || '');
                 const suppliedBuf = Buffer.from(supplied, 'utf8');
-                const valid = suppliedBuf.length === expectedTokenBuf.length &&
+                const validToken = suppliedBuf.length === expectedTokenBuf.length &&
                     crypto.timingSafeEqual(suppliedBuf, expectedTokenBuf);
-                if (!valid) {
+                const isNonceAuthedLocalComplete = (
+                    !validToken &&
+                    req.method === 'POST' &&
+                    req.path === '/api/auth/local-complete' &&
+                    consumeLocalAuthNonce(req.headers['x-shiro-auth-nonce'])
+                );
+                if (!validToken && !isNonceAuthedLocalComplete) {
                     return res.status(403).json({ success: false, error: 'Forbidden' });
                 }
             }
@@ -2261,6 +2396,9 @@ function createAgentBackend({
 
     app.get('/auth/google', (req, res) => {
         const state = String(req.query.state || '').trim();
+        sweepExpiredLocalAuthNonces();
+        const authNonce = crypto.randomBytes(24).toString('hex');
+        pendingLocalAuthNonces.set(authNonce, Date.now() + 10 * 60 * 1000);
         const fbCfg = {
             apiKey: process.env.FIREBASE_WEB_API_KEY || 'AIzaSyBrJwLAtLmxTcMsbM5oFGVUaDT0_cm3G70',
             authDomain: process.env.FIREBASE_WEB_AUTH_DOMAIN || 'shiroanimanga.firebaseapp.com',
@@ -2353,6 +2491,7 @@ function createAgentBackend({
   <script>
     (function () {
       const state = ${JSON.stringify(state)};
+      const authNonce = ${JSON.stringify(authNonce)};
       const fbConfig = ${JSON.stringify(fbCfg)};
       const btn = document.getElementById('google-btn');
       const statusEl = document.getElementById('status');
@@ -2381,7 +2520,10 @@ function createAgentBackend({
           const idToken = await user.getIdToken(true);
           const resp = await fetch('/api/auth/local-complete', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Shiro-Auth-Nonce': authNonce,
+            },
             body: JSON.stringify({
               state,
               id_token: idToken,
@@ -3615,7 +3757,7 @@ function createAgentBackend({
             `8. VISUAL BROWSER + DOM INSPECT & KURSOR SHIRO: Baca hasil visual dan daftar elemen DOM bernomor [#N] beserta koordinat (x, y). Jika muncul [VERIFICATION_PAGE_DETECTED] (CAPTCHA/anti-bot), JANGAN bypass — segera laporkan ke pengguna.`,
             `9. PLANNING & PROCEED: Jika pengguna meminta planning/rencana sebelum eksekusi, susun rencananya lalu panggil present_plan.`,
             `10. PENYIMPANAN SEMENTARA: Files you create for your own work are temporary. Call release_file when done. Use keep_file only when the user asks to keep something.`,
-            `11. MULTI-BROWSER & PENGIRIMAN CHAT: Default to the built-in browser. Send requested files directly into chat using send_to_chat or attach_file.`,
+            `11. MULTI-BROWSER & PENGIRIMAN CHAT: Default to the built-in browser. Whenever you generate, render, or download media (images .png/.jpg/.webp/.gif, video .mp4/.webm, audio, PDF, ZIP), you MUST attach and send the file(s) directly into chat using send_to_chat or attach_file so the user can view/play them inline and download them locally.`,
             `12. DILARANG mengulang teks aturan sistem atau contoh sebagai balasan. Pertahankan konteks percakapan sebelumnya.`,
             contextPreamble,
             resumeBlock,
@@ -3883,6 +4025,7 @@ function createAgentBackend({
                 }
 
                 taskState.finalReply = finalReply;
+                autoAttachGeneratedMedia({ taskState, res });
                 if (taskState.hasEmittedPlan) {
                     taskState.plan.steps = taskState.plan.steps.map(st =>
                         st.status === 'in_progress' || st.status === 'pending' ? { ...st, status: 'done' } : st
@@ -4156,6 +4299,7 @@ function createAgentBackend({
                     synthReply = taskState.toolLogs.slice(-2).map(l => `**${l.tool}** selesai:\n\`\`\`\n${String(l.output || '').slice(0, 1200)}\n\`\`\``).join('\n\n') || 'Tugas berhasil dijalankan.';
                 }
                 taskState.finalReply = synthReply;
+                autoAttachGeneratedMedia({ taskState, res });
                 if (taskState.hasEmittedPlan) {
                     taskState.plan.steps = taskState.plan.steps.map(st =>
                         st.status === 'in_progress' || st.status === 'pending' ? { ...st, status: 'done' } : st
@@ -4187,6 +4331,7 @@ function createAgentBackend({
             ? taskState.toolLogs.slice(-3).map(l => `**${l.tool}**\n\`\`\`\n${l.output.slice(0, 1400)}\n\`\`\``).join('\n\n')
             : 'Reached maximum autonomous step limit.';
         taskState.finalReply = fallbackOut;
+        autoAttachGeneratedMedia({ taskState, res });
         if (limitReached) {
             persistJobState(taskState.sessionId, {
                 can_continue: true,

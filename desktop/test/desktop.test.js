@@ -928,16 +928,191 @@ async function runDesktopTests() {
         }
     });
 
-    await test('UI & Zero-Leak assertions: no BYOK, no model-pill, no status badges, exact Personal Key subtitle', async () => {
+    await test('UI & Zero-Leak assertions: no BYOK, no model-pill, no status badges, hover flyout, wave ResizeObserver', async () => {
         const html = fs.readFileSync(path.resolve(__dirname, '..', '..', 'templates', 'index.html'), 'utf8');
+        const scriptJs = fs.readFileSync(path.resolve(__dirname, '..', '..', 'static', 'script.js'), 'utf8');
         const changelog = fs.readFileSync(path.resolve(__dirname, '..', '..', 'CHANGELOG.md'), 'utf8');
         assert.ok(!/\bbyok\b/i.test(html), 'templates/index.html must contain zero BYOK references');
         assert.ok(!html.includes('model-pill'), 'templates/index.html must not contain navbar .model-pill');
         assert.ok(!html.includes('current-model-badge'), 'templates/index.html must not contain #current-model-badge');
         assert.ok(html.includes('Use your own Google AI Studio or Sandbase key (Free plan).'), 'Exact Personal Key subtitle must appear');
+        // Model picker uses hover flyouts (>), NOT <select> dropdowns
+        const menuMatch = html.match(/id="ag-model-menu"[\s\S]*?<\/div>\s*<!-- Rightward Hover Flyout/);
+        assert.ok(menuMatch && !menuMatch[0].includes('<select'), 'Composer model menu must not contain <select> elements');
+        assert.ok(html.includes('id="ag-model-sub-popover"'), 'Hover flyout popover must exist');
+        assert.ok(scriptJs.includes('new ResizeObserver'), 'Hero wave must use ResizeObserver for panel resizing');
+        assert.ok(!scriptJs.includes("window.open(`/api/attachments/"), 'Must use Blob download without target=_blank window.open');
         for (const forbidden of ['!setai', '!setshiro', '!gifacces', 'trycloudflare', 'ngrok', 'Google Colab', 'OpenAI', 'Alibaba']) {
             assert.ok(!html.includes(forbidden), `Forbidden string "${forbidden}" found in templates/index.html`);
             assert.ok(!changelog.includes(forbidden), `Forbidden string "${forbidden}" found in CHANGELOG.md`);
+        }
+    });
+
+    await test('Google Sign-in /auth/google nonce authorizes POST /api/auth/local-complete once (no 403) and blocks replay', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiro-auth-nonce-'));
+        const secretToken = 'secret-boot-token-auth-nonce-test';
+        const backend = createAgentBackend({
+            templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+            staticDir: path.resolve(__dirname, '..', '..', 'static'),
+            profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+            userDataDir: tmpDir,
+            localApiToken: secretToken,
+        });
+        const { server, port } = await backend.start(0);
+        try {
+            const pageRes = await fetch(`http://127.0.0.1:${port}/auth/google?state=st_test_1`);
+            assert.strictEqual(pageRes.status, 200);
+            const html = await pageRes.text();
+            const m = html.match(/const authNonce = "([a-f0-9]+)"/);
+            assert.ok(m && m[1], '/auth/google must embed single-use authNonce');
+            const nonce = m[1];
+
+            // Without token OR nonce -> 403 Forbidden
+            const rUnauth = await fetch(`http://127.0.0.1:${port}/api/auth/local-complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ state: 'st_test_1', email: 'user@example.com' }),
+            });
+            assert.strictEqual(rUnauth.status, 403);
+
+            // With single-use X-Shiro-Auth-Nonce (no X-Shiro-Local-Token needed by external browser) -> 200 OK
+            const rValid = await fetch(`http://127.0.0.1:${port}/api/auth/local-complete`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Shiro-Auth-Nonce': nonce,
+                },
+                body: JSON.stringify({ state: 'st_test_1', uid: 'u_ext_1', email: 'extuser@example.com', name: 'Ext User' }),
+            });
+            assert.strictEqual(rValid.status, 200);
+            const jValid = await rValid.json();
+            assert.strictEqual(jValid.success, true);
+            assert.strictEqual(jValid.account.email, 'extuser@example.com');
+
+            // Replay of same nonce -> 403 Forbidden
+            const rReplay = await fetch(`http://127.0.0.1:${port}/api/auth/local-complete`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Shiro-Auth-Nonce': nonce,
+                },
+                body: JSON.stringify({ state: 'st_test_1', email: 'attacker@example.com' }),
+            });
+            assert.strictEqual(rReplay.status, 403);
+        } finally {
+            await new Promise(resolve => server.close(resolve));
+            backend.entitlementStore.stopPolling();
+            backend.gatewayDiscovery.stopPolling();
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('Agent generated image & video attach inline to chat and download locally with Range & Content-Disposition', async () => {
+        const gwRoot = 'C:/Users/shiro/Downloads/ShiroBotDcv4/ShiroHaru';
+        const { loadConfig } = require(path.join(gwRoot, 'src/config'));
+        const { createDataLayer } = require(path.join(gwRoot, 'src/firestore'));
+        const { createGatewayApp } = require(path.join(gwRoot, 'src/app'));
+
+        const gwCfg = loadConfig({
+            rootDir: gwRoot,
+            skipDotenv: true,
+            env: {
+                SHIROHARU_TEST_MEMORY_DB: '1',
+                JWT_SECRET: 'media-delivery-test-jwt-secret-must-be-32-chars',
+                OWNER_EMAILS: 'owner@shiroharu.test',
+                MIN_APP_VERSION: '1.7.0',
+            },
+        });
+        const dl = createDataLayer(gwCfg);
+        const mockAdapters = {
+            async *streamModel({ reqBody }) {
+                const msgs = reqBody.messages || [];
+                const toolMsgs = msgs.filter(m => m.role === 'tool');
+                if (toolMsgs.length === 0) {
+                    // Generate a PNG image and MP4 video file inside workspace via attachable paths reported in output
+                    yield { event: 'tool_call', data: { id: 'tc_gen_1', name: 'list_dir', arguments: JSON.stringify({ path: '.' }) } };
+                    yield { event: 'done', data: { finish_reason: 'tool_calls' } };
+                    return;
+                }
+                yield { event: 'delta', data: { text: 'Generated media files: output_render.png and output_clip.mp4' } };
+                yield { event: 'done', data: { finish_reason: 'stop' } };
+            },
+        };
+        const gw = createGatewayApp({ config: gwCfg, dataLayer: dl, adapters: mockAdapters, logger: { info() {}, error() {} }, heartbeatMs: 60000 });
+        const gwSrv = http.createServer(gw.app);
+        await new Promise(r => gwSrv.listen(0, '127.0.0.1', r));
+        const gwUrl = mkUrl('http', `127.0.0.1:${gwSrv.address().port}`);
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-media-'));
+        const wsDir = path.join(tmpDir, 'ws');
+        fs.mkdirSync(wsDir, { recursive: true });
+        // Valid PNG magic bytes + minimal MP4 ftyp header
+        const pngBytes = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52]);
+        const mp4Bytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00, 0x6D, 0x70, 0x34, 0x32]);
+        fs.writeFileSync(path.join(wsDir, 'output_render.png'), pngBytes);
+        fs.writeFileSync(path.join(wsDir, 'output_clip.mp4'), mp4Bytes);
+
+        const backend = createAgentBackend({
+            templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+            staticDir: path.resolve(__dirname, '..', '..', 'static'),
+            profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+            userDataDir: tmpDir,
+            safeStorage: createMockSafeStorage(),
+            gatewayUrl: gwUrl,
+            appVersion: '1.7.5',
+        });
+        const { server: beSrv, port: bePort } = await backend.start(0);
+        try {
+            const start = await backend.authManager.startLogin({ customGatewayUrl: gwUrl });
+            await fetch(start.auth_url);
+            const comp = await (await fetch(`${gwUrl}/auth/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ id_token: 'test-id:u_owner_med:owner@shiroharu.test:true:Owner', state: start.state }),
+            })).json();
+            await backend.authManager.handleCallbackUrl(comp.redirect_url);
+            backend.store.addOrActivateProject(wsDir, 'media-ws');
+            backend.store.saveProviders({ active_model_id: 'shiroharu', active_tier: 'high' });
+
+            const chatRes = await fetch(`http://127.0.0.1:${bePort}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: 'sess-media-1', message: 'Generate output_render.png and output_clip.mp4', model_id: 'shiroharu', tier: 'high' }),
+            });
+            assert.strictEqual(chatRes.status, 200);
+            const sseText = await chatRes.text();
+            assert.ok(sseText.includes('"type":"chat_attachments"'), 'Generated media must emit chat_attachments SSE event');
+
+            const doneLine = sseText.split('\n').find(l => l.startsWith('data:') && l.includes('"type":"done"'));
+            assert.ok(doneLine, 'done event expected');
+            const donePayload = JSON.parse(doneLine.slice(5).trim());
+            const atts = donePayload.attachments || [];
+            const imgAtt = atts.find(a => a.kind === 'image' && a.name === 'output_render.png');
+            const vidAtt = atts.find(a => a.kind === 'video' && a.name === 'output_clip.mp4');
+            assert.ok(imgAtt && imgAtt.id, 'Generated PNG attachment must be included in done payload');
+            assert.ok(vidAtt && vidAtt.id, 'Generated MP4 attachment must be included in done payload');
+
+            // Verify inline streaming + Range 206 (required for video playback) + ?download=1 Content-Disposition
+            const imgStream = await fetch(`http://127.0.0.1:${bePort}/api/attachments/${encodeURIComponent(imgAtt.id)}`);
+            assert.strictEqual(imgStream.status, 200);
+            assert.strictEqual(imgStream.headers.get('content-type'), 'image/png');
+
+            const vidRange = await fetch(`http://127.0.0.1:${bePort}/api/attachments/${encodeURIComponent(vidAtt.id)}`, {
+                headers: { 'Range': 'bytes=0-11' },
+            });
+            assert.strictEqual(vidRange.status, 206);
+            assert.strictEqual(vidRange.headers.get('content-type'), 'video/mp4');
+            assert.strictEqual(vidRange.headers.get('content-range'), `bytes 0-11/${mp4Bytes.length}`);
+
+            const dlRes = await fetch(`http://127.0.0.1:${bePort}/api/attachments/${encodeURIComponent(vidAtt.id)}?download=1`);
+            assert.strictEqual(dlRes.status, 200);
+            assert.ok(String(dlRes.headers.get('content-disposition') || '').includes('output_clip.mp4'));
+        } finally {
+            await new Promise(r => beSrv.close(r));
+            backend.entitlementStore.stopPolling();
+            backend.gatewayDiscovery.stopPolling();
+            await gw.gracefulShutdown(gwSrv, 1000);
+            fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
 

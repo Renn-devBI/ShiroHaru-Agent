@@ -515,16 +515,15 @@
                                     <i class="ph ph-caret-down"></i>
                                 </button>
                                 <div id="ag-model-menu" class="ag-model-menu hidden" role="menu" data-testid="model-dropdown">
-                                    <div class="ag-mm-header">Tier &amp; Model</div>
-                                    <div class="ag-mm-tier-wrap" style="padding:4px 8px 6px;border-bottom:1px solid var(--border-subtle);">
-                                        <select id="ag-tier-select" class="form-select" style="width:100%;font-size:12px;padding:5px 8px;" onchange="selectContextTierFromMenu(this.value)" aria-label="Pilih Tier">
-                                            <option value="low">Low</option>
-                                            <option value="medium">Medium</option>
-                                            <option value="high">High</option>
-                                            <option value="extra_high">Extra High</option>
-                                            <option value="ultra_high" selected>Ultra High</option>
-                                        </select>
-                                    </div>
+                                    <div class="ag-mm-header">Model</div>
+                                    <button type="button" class="ag-mm-item ag-mm-flyout-trigger" id="ag-tier-flyout-btn" onmouseenter="openAgTierFlyout(this)" onmouseleave="scheduleCloseAgSubFlyout()" onclick="openAgTierFlyout(this, true)">
+                                        <span class="ag-mm-name"><i class="ph ph-sliders-horizontal"></i> <span>Tier</span></span>
+                                        <span class="ag-mm-right-icons">
+                                            <span class="ag-mm-sub-label" id="ag-mm-tier-current-label">High</span>
+                                            <i class="ph ph-caret-right ag-mm-caret"></i>
+                                        </span>
+                                    </button>
+                                    <div class="ag-mm-sep"></div>
                                     <div id="ag-model-offline-note" class="sh-offline-banner hidden" style="margin:6px 8px;">
                                         <i class="ph ph-wifi-slash"></i>
                                         <span>Koneksi internet terputus — periksa jaringan Anda untuk model online.</span>
@@ -539,6 +538,11 @@
                                         <span class="ag-mm-plan" id="ag-mm-plan-label">FREE</span>
                                         <button type="button" class="btn-secondary btn-xs" onclick="openSettings('model'); closeAgModelMenu()" data-i18n="configure_keys_btn">Configure</button>
                                     </div>
+                                </div>
+                                <!-- Rightward Hover Flyout Submenu (Tier & Model Variants) -->
+                                <div id="ag-model-sub-popover" class="ag-usage-popover ag-sub-flyout hidden" role="menu" onmouseenter="cancelCloseAgSubFlyout()" onmouseleave="scheduleCloseAgSubFlyout()">
+                                    <div class="ag-mm-header" id="ag-sub-flyout-title">Options</div>
+                                    <div id="ag-sub-flyout-items"></div>
                                 </div>
                                 <!-- Antigravity Usage Popover (Opens Rightward of Model Menu) -->
                                 <div id="ag-usage-popover" class="ag-usage-popover hidden">

@@ -8800,6 +8800,7 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
         let finalReply = '';
         let finalData = null;
         let finalAction = null;
+        let liveAttachments = [];
         let nextApproval = false;
 
         const processApproveLine = (line) => {
@@ -8848,7 +8849,11 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
                         showContinueTaskBanner(ev.reason || 'Tugas terhenti. Klik Continue Task untuk melanjutkan.');
                     }
                 } else if (ev.type === 'chat_attachments') {
-                    // Handled via done/reply persistence
+                    if (Array.isArray(ev.attachments) && ev.attachments.length) {
+                        for (const att of ev.attachments) {
+                            if (att && !liveAttachments.some(a => a.id === att.id)) liveAttachments.push(att);
+                        }
+                    }
                 } else if (ev.type === 'thought') {
                     status.textContent = 'Menganalisis langkah berikutnya...';
                 } else if (ev.type === 'token') {
@@ -8859,6 +8864,11 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
                     finalData = ev;
                     if (ev.reply) finalReply = ev.reply;
                     if (ev.agent_action) finalAction = ev.agent_action;
+                    if (Array.isArray(ev.attachments) && ev.attachments.length) {
+                        for (const att of ev.attachments) {
+                            if (att && !liveAttachments.some(a => a.id === att.id)) liveAttachments.push(att);
+                        }
+                    }
                     if (ev.can_continue && typeof showContinueTaskBanner === 'function') {
                         showContinueTaskBanner('Klik Continue Task untuk melanjutkan tugas yang tertunda.');
                     } else if (ev.status === 'completed' && !ev.can_continue && typeof dismissContinueTaskBanner === 'function') {
@@ -8895,10 +8905,10 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
         } else {
             createOrUpdateAgentWorkspaceCard(taskId, null, null, null, 'completed');
         }
-        if (finalReply) {
+        if (finalReply || liveAttachments.length) {
             addMessage(
                 'assistant',
-                finalReply,
+                finalReply || '',
                 null,
                 null,
                 null,
@@ -8906,7 +8916,8 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
                 null,
                 finalAction,
                 finalData ? finalData.assistant_message_id : null,
-                false
+                false,
+                { attachments: liveAttachments }
             );
         }
         updateMemoryCount();
@@ -9680,6 +9691,7 @@ async function continueInterruptedTask() {
         let buf = '';
         let finalReply = '';
         let finalData = null;
+        let contAttachments = [];
 
         const handleContLine = (line) => {
             const trimmed = line.trim();
@@ -9697,6 +9709,12 @@ async function continueInterruptedTask() {
                     updateTypingStatus(ev.step.title);
                 } else if (ev.type === 'approval_required') {
                     createOrUpdateAgentWorkspaceCard(ev.task_id, ev.plan, null, ev.pending_action);
+                } else if (ev.type === 'chat_attachments') {
+                    if (Array.isArray(ev.attachments) && ev.attachments.length) {
+                        for (const att of ev.attachments) {
+                            if (att && !contAttachments.some(a => a.id === att.id)) contAttachments.push(att);
+                        }
+                    }
                 } else if (ev.type === 'task_interrupted' && ev.can_continue) {
                     showContinueTaskBanner(ev.reason || 'Tugas kembali terhenti. Klik Continue Task.');
                 } else if (ev.type === 'token') {
@@ -9706,6 +9724,11 @@ async function continueInterruptedTask() {
                 } else if (ev.type === 'done') {
                     finalData = ev;
                     if (ev.reply) finalReply = ev.reply;
+                    if (Array.isArray(ev.attachments) && ev.attachments.length) {
+                        for (const att of ev.attachments) {
+                            if (att && !contAttachments.some(a => a.id === att.id)) contAttachments.push(att);
+                        }
+                    }
                 }
             } catch (_) {}
         };
@@ -9722,8 +9745,20 @@ async function continueInterruptedTask() {
             for (const l of buf.split('\n')) handleContLine(l);
         }
         showTyping(false);
-        if (finalReply) {
-            addMessage('assistant', finalReply, null, null, null, null, null, null, finalData?.assistant_message_id || null, false);
+        if (finalReply || contAttachments.length) {
+            addMessage(
+                'assistant',
+                finalReply || '',
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                finalData?.assistant_message_id || null,
+                false,
+                { attachments: contAttachments }
+            );
         }
         await loadSessions();
         if (status) status.textContent = t('status_ready');
@@ -9749,6 +9784,165 @@ function getEffectiveModelsList(entState) {
     if (cat && Array.isArray(cat.models) && cat.models.length) return cat.models;
     if (entState && Array.isArray(entState.models) && entState.models.length) return entState.models;
     return SHIRO_DEFAULT_MODELS;
+}
+
+let agSubFlyoutCloseTimer = null;
+let agSubFlyoutAnchorEl = null;
+
+function clearAgSubFlyoutHighlight() {
+    document.querySelectorAll('#ag-model-menu .ag-mm-item.is-flyout-open').forEach(el => el.classList.remove('is-flyout-open'));
+    agSubFlyoutAnchorEl = null;
+}
+
+function cancelCloseAgSubFlyout() {
+    clearTimeout(agSubFlyoutCloseTimer);
+}
+
+function closeAgSubFlyouts() {
+    clearTimeout(agSubFlyoutCloseTimer);
+    const pop = document.getElementById('ag-model-sub-popover');
+    if (pop) pop.classList.add('hidden');
+    clearAgSubFlyoutHighlight();
+}
+
+function scheduleCloseAgSubFlyout() {
+    clearTimeout(agSubFlyoutCloseTimer);
+    agSubFlyoutCloseTimer = setTimeout(() => {
+        closeAgSubFlyouts();
+    }, 160);
+}
+
+function openAgTierFlyout(triggerEl, fromClick = false) {
+    clearTimeout(agSubFlyoutCloseTimer);
+    if (typeof agUsageCloseTimer !== 'undefined') clearTimeout(agUsageCloseTimer);
+    if (typeof agUsagePinnedOpen !== 'undefined') agUsagePinnedOpen = false;
+    if (typeof toggleAgUsagePopover === 'function') toggleAgUsagePopover(false);
+
+    const pop = document.getElementById('ag-model-sub-popover');
+    const titleEl = document.getElementById('ag-sub-flyout-title');
+    const itemsEl = document.getElementById('ag-sub-flyout-items');
+    if (!pop || !itemsEl) return;
+
+    if (fromClick && !pop.classList.contains('hidden') && agSubFlyoutAnchorEl === triggerEl) {
+        closeAgSubFlyouts();
+        return;
+    }
+
+    const entState = shiroEntitlementsState || { models: SHIRO_DEFAULT_MODELS };
+    const tiersList = getEffectiveTierList(entState);
+    const curTier = shiroProvidersState?.active_tier || activeLyraTier || 'ultra_high';
+    if (titleEl) titleEl.textContent = 'Reasoning Tier';
+    itemsEl.innerHTML = tiersList.map(tItem => {
+        const isSel = tItem.id === curTier;
+        return `<button type="button" class="ag-mm-item ${isSel ? 'is-selected' : ''}" data-tier-id="${escapeHtml(tItem.id)}" onclick="selectContextTierFromMenu('${escapeHtml(tItem.id)}'); closeAgSubFlyouts();">
+            <span class="ag-mm-name">${escapeHtml(tItem.label || tItem.id)}</span>
+            <i class="ph ph-check ag-mm-check"></i>
+        </button>`;
+    }).join('');
+
+    clearAgSubFlyoutHighlight();
+    if (triggerEl) {
+        triggerEl.classList.add('is-flyout-open');
+        agSubFlyoutAnchorEl = triggerEl;
+    }
+    pop.classList.remove('hidden');
+    if (typeof positionAgSubPopover === 'function') positionAgSubPopover(pop, triggerEl);
+}
+
+function openAgModelVariantFlyout(modelId, triggerEl, fromClick = false) {
+    clearTimeout(agSubFlyoutCloseTimer);
+    if (typeof agUsageCloseTimer !== 'undefined') clearTimeout(agUsageCloseTimer);
+    if (typeof agUsagePinnedOpen !== 'undefined') agUsagePinnedOpen = false;
+    if (typeof toggleAgUsagePopover === 'function') toggleAgUsagePopover(false);
+
+    const pop = document.getElementById('ag-model-sub-popover');
+    const titleEl = document.getElementById('ag-sub-flyout-title');
+    const itemsEl = document.getElementById('ag-sub-flyout-items');
+    if (!pop || !itemsEl) return;
+
+    const entState = shiroEntitlementsState || { models: SHIRO_DEFAULT_MODELS };
+    const modelsList = getEffectiveModelsList(entState);
+    const m = modelsList.find(x => x.id === modelId);
+    const mVars = Array.isArray(m?.variants) ? m.variants : [];
+    if (!m || mVars.length <= 1) {
+        closeAgSubFlyouts();
+        return;
+    }
+
+    if (fromClick && !pop.classList.contains('hidden') && agSubFlyoutAnchorEl === triggerEl) {
+        closeAgSubFlyouts();
+        return;
+    }
+
+    const providers = shiroProvidersState || {};
+    const isCurrentModel = providers.active_model_id === m.id;
+    const curVariant = (providers.model_variants && providers.model_variants[m.id]) || mVars[0]?.id || '';
+    if (titleEl) titleEl.textContent = m.label || modelId;
+    itemsEl.innerHTML = mVars.map(v => {
+        const isSel = isCurrentModel && v.id === curVariant;
+        return `<button type="button" class="ag-mm-item ${isSel ? 'is-selected' : ''}" data-variant-id="${escapeHtml(v.id)}" onclick="selectComposerModelVariant('${escapeHtml(m.id)}', '${escapeHtml(v.id)}')">
+            <span class="ag-mm-name">${escapeHtml(v.label || v.id)}</span>
+            <i class="ph ph-check ag-mm-check"></i>
+        </button>`;
+    }).join('');
+
+    clearAgSubFlyoutHighlight();
+    if (triggerEl) {
+        triggerEl.classList.add('is-flyout-open');
+        agSubFlyoutAnchorEl = triggerEl;
+    }
+    pop.classList.remove('hidden');
+    if (typeof positionAgSubPopover === 'function') positionAgSubPopover(pop, triggerEl);
+}
+
+async function selectComposerModelVariant(modelId, variantId) {
+    closeAgSubFlyouts();
+    closeAgModelMenu();
+    if (window.__shiroIsBanned) {
+        openTosBanModal();
+        return;
+    }
+    const modelsList = getEffectiveModelsList(shiroEntitlementsState);
+    const m = modelsList.find(x => x.id === modelId);
+    if (!m) {
+        showToast('Model tidak dikenal.');
+        return;
+    }
+    const acc = computeModelUiAccess(m, shiroProvidersState, shiroEntitlementsState);
+    if (acc.disabled) {
+        showToast(acc.reason || `Model ${m.label} sedang dinonaktifkan sementara oleh server.`);
+        return;
+    }
+    if (!acc.available) {
+        openModelLockModal(m, acc.reason);
+        return;
+    }
+    if (shiroProvidersState) {
+        shiroProvidersState.active_model_id = m.id;
+        if (!shiroProvidersState.model_variants) shiroProvidersState.model_variants = {};
+        shiroProvidersState.model_variants[m.id] = variantId;
+        renderCommercialModelUI();
+    }
+    try {
+        const res = await fetch('/api/models/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                active_model_id: m.id,
+                model_variants: { [m.id]: variantId },
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && shiroProvidersState) {
+            if (data.active_model_id) shiroProvidersState.active_model_id = data.active_model_id;
+            if (data.model_variants) shiroProvidersState.model_variants = data.model_variants;
+            renderCommercialModelUI();
+        }
+        const varObj = (m.variants || []).find(v => v.id === variantId);
+        showToast(`Model dipilih: ${varObj?.label || m.label}`);
+    } catch (e) {
+        showToast('Gagal mengganti model: ' + e.message);
+    }
 }
 
 function renderCommercialModelUI() {
@@ -9875,18 +10069,23 @@ function renderCommercialModelUI() {
                     ? '<i class="ph ph-power" style="color:#94a3b8;"></i>'
                     : (!acc.available ? '<i class="ph ph-lock-simple" style="color:#fbbf24;"></i>' : ''));
             const mVars = Array.isArray(m.variants) ? m.variants : [];
-            const selVar = (providers.model_variants && providers.model_variants[m.id]) || mVars[0]?.id || '';
-            const variantSelectHtml = (selected && mVars.length > 1)
-                ? `<div style="padding:2px 10px 6px 26px;" onclick="event.stopPropagation()">
-                    <select class="form-select" style="width:100%;font-size:11.5px;padding:3px 6px;" onchange="onComposerVariantChange('${escapeHtml(m.id)}', this.value)" aria-label="Pilih Varian ${escapeHtml(m.label)}">
-                        ${mVars.map(v => `<option value="${escapeHtml(v.id)}" ${v.id === selVar ? 'selected' : ''}>${escapeHtml(v.label || v.id)}</option>`).join('')}
-                    </select>
-                </div>`
-                : '';
-            return `<button type="button" class="ag-mm-item ${selected ? 'is-selected' : ''} ${!acc.available ? 'is-locked-model' : ''}" data-model-id="${escapeHtml(m.id)}" data-testid="model-item-${escapeHtml(m.id)}" onclick="selectComposerModel('${escapeHtml(m.id)}')">
+            const hasSubFlyout = mVars.length > 1;
+            const selVarId = (providers.model_variants && providers.model_variants[m.id]) || mVars[0]?.id || '';
+            const selVarObj = mVars.find(v => v.id === selVarId);
+            const hoverAttrs = hasSubFlyout
+                ? `onmouseenter="openAgModelVariantFlyout('${escapeHtml(m.id)}', this)" onmouseleave="scheduleCloseAgSubFlyout()"`
+                : `onmouseenter="closeAgSubFlyouts(); toggleAgUsagePopover(false);"`;
+            const rightIconsHtml = hasSubFlyout
+                ? `<span class="ag-mm-right-icons">
+                    ${selected && selVarObj ? `<span class="ag-mm-sub-label">${escapeHtml(selVarObj.label)}</span>` : ''}
+                    <i class="ph ph-check ag-mm-check"></i>
+                    <i class="ph ph-caret-right ag-mm-caret"></i>
+                </span>`
+                : `<i class="ph ph-check ag-mm-check"></i>`;
+            return `<button type="button" class="ag-mm-item ${selected ? 'is-selected' : ''} ${!acc.available ? 'is-locked-model' : ''}" data-model-id="${escapeHtml(m.id)}" data-testid="model-item-${escapeHtml(m.id)}" ${hoverAttrs} onclick="selectComposerModel('${escapeHtml(m.id)}', this)">
                 <span class="ag-mm-name">${lockIcon} ${escapeHtml(m.label)}</span>
-                <i class="ph ph-check ag-mm-check"></i>
-            </button>${variantSelectHtml}`;
+                ${rightIconsHtml}
+            </button>`;
         }).join('');
     }
 
@@ -9916,9 +10115,15 @@ function renderCommercialModelUI() {
     const pickerLabel = document.getElementById('ag-model-picker-label');
     const tierLabelObj = tiers.find(t => t.id === activeTier);
     const tierShort = tierLabelObj ? (tierLabelObj.label || activeTier) : activeTier;
+    const mmTierLbl = document.getElementById('ag-mm-tier-current-label');
+    if (mmTierLbl) mmTierLbl.textContent = tierShort;
+    const activeVarObj = activeModelObj && Array.isArray(activeModelObj.variants) && activeModelObj.variants.length > 1
+        ? activeModelObj.variants.find(v => v.id === curVariant)
+        : null;
+    const activeDisplayName = activeVarObj ? activeVarObj.label : (activeModelObj ? activeModelObj.label : '');
     const displayTxt = isBanned
         ? 'Terkunci'
-        : (activeModelObj ? `${activeModelObj.label} · ${tierShort}` : 'Pilih Model');
+        : (activeDisplayName ? `${activeDisplayName} · ${tierShort}` : 'Pilih Model');
     if (pickerLabel) pickerLabel.textContent = displayTxt;
 
     const mmPlan = document.getElementById('ag-mm-plan-label');
@@ -10602,6 +10807,7 @@ function toggleAgModelMenu(forceOpen) {
         agUsagePinnedOpen = false;
         toggleAgUsagePopover(false);
         toggleAgLyraSubmenu(false);
+        if (typeof window.closeAgSubFlyouts === 'function') window.closeAgSubFlyouts();
     } else {
         closeComposerPlusMenu();
         renderCommercialModelUI();
@@ -10625,6 +10831,7 @@ function toggleAgUsagePopover(forceOpen, fromClick = false) {
     }
     if (shouldOpen) {
         clearTimeout(agLyraCloseTimer);
+        if (typeof window.closeAgSubFlyouts === 'function') window.closeAgSubFlyouts();
         const sub = document.getElementById('ag-lyra-tier-submenu');
         if (sub) sub.classList.add('hidden');
     }
@@ -10735,6 +10942,9 @@ async function selectComposerModel(modelId) {
             renderCommercialModelUI();
             if (!Array.isArray(m.variants) || m.variants.length <= 1) {
                 closeAgModelMenu();
+            } else {
+                const freshBtn = document.querySelector(`#ag-model-menu-items [data-model-id="${CSS.escape(m.id)}"]`);
+                if (freshBtn) openAgModelVariantFlyout(m.id, freshBtn, false);
             }
             showToast(`Model dipilih: ${m.label}`);
         }
@@ -13759,16 +13969,34 @@ function initStartupAndWaveHero() {
     if (!ctx) return;
 
     let targetX = 0.5, targetY = 0.5, curX = 0.5, curY = 0.5, phase = 0;
+    let lastW = 0, lastH = 0, lastDpr = 0;
 
     function resize() {
         const rect = hero.getBoundingClientRect();
+        const w = Math.max(1, Math.round(rect.width || hero.clientWidth || 0));
+        const h = Math.max(1, Math.round(rect.height || hero.clientHeight || 0));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-        canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+        if (w <= 1 || h <= 1) return { w: lastW || 800, h: lastH || 420 };
+        const pixelW = Math.round(w * dpr);
+        const pixelH = Math.round(h * dpr);
+        if (canvas.width !== pixelW || canvas.height !== pixelH || lastDpr !== dpr) {
+            canvas.width = pixelW;
+            canvas.height = pixelH;
+        }
+        lastW = w;
+        lastH = h;
+        lastDpr = dpr;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { w, h };
     }
     resize();
     window.addEventListener('resize', resize);
+    if (typeof ResizeObserver !== 'undefined') {
+        const waveResizeObs = new ResizeObserver(() => {
+            resize();
+        });
+        waveResizeObs.observe(hero);
+    }
 
     hero.addEventListener('mousemove', (ev) => {
         const r = hero.getBoundingClientRect();
@@ -13783,8 +14011,13 @@ function initStartupAndWaveHero() {
             waveRafId = 0;
             return;
         }
-        const w = hero.clientWidth || 800;
-        const h = hero.clientHeight || 420;
+        const curClientW = Math.round(hero.clientWidth || 0);
+        const curClientH = Math.round(hero.clientHeight || 0);
+        if (curClientW > 1 && curClientH > 1 && (curClientW !== lastW || curClientH !== lastH)) {
+            resize();
+        }
+        const w = lastW || curClientW || 800;
+        const h = lastH || curClientH || 420;
         curX += (targetX - curX) * 0.06;
         curY += (targetY - curY) * 0.06;
         phase += 0.015;
@@ -13796,12 +14029,14 @@ function initStartupAndWaveHero() {
             { color: isLight ? 'rgba(69, 180, 255, 0.14)' : 'rgba(95, 196, 255, 0.15)', amp: 22, freq: 0.0058, speed: 1.35, offset: 0.54 },
             { color: isLight ? 'rgba(183, 155, 255, 0.12)' : 'rgba(143, 128, 255, 0.14)', amp: 34, freq: 0.0036, speed: 0.78, offset: 0.60 },
         ];
+        const steps = Math.max(24, Math.min(96, Math.round(w / 14)));
 
         for (const rb of ribbons) {
             ctx.beginPath();
             const baseY = h * rb.offset + (curY - 0.5) * 32;
             ctx.moveTo(0, h);
-            for (let x = 0; x <= w; x += 18) {
+            for (let i = 0; i <= steps; i++) {
+                const x = (i / steps) * w;
                 const distMouse = Math.abs(x / w - curX);
                 const mouseLift = Math.max(0, 1 - distMouse * 2.2) * (curY - 0.5) * 58;
                 const y = baseY + Math.sin(x * rb.freq + phase * rb.speed) * rb.amp + Math.cos(x * 0.0022 - phase) * 14 + mouseLift;
@@ -14226,13 +14461,42 @@ function closeShiroLightbox() {
     if (modal) modal.classList.add('hidden');
 }
 
+async function downloadAttachmentLocal(attId, filename = 'download', fallbackPath = '') {
+    try {
+        const res = await fetch(`/api/attachments/${encodeURIComponent(attId)}?download=1`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename || 'file';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+            try { a.remove(); } catch (_) {}
+        }, 1200);
+        if (typeof showToast === 'function') showToast(`Mengunduh ${filename}...`);
+        return;
+    } catch (_) {
+        if (window.shiroDesktop && typeof window.shiroDesktop.saveFileAs === 'function') {
+            const res = await window.shiroDesktop.saveFileAs({ attachment_id: attId, path: fallbackPath });
+            if (res?.ok) showToast('Saved to ' + res.path);
+            else if (!res?.cancelled) showToast(res?.error || 'Gagal mengunduh file.');
+        } else {
+            showToast('Gagal mengunduh file ke lokal.');
+        }
+    }
+}
+
 async function saveAttachmentAs(attId, fallbackPath = '') {
     if (window.shiroDesktop && typeof window.shiroDesktop.saveFileAs === 'function') {
         const res = await window.shiroDesktop.saveFileAs({ attachment_id: attId, path: fallbackPath });
         if (res?.ok) showToast('Saved to ' + res.path);
         else if (!res?.cancelled) showToast(res?.error || 'Could not save file');
     } else {
-        window.open(`/api/attachments/${encodeURIComponent(attId)}?download=1`, '_blank');
+        await downloadAttachmentLocal(attId, 'attachment', fallbackPath);
     }
 }
 
@@ -14311,7 +14575,7 @@ function renderAgentAttachmentsHTML(attachments) {
 
         const actionsHtml = isPurged ? '' : `
             <div class="shiro-att-actions">
-                <a class="shiro-att-btn" href="${escapeHtml(dlUrl)}" download="${escapeHtml(att.name)}"><i class="ph ph-download-simple"></i> ${currentLang === 'id' ? 'Unduh' : 'Download'}</a>
+                <button type="button" class="shiro-att-btn" onclick="downloadAttachmentLocal('${escapeHtml(att.id)}', '${escapeHtml(att.name)}', '${escapeHtml(folderPath)}')"><i class="ph ph-download-simple"></i> ${currentLang === 'id' ? 'Unduh' : 'Download'}</button>
                 <button type="button" class="shiro-att-btn" onclick="saveAttachmentAs('${escapeHtml(att.id)}', '${escapeHtml(folderPath)}')"><i class="ph ph-floppy-disk"></i> ${currentLang === 'id' ? 'Simpan' : 'Save As'}</button>
                 ${att.kind === 'image' ? `<button type="button" class="shiro-att-btn" onclick="copyAttachmentImage('${escapeHtml(att.id)}')"><i class="ph ph-copy"></i> ${currentLang === 'id' ? 'Salin Gambar' : 'Copy Image'}</button>` : ''}
                 ${folderPath ? `<button type="button" class="shiro-att-btn" onclick="openAttachmentFolder('${escapeHtml(folderPath)}')"><i class="ph ph-folder-open"></i> ${currentLang === 'id' ? 'Buka Folder' : 'Open Folder'}</button>` : ''}
