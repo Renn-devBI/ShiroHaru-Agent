@@ -3498,7 +3498,27 @@ function createAgentBackend({
         if (!err) return false;
         const code = String(err.code || '').toUpperCase();
         const status = Number(err.status || 0);
-        if (err.name === 'AbortError' || code === 'MODEL_LOCKED' || code === 'ACCOUNT_BANNED' || code === 'AUTH_REQUIRED' || code === 'QUOTA_EXCEEDED' || code === 'PERSONAL_KEY_INVALID') {
+        const action = String(err.action || '').toLowerCase();
+        if (
+            err.name === 'AbortError'
+            || action === 'none'
+            || action === 'banned'
+            || action === 'relogin'
+            || action === 'subscribe'
+            || action === 'personal_key'
+            || [
+                'MODEL_LOCKED',
+                'ACCOUNT_BANNED',
+                'AUTH_REQUIRED',
+                'QUOTA_EXCEEDED',
+                'PERSONAL_KEY_INVALID',
+                'UPSTREAM_AUTH_ERROR',
+                'MODEL_DISABLED',
+                'MODEL_UNKNOWN',
+                'INVALID_REQUEST',
+            ].includes(code)
+            || /authentication failed|tidak valid atau telah dicabut|api key has been revoked/i.test(String(err.message || ''))
+        ) {
             return false;
         }
         if ([400, 401, 403, 404, 422].includes(status)) return false;

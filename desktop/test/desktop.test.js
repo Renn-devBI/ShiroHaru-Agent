@@ -1116,6 +1116,87 @@ async function runDesktopTests() {
         }
     });
 
+    await test('Desktop /api/chat fails immediately without retry on non-retryable UPSTREAM_AUTH_ERROR', async () => {
+        const gwRoot = 'C:/Users/shiro/Downloads/ShiroBotDcv4/ShiroHaru';
+        const { loadConfig } = require(path.join(gwRoot, 'src/config'));
+        const { createDataLayer } = require(path.join(gwRoot, 'src/firestore'));
+        const { createGatewayApp } = require(path.join(gwRoot, 'src/app'));
+        const { GatewayError } = require(path.join(gwRoot, 'src/errors'));
+
+        const gwCfg = loadConfig({
+            rootDir: gwRoot,
+            skipDotenv: true,
+            env: {
+                SHIROHARU_TEST_MEMORY_DB: '1',
+                JWT_SECRET: 'auth-no-retry-test-jwt-secret-must-be-32-chars',
+                OWNER_EMAILS: 'owner@shiroharu.test',
+                MIN_APP_VERSION: '1.7.0',
+            },
+        });
+        const dl = createDataLayer(gwCfg);
+        let adapterCalls = 0;
+        const mockAdapters = {
+            async *streamModel({ modelEntry, requestId }) {
+                adapterCalls++;
+                throw new GatewayError({
+                    code: 'UPSTREAM_AUTH_ERROR',
+                    status: 502,
+                    message: 'Kunci layanan AI pada server tidak valid atau telah dicabut. Admin perlu memperbarui kunci layanan di server.',
+                    model: modelEntry.id,
+                    action: 'none',
+                    requestId,
+                });
+            },
+        };
+        const gw = createGatewayApp({ config: gwCfg, dataLayer: dl, adapters: mockAdapters, logger: { info() {}, error() {} }, heartbeatMs: 60000 });
+        const gwSrv = http.createServer(gw.app);
+        await new Promise(r => gwSrv.listen(0, '127.0.0.1', r));
+        const gwUrl = mkUrl('http', `127.0.0.1:${gwSrv.address().port}`);
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-authfail-'));
+        const wsDir = path.join(tmpDir, 'ws');
+        fs.mkdirSync(wsDir, { recursive: true });
+        const backend = createAgentBackend({
+            templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+            staticDir: path.resolve(__dirname, '..', '..', 'static'),
+            profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+            userDataDir: tmpDir,
+            safeStorage: createMockSafeStorage(),
+            gatewayUrl: gwUrl,
+            appVersion: '1.7.5',
+        });
+        const { server: beSrv, port: bePort } = await backend.start(0);
+        try {
+            const start = await backend.authManager.startLogin({ customGatewayUrl: gwUrl });
+            await fetch(start.auth_url);
+            const comp = await (await fetch(`${gwUrl}/auth/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ id_token: 'test-id:u_owner_af:owner@shiroharu.test:true:Owner', state: start.state }),
+            })).json();
+            await backend.authManager.handleCallbackUrl(comp.redirect_url);
+            backend.store.addOrActivateProject(wsDir, 'authfail-ws');
+            backend.store.saveProviders({ active_model_id: 'sandbase', active_tier: 'high' });
+
+            const chatRes = await fetch(`http://127.0.0.1:${bePort}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: 'sess-authfail-1', message: 'halo', model_id: 'sandbase', tier: 'high' }),
+            });
+            assert.strictEqual(chatRes.status, 200);
+            const sseText = await chatRes.text();
+            assert.strictEqual(adapterCalls, 1, 'Non-retryable UPSTREAM_AUTH_ERROR must NOT retry');
+            assert.ok(!sseText.includes('Menyambung ulang layanan'), 'Must not emit fake retry trace steps on auth failure');
+            assert.ok(sseText.includes('UPSTREAM_AUTH_ERROR') || sseText.includes('tidak valid atau telah dicabut'));
+        } finally {
+            await new Promise(r => beSrv.close(r));
+            backend.entitlementStore.stopPolling();
+            backend.gatewayDiscovery.stopPolling();
+            await gw.gracefulShutdown(gwSrv, 1000);
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
     console.log(`\nALL ${passed} DESKTOP & E2E TESTS PASSED.`);
 }
 

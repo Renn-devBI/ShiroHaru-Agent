@@ -234,7 +234,7 @@ function createGatewayClient({ authManager, entitlementStore = null, fetchImpl =
                     retriedToken = true;
                     continue;
                 }
-                if (!receivedAnyContent && (res.status >= 500 || res.status === 429) && transientRetries < 2) {
+                if (!receivedAnyContent && (res.status >= 500 || res.status === 429) && mapped.code !== 'UPSTREAM_AUTH_ERROR' && mapped.action !== 'none' && transientRetries < 2) {
                     if (res.status >= 502 && !retriedDiscovery && typeof authManager?.reportGatewayFailure === 'function') {
                         retriedDiscovery = true;
                         const nextGw = await authManager.reportGatewayFailure();
@@ -269,7 +269,10 @@ function createGatewayClient({ authManager, entitlementStore = null, fetchImpl =
                 }
                 if (ev.event === 'done') sawDone = true;
                 if (ev.event === 'error') {
-                    const mapped = LLMError.fromGatewayEnvelope(ev.data, ev.data?.code === 'ACCOUNT_BANNED' ? 403 : 502);
+                    const evCode = String(ev.data?.code || '').toUpperCase();
+                    const errStatus = Number(ev.data?.status)
+                        || (evCode === 'ACCOUNT_BANNED' ? 403 : (ev.data?.action === 'none' && evCode !== 'UPSTREAM_AUTH_ERROR' ? 400 : 502));
+                    const mapped = LLMError.fromGatewayEnvelope(ev.data, errStatus);
                     if (mapped.code === 'ACCOUNT_BANNED' && entitlementStore?.markBanned) {
                         entitlementStore.markBanned(mapped.banReason || mapped.message);
                     } else if ((mapped.code === 'MODEL_LOCKED' || mapped.code === 'ENTITLEMENT_EXPIRED') && entitlementStore?.sync) {
