@@ -1,6 +1,6 @@
 {
   "name": "shiroharu-agent",
-  "version": "1.7.1",
+  "version": "1.7.5",
   "description": "ShiroHaru Autonomous AI Agent Desktop Application",
   "main": "main.js",
   "author": "Tim Renn ShiroHaru",

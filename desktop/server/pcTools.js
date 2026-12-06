@@ -888,6 +888,7 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             const nextTxt = oldTxt.replace(findStr, String(args.replacement ?? ''));
             const diffStats = computeLineDiffStats(oldTxt, nextTxt);
             fs.writeFileSync(target, nextTxt, 'utf8');
+            walkCache.clear();
             const relPath = path.relative(path.resolve(workspaceRoot || os.homedir()), target).replace(/\\/g, '/');
             return {
                 ok: true,

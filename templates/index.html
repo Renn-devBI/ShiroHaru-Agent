@@ -35,7 +35,6 @@
         .sh-ban-banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 14px; border-radius:10px; background:rgba(239,68,68,0.16); border:1px solid rgba(239,68,68,0.5); color:#fecaca; font-size:12.5px; margin:0 0 10px; }
         .sh-route-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:6px; font-size:10.5px; font-weight:600; margin-left:6px; }
         .sh-route-badge.is-server { background:rgba(59,130,246,0.2); color:#93c5fd; }
-        .sh-route-badge.is-byok { background:rgba(34,197,94,0.18); color:#86efac; }
         .sh-route-badge.is-locked { background:rgba(245,158,11,0.18); color:#fcd34d; }
         .sh-route-badge.is-ban-lock { background:rgba(239,68,68,0.24); color:#fca5a5; border:1px solid rgba(239,68,68,0.45); }
         .ag-mm-item.is-locked-model { opacity:0.82; }
@@ -252,8 +251,6 @@
                         <span class="status-dot" title="Terhubung" data-i18n-title="connected" role="img" aria-label="Terhubung"></span>
                         <div class="brand-text">
                             <span class="brand-title">ShiroHaru</span>
-                            <span class="brand-sep" aria-hidden="true"></span>
-                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Pilih Model &amp; API Key" data-i18n-title="active_model_tooltip">Pilih Model</button>
                             <button type="button" class="project-nav-pill" id="active-project-pill" onclick="toggleComposerProjectMenu(event, this)" title="Pilih Project / No Project">
                                 <i class="ph ph-desktop" id="active-project-icon"></i>
                                 <span id="active-project-name">No Project</span>
@@ -441,6 +438,16 @@
                     <i class="ph ph-wifi-slash"></i>
                     <span>Koneksi internet Anda terputus — periksa jaringan perangkat Anda untuk menggunakan model online.</span>
                 </div>
+                <div id="sh-continue-task-banner" class="sh-offline-banner hidden" style="justify-content:space-between;border-color:rgba(148,163,184,0.28);background:rgba(30,41,59,0.72);" data-testid="continue-task-banner">
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                        <i class="ph ph-arrow-clockwise"></i>
+                        <span id="sh-continue-task-msg">Tugas sebelumnya terhenti dan dapat dilanjutkan.</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        <button type="button" id="sh-continue-task-btn" class="btn-primary btn-xs" onclick="continueInterruptedTask()">Continue Task</button>
+                        <button type="button" class="btn-icon-xs" onclick="dismissContinueTaskBanner()" aria-label="Tutup"><i class="ph ph-x"></i></button>
+                    </div>
+                </div>
                 <div class="input-card" id="composer-input-card">
                     <div class="composer-env-bar" id="composer-env-bar">
                         <button type="button" class="composer-env-pill" id="composer-env-pill" onclick="toggleComposerEnvMenu(event, this)" title="Switch Environment: This Computer or SSH VPS">
@@ -508,7 +515,16 @@
                                     <i class="ph ph-caret-down"></i>
                                 </button>
                                 <div id="ag-model-menu" class="ag-model-menu hidden" role="menu" data-testid="model-dropdown">
-                                    <div class="ag-mm-header">Model</div>
+                                    <div class="ag-mm-header">Tier &amp; Model</div>
+                                    <div class="ag-mm-tier-wrap" style="padding:4px 8px 6px;border-bottom:1px solid var(--border-subtle);">
+                                        <select id="ag-tier-select" class="form-select" style="width:100%;font-size:12px;padding:5px 8px;" onchange="selectContextTierFromMenu(this.value)" aria-label="Pilih Tier">
+                                            <option value="low">Low</option>
+                                            <option value="medium">Medium</option>
+                                            <option value="high">High</option>
+                                            <option value="extra_high">Extra High</option>
+                                            <option value="ultra_high" selected>Ultra High</option>
+                                        </select>
+                                    </div>
                                     <div id="ag-model-offline-note" class="sh-offline-banner hidden" style="margin:6px 8px;">
                                         <i class="ph ph-wifi-slash"></i>
                                         <span>Koneksi internet terputus — periksa jaringan Anda untuk model online.</span>
@@ -521,7 +537,7 @@
                                     </button>
                                     <div class="ag-mm-footer">
                                         <span class="ag-mm-plan" id="ag-mm-plan-label">FREE</span>
-                                        <button type="button" class="btn-secondary btn-xs" onclick="openSettings('model'); closeAgModelMenu()" data-i18n="configure_keys_btn">API Keys</button>
+                                        <button type="button" class="btn-secondary btn-xs" onclick="openSettings('model'); closeAgModelMenu()" data-i18n="configure_keys_btn">Configure</button>
                                     </div>
                                 </div>
                                 <!-- Antigravity Usage Popover (Opens Rightward of Model Menu) -->
@@ -1212,11 +1228,11 @@
                         <div class="hidden" id="roleplay-mode-banner"><i id="roleplay-mode-icon" class="ph ph-sparkle"></i><span id="roleplay-mode-status-text"></span></div>
                     </div>
 
-                    <!-- 3. MODELS & API KEYS (Plan & Model Access -> BYOK Keys -> Connectors) -->
+                    <!-- 3. MODELS & API KEYS (Plan & Tiers -> Free Personal Key -> Local GGUF -> Connectors) -->
                     <div id="model-tab" class="tab-content">
-                        <!-- 3.1 Plan & Model Access -->
-                        <div class="ag-section-block" data-search-terms="plan subscription model access owner paid free sync shiroharu gemini sandbase">
-                            <div class="ag-section-title">Plan &amp; Model Access</div>
+                        <!-- 3.1 Plan & Model Tiers -->
+                        <div class="ag-section-block" data-search-terms="plan subscription tier model access owner paid free sync shiroharu gemini sandbase">
+                            <div class="ag-section-title">Plan &amp; Model Configuration</div>
                             <div class="ag-provider-card">
                                 <div class="sh-plan-header">
                                     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -1242,15 +1258,37 @@
 
                                 <div class="ag-list-row" style="padding:8px 0 10px;border-bottom:1px solid var(--border-subtle);">
                                     <div class="ag-row-info">
-                                        <div class="ag-row-title">Active Model</div>
-                                        <div class="ag-row-desc">Model yang dipilih digunakan untuk chat &amp; agent tanpa silent fallback ke provider lain.</div>
+                                        <div class="ag-row-title">Reasoning Tier</div>
+                                        <div class="ag-row-desc">Pilih tingkat konteks dan penalaran (berlaku pada pesan berikutnya).</div>
+                                    </div>
+                                    <select id="settings-tier-select" class="form-select ag-compact-select" onchange="onSettingsTierChange(this.value)">
+                                        <option value="low">Low</option>
+                                        <option value="medium">Medium</option>
+                                        <option value="high">High</option>
+                                        <option value="extra_high">Extra High</option>
+                                        <option value="ultra_high" selected>Ultra High</option>
+                                    </select>
+                                </div>
+
+                                <div class="ag-list-row" style="padding:8px 0 10px;border-bottom:1px solid var(--border-subtle);">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Model</div>
+                                        <div class="ag-row-desc">Pilih model yang sesuai dengan tier aktif. Dapat diganti kapan saja di tengah chat.</div>
                                     </div>
                                     <select id="active-model-select" class="form-select ag-compact-select" onchange="onSettingsActiveModelChange(this.value)">
                                         <option value="">-- Pilih Model --</option>
                                     </select>
                                 </div>
 
-                                <div id="sh-model-access-list" class="sh-model-access-list" data-testid="model-access-list"></div>
+                                <div class="ag-list-row" id="settings-variant-row" style="padding:8px 0 10px;border-bottom:1px solid var(--border-subtle);">
+                                    <div class="ag-row-info">
+                                        <div class="ag-row-title">Model Variant</div>
+                                        <div class="ag-row-desc">Daftar varian model diperbarui langsung dari server.</div>
+                                    </div>
+                                    <select id="settings-variant-select" class="form-select ag-compact-select" onchange="onSettingsVariantChange(this.value)">
+                                        <option value="">Default</option>
+                                    </select>
+                                </div>
 
                                 <div id="sh-subscribe-info-box" class="sh-subscribe-box" data-testid="subscribe-info">
                                     Hubungi admin ShiroHaru melalui Discord untuk aktivasi atau perpanjangan paket Paid.
@@ -1258,23 +1296,25 @@
                             </div>
                         </div>
 
-                        <!-- 3.2 Your own API keys (Optional BYOK) -->
-                        <div class="ag-section-block" data-search-terms="byok own api keys google ai studio gemini sandbase route preference">
-                            <div class="ag-section-title">Your own API keys (optional)</div>
-                            <div class="ag-row-desc" style="margin:-4px 0 10px;">
-                                Kunci API pribadi disimpan terenkripsi lokal (DPAPI), tidak pernah dikirim ke server ShiroHaru, dan <strong>tidak membuka akses model ShiroHaru</strong>.
+                        <!-- 3.2 Personal Key (Free Plan Only) -->
+                        <div id="personal-key-section" class="ag-section-block hidden" data-search-terms="personal key own api keys google ai studio gemini sandbase">
+                            <div class="ag-section-title">Personal Key</div>
+                            <div id="personal-key-subtitle" class="ag-row-desc" style="margin:-4px 0 10px;">
+                                Use your own Google AI Studio or Sandbase key (Free plan).
                             </div>
 
-                            <!-- Google AI Studio (BYOK) -->
+                            <!-- Google AI Studio (Personal Key) -->
                             <div class="ag-provider-card" style="margin-bottom:12px;">
                                 <div class="ag-provider-head">
                                     <div>
-                                        <div class="ag-provider-title">Google AI Studio (Gemini BYOK)</div>
-                                        <div class="ag-provider-sub">Gunakan API key Google AI Studio pribadi Anda untuk Gemini High / Gemini Flash</div>
+                                        <div class="ag-provider-title">Google AI Studio (Personal Key)</div>
+                                        <div class="ag-provider-sub">Key tervalidasi dan disimpan terenkripsi lokal pada perangkat Anda</div>
                                     </div>
                                     <div class="ag-btn-row">
                                         <button type="button" class="btn-secondary btn-sm" onclick="fetchGeminiModels()">Fetch Models</button>
                                         <button type="button" class="btn-secondary btn-sm" onclick="testProvider('google_studio', this)">Test</button>
+                                        <button type="button" class="btn-primary btn-sm" onclick="savePersonalKey('google_studio', this)">Save Key</button>
+                                        <button type="button" id="remove-google-personal-key-btn" class="btn-secondary btn-sm hidden" onclick="removePersonalKey('google_studio', this)">Remove</button>
                                     </div>
                                 </div>
                                 <div class="ag-two-col">
@@ -1283,38 +1323,42 @@
                                         <input type="password" id="prov-google-key" placeholder="AIza..." autocomplete="off">
                                     </div>
                                     <div class="form-field">
-                                        <label for="route-pref-gemini">Route Preference (Gemini)</label>
-                                        <select id="route-pref-gemini" class="form-select" onchange="saveProviderSettings()">
-                                            <option value="auto">Auto (Server jika aktif, lalu My key)</option>
-                                            <option value="server">Server (Langganan ShiroHaru saja)</option>
-                                            <option value="byok">My key (BYOK pribadi saja)</option>
+                                        <label for="prov-google-model">Gemini Version Preset</label>
+                                        <select id="prov-google-model" class="form-select">
+                                            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                                            <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                                            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                                            <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
+                                            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+                                            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                                            <option value="gemini-2.0-flash-lite">gemini-2.0-flash-lite</option>
+                                            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
                                         </select>
                                     </div>
                                 </div>
                                 <div class="ag-two-col">
                                     <div class="form-field">
-                                        <label for="prov-google-model">Gemini Version Preset</label>
-                                        <select id="prov-google-model" class="form-select">
-                                            <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
-                                            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                                            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                                        </select>
-                                    </div>
-                                    <div class="form-field">
-                                        <label for="prov-google-custom-model">Custom Gemini Model ID (Optional)</label>
+                                        <label for="prov-google-custom-model">Custom Model ID (Optional)</label>
                                         <input type="text" id="prov-google-custom-model" placeholder="e.g. gemini-2.5-pro">
+                                    </div>
+                                    <div class="form-field" style="display:flex;align-items:flex-end;">
+                                        <div id="personal-key-google-status" class="ag-row-desc" style="padding-bottom:6px;"></div>
                                     </div>
                                 </div>
                             </div>
 
-                            <!-- Sandbase AI (BYOK) -->
+                            <!-- Sandbase AI (Personal Key) -->
                             <div class="ag-provider-card">
                                 <div class="ag-provider-head">
                                     <div>
-                                        <div class="ag-provider-title">Sandbase AI (BYOK)</div>
-                                        <div class="ag-provider-sub">Gunakan API key Sandbase pribadi Anda untuk rute langsung</div>
+                                        <div class="ag-provider-title">Sandbase AI (Personal Key)</div>
+                                        <div class="ag-provider-sub">Key tervalidasi dan disimpan terenkripsi lokal pada perangkat Anda</div>
                                     </div>
-                                    <button type="button" class="btn-secondary btn-sm" onclick="testProvider('sandbase', this)">Test</button>
+                                    <div class="ag-btn-row">
+                                        <button type="button" class="btn-secondary btn-sm" onclick="testProvider('sandbase', this)">Test</button>
+                                        <button type="button" class="btn-primary btn-sm" onclick="savePersonalKey('sandbase', this)">Save Key</button>
+                                        <button type="button" id="remove-sandbase-personal-key-btn" class="btn-secondary btn-sm hidden" onclick="removePersonalKey('sandbase', this)">Remove</button>
+                                    </div>
                                 </div>
                                 <div class="ag-two-col">
                                     <div class="form-field">
@@ -1322,28 +1366,46 @@
                                         <input type="password" id="prov-sandbase-key" placeholder="sk-..." autocomplete="off">
                                     </div>
                                     <div class="form-field">
-                                        <label for="route-pref-sandbase">Route Preference (Sandbase)</label>
-                                        <select id="route-pref-sandbase" class="form-select" onchange="saveProviderSettings()">
-                                            <option value="auto">Auto (Server jika aktif, lalu My key)</option>
-                                            <option value="server">Server (Langganan ShiroHaru saja)</option>
-                                            <option value="byok">My key (BYOK pribadi saja)</option>
-                                        </select>
+                                        <label for="prov-sandbase-url">Base URL</label>
+                                        <input type="text" id="prov-sandbase-url" value="" placeholder="https://api.sandbase.example/v1" autocomplete="off">
                                     </div>
                                 </div>
                                 <div class="ag-two-col">
                                     <div class="form-field">
-                                        <label for="prov-sandbase-url">Base URL</label>
-                                        <input type="text" id="prov-sandbase-url" value="" placeholder="https://api.sandbase.example/v1" autocomplete="off">
-                                    </div>
-                                    <div class="form-field">
                                         <label for="prov-sandbase-model">Model Identifier</label>
                                         <input type="text" id="prov-sandbase-model" value="" placeholder="Enter Model ID" autocomplete="off">
+                                    </div>
+                                    <div class="form-field" style="display:flex;align-items:flex-end;">
+                                        <div id="personal-key-sandbase-status" class="ag-row-desc" style="padding-bottom:6px;"></div>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- 3.3 Connectors -->
+                        <!-- 3.3 Local Models (.gguf) -->
+                        <div class="ag-section-block" data-search-terms="local model gguf browse file offline">
+                            <div class="ag-section-title">Local Models (.gguf)</div>
+                            <div class="ag-provider-card">
+                                <div class="ag-provider-head">
+                                    <div>
+                                        <div class="ag-provider-title">Local GGUF File</div>
+                                        <div class="ag-provider-sub">Pilih file model <code>.gguf</code> dari komputer Anda untuk runtime lokal.</div>
+                                    </div>
+                                    <div class="ag-btn-row">
+                                        <button type="button" id="browse-local-gguf-btn" class="btn-secondary btn-sm" onclick="browseLocalGgufModel(this)">
+                                            <i class="ph ph-folder-open"></i> Browse .gguf...
+                                        </button>
+                                        <button type="button" id="remove-local-gguf-btn" class="btn-secondary btn-sm hidden" onclick="removeLocalGgufModel()">Remove</button>
+                                    </div>
+                                </div>
+                                <div class="form-field" style="margin-bottom:8px;">
+                                    <select id="model-select" class="form-select" onchange="selectLocalGgufModel(this.value)"></select>
+                                </div>
+                                <div id="model-info" class="info-box"><p id="model-desc-text">Belum ada file .gguf lokal dipilih.</p></div>
+                            </div>
+                        </div>
+
+                        <!-- 3.4 Connectors -->
                         <div class="ag-section-block" data-search-terms="connectors gemini mcp web session bridge">
                             <div class="ag-section-title">Connectors</div>
                             <div class="ag-list-card">
@@ -1360,22 +1422,9 @@
                             </div>
                         </div>
 
-                        <div class="ag-actions-footer">
-                            <button type="button" onclick="saveProviderSettings()" class="btn-primary">Save BYOK &amp; Route Configuration</button>
-                        </div>
-
                         <details class="ag-advanced-details" style="margin-top: 12px;">
-                            <summary>Advanced Local Runtime (.gguf &amp; Vision)</summary>
+                            <summary>Advanced Vision Strategy (MoE)</summary>
                             <div class="ag-advanced-body">
-                                <div class="settings-panel-head" style="margin-bottom:8px;">
-                                    <span class="settings-panel-title">Local Model (.gguf)</span>
-                                    <span id="current-model-badge" class="badge-active">Local</span>
-                                </div>
-                                <div class="form-field">
-                                    <select id="model-select" class="form-select"></select>
-                                </div>
-                                <div id="model-info" class="info-box"><p id="model-desc-text">Local runtime ready</p></div>
-                                <button type="button" onclick="switchModel()" class="btn-secondary btn-sm" style="margin-bottom:12px;">Apply Local Model</button>
                                 <div class="form-field">
                                     <label for="moe-mode-select">Vision Strategy (MoE)</label>
                                     <select id="moe-mode-select" class="form-select">
@@ -1974,7 +2023,7 @@
             <div id="sh-lock-modal-subscribe-info" class="sh-subscribe-box"></div>
             <div class="sh-modal-actions">
                 <button type="button" class="btn-secondary btn-sm" onclick="closeModelLockModal()">Tutup</button>
-                <button type="button" id="sh-lock-modal-byok-btn" class="btn-secondary btn-sm hidden" data-testid="lock-modal-use-byok" onclick="openByokFromLockModal()">Use my key</button>
+                <button type="button" id="sh-lock-modal-personal-key-btn" class="btn-secondary btn-sm hidden" data-testid="lock-modal-use-personal-key" onclick="openPersonalKeyFromLockModal()">Use Personal Key</button>
                 <button type="button" id="sh-lock-modal-plan-btn" class="btn-primary btn-sm" onclick="openPlanFromLockModal()">Subscription info</button>
             </div>
         </div>

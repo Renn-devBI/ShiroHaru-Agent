@@ -18,14 +18,16 @@ const { createDownloadManager } = require('./downloadManager');
 const { LLMError } = require('./llmError');
 const { createGatewayDiscovery } = require('./gatewayDiscovery');
 const { createAuthManager } = require('./authManager');
-const { createEntitlementStore } = require('./entitlementStore');
+const { createEntitlementStore, DEFAULT_TIERS, DEFAULT_FALLBACK_MODELS } = require('./entitlementStore');
 const { createGatewayClient } = require('./gatewayClient');
+const { createContextManager } = require('./contextManager');
 const {
     fetchGeminiModels,
     testProviderConnection,
     getActiveProviderConfig,
     callLLMAgentTurn,
     callLLMChat,
+    validatePersonalKey,
 } = require('./llmProviders');
 const {
     checkIsOsAdmin,
@@ -587,6 +589,30 @@ function sendSse(res, payload) {
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
+function startSseHeartbeat(res, intervalMs = 12000) {
+    if (!res || res.writableEnded) return () => {};
+    let stopped = false;
+    const timer = setInterval(() => {
+        if (stopped || !res || res.writableEnded) {
+            clearInterval(timer);
+            return;
+        }
+        try {
+            res.write(': ping\n\n');
+        } catch (_) {
+            clearInterval(timer);
+        }
+    }, Math.max(2000, intervalMs));
+    timer.unref?.();
+    const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+    };
+    res.on?.('close', stop);
+    return stop;
+}
+
 function formatPlanSteps(steps) {
     if (!Array.isArray(steps)) return [];
     return steps.map((s) => {
@@ -608,7 +634,7 @@ function createAgentBackend({
     userDataDir,
     safeStorage = null,
     nativeImage = null,
-    appVersion = '1.7.1',
+    appVersion = '1.7.5',
     gatewayUrl = '',
     localApiToken = '',
     onOpenExternal = null,
@@ -709,6 +735,9 @@ function createAgentBackend({
     const activeAutoRuns = new Set();
     const activeSessionRuns = new Map();
     const activeSessionSse = new Map();
+    const sessionJobStates = new Map();
+    let cachedServerCatalog = null;
+    let cachedServerCatalogAt = 0;
     const getRunningSessionIds = () => Array.from(activeSessionRuns.keys());
     const backgroundTasks = [];
     const activeTaskContexts = new Map();
@@ -1014,6 +1043,7 @@ function createAgentBackend({
 
     async function dispatchAgentTool({ toolName, toolArgs = {}, taskState, toolOpts = {}, res = null }) {
         const registeredProjects = toolOpts.registeredProjects || store.loadProjects().projects || [];
+        try {
         if (toolName === 'create_project') {
             try {
                 const rawName = String(toolArgs?.name || 'new-project').trim();
@@ -1364,7 +1394,76 @@ function createAgentBackend({
             }
             return brRes;
         }
+        if (toolName === 'read_file' && taskState?.contextManager && !toolArgs?.force_reread) {
+            const requestedPath = String(toolArgs?.path || '').trim();
+            if (requestedPath) {
+                try {
+                    const absTarget = resolveWorkspacePath(taskState.workspace, requestedPath, registeredProjects);
+                    const startLine = Math.max(1, parseInt(toolArgs?.start_line || 1, 10) || 1);
+                    const endLine = toolArgs?.end_line ? parseInt(toolArgs.end_line, 10) : null;
+                    const cached = taskState.contextManager.lookupFile(absTarget, startLine, endLine, {
+                        forceReread: Boolean(toolArgs?.force_reread),
+                    });
+                    if (cached.hit && cached.entry) {
+                        const snippet = cached.entry.contentSnippet
+                            ? `\n\n[Cached content (${cached.entry.lineCount || '?'} lines, sha256:${String(cached.entry.hash || '').slice(0, 12)})]:\n${cached.entry.contentSnippet}`
+                            : `\n[Summary]: ${cached.entry.summary || ''}`;
+                        taskState.contextManager.appendTimelineEvent({
+                            type: 'tool',
+                            toolName: 'read_file',
+                            path: requestedPath,
+                            summary: `Cache hit: ${requestedPath} (${cached.entry.lineCount || '?'} lines)`,
+                        });
+                        return {
+                            ok: true,
+                            cached: true,
+                            output: `[CACHED FILE UNCHANGED: ${cached.entry.relPath || requestedPath} | mtime=${cached.entry.mtimeMs} | sha256=${String(cached.entry.hash || '').slice(0, 12)}] File has NOT changed on disk since earlier read in this session. Reusing cached knowledge without re-reading.${snippet}`,
+                        };
+                    }
+                } catch (_) {
+                    // Fall through to executeLocalToolAsync for validation / full error reporting
+                }
+            }
+        }
         const localRes = await executeLocalToolAsync(toolName, toolArgs || {}, taskState.workspace, { ...toolOpts, storageManager, sessionId: taskState.sessionId, taskId: taskState.taskId });
+        if (taskState?.contextManager && localRes && localRes.ok) {
+            const targetPath = String(toolArgs?.path || toolArgs?.dest || '').trim();
+            try {
+                if (toolName === 'read_file' && targetPath) {
+                    const absRead = resolveWorkspacePath(taskState.workspace, targetPath, registeredProjects);
+                    if (fs.existsSync(absRead) && fs.statSync(absRead).isFile()) {
+                        const rawBuf = fs.readFileSync(absRead);
+                        const stat = fs.statSync(absRead);
+                        const relPath = path.relative(taskState.workspace || '', absRead) || targetPath;
+                        taskState.contextManager.recordFileRead(absRead, {
+                            relPath,
+                            mtimeMs: stat.mtimeMs,
+                            size: stat.size,
+                            content: rawBuf,
+                            startLine: Math.max(1, parseInt(toolArgs?.start_line || 1, 10) || 1),
+                            endLine: toolArgs?.end_line ? parseInt(toolArgs.end_line, 10) : null,
+                        });
+                        taskState.contextManager.appendTimelineEvent({
+                            type: 'tool',
+                            toolName: 'read_file',
+                            path: relPath,
+                            summary: `Read ${relPath} (${stat.size} bytes)`,
+                        });
+                    }
+                } else if (['write_file', 'edit_file', 'delete_file', 'rename_file', 'move_file'].includes(toolName)) {
+                    const p1 = toolArgs?.path ? resolveWorkspacePath(taskState.workspace, toolArgs.path, registeredProjects) : '';
+                    const p2 = toolArgs?.src ? resolveWorkspacePath(taskState.workspace, toolArgs.src, registeredProjects) : '';
+                    if (p1) taskState.contextManager.invalidateFile(p1);
+                    if (p2) taskState.contextManager.invalidateFile(p2);
+                    taskState.contextManager.appendTimelineEvent({
+                        type: 'tool',
+                        toolName,
+                        path: targetPath || toolArgs?.src || '',
+                        summary: `${toolName} on ${targetPath || toolArgs?.src || ''}`.trim(),
+                    });
+                }
+            } catch (_) {}
+        }
         if (toolName === 'stop_server' && localRes && localRes.ok && Array.isArray(localRes.stopped_ids)) {
             for (const sid of localRes.stopped_ids) {
                 const matching = backgroundTasks.filter(t => t.id === sid || t.server_id === sid);
@@ -1375,6 +1474,9 @@ function createAgentBackend({
             }
         }
         return localRes;
+        } catch (dispatchErr) {
+            return { ok: false, output: `Tool execution error (${toolName}): ${dispatchErr.message}` };
+        }
     }
 
     function trackBackgroundTask(entry, sseRes = null) {
@@ -1605,48 +1707,207 @@ function createAgentBackend({
         }
     });
 
-    app.get('/api/models', (req, res) => {
-        res.json({
-            current_model: DEFAULT_MODEL_DISPLAY,
-            current_model_display_name: DEFAULT_MODEL_DISPLAY,
-            is_lyra_active: true,
-            lyra_tier: 'ultra_high',
-            lyra_tiers: [
-                { id: 'low', label: 'ShiroHaru-Lyra Low', tokens: 190000 },
-                { id: 'medium', label: 'ShiroHaru-Lyra Medium', tokens: 262144 },
-                { id: 'high', label: 'ShiroHaru-Lyra High', tokens: 500000 },
-                { id: 'extra_high', label: 'ShiroHaru-Lyra Extra High', tokens: 700000 },
-                { id: 'ultra_high', label: 'ShiroHaru-Lyra Ultra High', tokens: 1000000 },
-            ],
+    function getRootModelConfigPath() {
+        try {
+            const p = path.resolve(__dirname, '..', '..', 'model_config.json');
+            if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+        } catch (_) {}
+        return '';
+    }
+
+    function syncRootModelConfigGguf(action, filePath, meta = null) {
+        const cfgPath = getRootModelConfigPath();
+        if (!cfgPath) return;
+        try {
+            const cur = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+            if (!Array.isArray(cur.available_models)) cur.available_models = [];
+            if (!cur.model_info || typeof cur.model_info !== 'object') cur.model_info = {};
+            const abs = path.resolve(String(filePath || '').trim());
+            if (action === 'add' && abs) {
+                if (!cur.available_models.includes(abs)) cur.available_models.push(abs);
+                cur.model_info[abs] = {
+                    name: meta?.name || path.basename(abs, '.gguf'),
+                    path: abs,
+                    size_gb: meta?.size_gb || 0,
+                    format: 'gguf',
+                };
+                cur.current_model = abs;
+            } else if (action === 'select' && abs) {
+                if (!cur.available_models.includes(abs)) cur.available_models.push(abs);
+                cur.current_model = abs;
+            } else if (action === 'remove' && abs) {
+                cur.available_models = cur.available_models.filter(m => String(m).toLowerCase() !== abs.toLowerCase());
+                delete cur.model_info[abs];
+                if (String(cur.current_model || '').toLowerCase() === abs.toLowerCase()) {
+                    cur.current_model = cur.available_models[0] || DEFAULT_MODEL_DISPLAY;
+                }
+            }
+            fs.writeFileSync(cfgPath, JSON.stringify(cur, null, 2), 'utf8');
+        } catch (_) {}
+    }
+
+    async function resolveModelsCatalog({ refresh = false } = {}) {
+        const now = Date.now();
+        if (refresh || !cachedServerCatalog || (now - cachedServerCatalogAt > 30000)) {
+            try {
+                const live = await gatewayClient.fetchServerModels();
+                if (live && (Array.isArray(live.models) || live.tiers)) {
+                    cachedServerCatalog = live;
+                    cachedServerCatalogAt = now;
+                }
+            } catch (_) {}
+        }
+        const entState = entitlementStore.getState();
+        const rawProv = store.getProvidersRaw();
+        const tiersObj = (cachedServerCatalog && cachedServerCatalog.tiers && typeof cachedServerCatalog.tiers === 'object')
+            ? cachedServerCatalog.tiers
+            : (entState.tiers && Object.keys(entState.tiers).length ? entState.tiers : DEFAULT_TIERS);
+        const tiersList = Array.isArray(tiersObj)
+            ? tiersObj
+            : Object.values(tiersObj).map(t => ({
+                id: t.id,
+                label: t.label || t.id,
+                tokens: Number(t.tokens || 1000000),
+                max_output: Number(t.max_output || 16384),
+                thinking_mode: t.thinking_mode || 'standard',
+                default_model_id: t.default_model_id || null,
+            }));
+        const rawModels = (cachedServerCatalog && Array.isArray(cachedServerCatalog.models) && cachedServerCatalog.models.length)
+            ? cachedServerCatalog.models
+            : (Array.isArray(entState.models) && entState.models.length ? entState.models : DEFAULT_FALLBACK_MODELS);
+        const activeTier = tiersList.some(t => t.id === rawProv.active_tier) ? rawProv.active_tier : 'ultra_high';
+        const activeTierObj = tiersList.find(t => t.id === activeTier) || tiersList[tiersList.length - 1] || { id: 'ultra_high', label: 'Ultra High', tokens: 1000000 };
+        const localGguf = store.getLocalGgufState();
+
+        // Merge any .gguf paths already present in D:\Shiro-LLMA\model_config.json
+        const cfgPath = getRootModelConfigPath();
+        let rootCurrentModel = '';
+        if (cfgPath) {
+            try {
+                const diskCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+                rootCurrentModel = String(diskCfg.current_model || '');
+                for (const item of (Array.isArray(diskCfg.available_models) ? diskCfg.available_models : [])) {
+                    const p = String(item || '').trim();
+                    if (/\.gguf$/i.test(p) && fs.existsSync(p) && !localGguf.models.some(m => String(m.path).toLowerCase() === p.toLowerCase())) {
+                        localGguf.models.push({
+                            path: p,
+                            name: diskCfg.model_info?.[p]?.name || path.basename(p, '.gguf'),
+                            size_bytes: fs.statSync(p).size,
+                            size_gb: Number((fs.statSync(p).size / (1024 * 1024 * 1024)).toFixed(2)),
+                        });
+                    }
+                }
+            } catch (_) {}
+        }
+
+        return {
+            tiers: tiersList,
+            tiers_map: tiersObj,
+            models: rawModels,
+            active_tier: activeTier,
+            active_model_id: rawProv.active_model_id || cachedServerCatalog?.default_model_id || 'gemini-flash',
+            model_variants: rawProv.model_variants || {},
+            active_context_window: Number(activeTierObj.tokens || 1000000),
+            local_gguf: {
+                active_path: localGguf.active_path || (/\.gguf$/i.test(rootCurrentModel) ? rootCurrentModel : ''),
+                models: localGguf.models || [],
+            },
+            lyra_tier: activeTier,
+            lyra_tiers: tiersList,
             auto_detect: true,
             available_models: [DEFAULT_MODEL_DISPLAY],
             model_info: {},
-            active_context_window: 1000000,
+            is_lyra_active: true,
             is_colab: false,
-        });
+        };
+    }
+
+    app.get('/api/models', async (req, res) => {
+        try {
+            const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+            const catalog = await resolveModelsCatalog({ refresh });
+            res.json(catalog);
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
     });
 
     app.post(['/api/models/context-tier', '/v1/models/context-tier'], (req, res) => {
-        const tier = (req.body && (req.body.tier || req.body.lyra_tier)) || 'ultra_high';
+        const requested = String((req.body && (req.body.tier || req.body.lyra_tier)) || 'ultra_high').trim().toLowerCase();
+        const validIds = new Set(Object.keys(DEFAULT_TIERS));
+        const tier = validIds.has(requested) ? requested : 'ultra_high';
+        store.saveProviders({ active_tier: tier });
+        const tierMeta = DEFAULT_TIERS[tier] || DEFAULT_TIERS.ultra_high;
         res.json({
             success: true,
-            display_name: DEFAULT_MODEL_DISPLAY,
-            is_lyra_active: true,
+            active_tier: tier,
             lyra_tier: tier,
-            active_context_window: 1000000,
+            active_context_window: tierMeta.tokens,
+            max_output: tierMeta.max_output,
             reloaded: false,
         });
     });
 
     app.post('/api/models/switch', (req, res) => {
+        const body = req.body || {};
+        const patch = {};
+        if (body.active_model_id !== undefined) patch.active_model_id = body.active_model_id;
+        if (body.active_tier !== undefined) patch.active_tier = body.active_tier;
+        if (body.model_variants && typeof body.model_variants === 'object') patch.model_variants = body.model_variants;
+        const updated = store.saveProviders(patch);
+        const tierMeta = DEFAULT_TIERS[updated.active_tier] || DEFAULT_TIERS.ultra_high;
         res.json({
             success: true,
-            display_name: DEFAULT_MODEL_DISPLAY,
-            is_lyra_active: true,
-            lyra_tier: 'ultra_high',
-            active_context_window: 1000000,
+            active_model_id: updated.active_model_id,
+            active_tier: updated.active_tier,
+            model_variants: updated.model_variants,
+            lyra_tier: updated.active_tier,
+            active_context_window: tierMeta.tokens,
             reloaded: false,
         });
+    });
+
+    app.get('/api/models/local', (req, res) => {
+        res.json({ success: true, ...store.getLocalGgufState() });
+    });
+
+    app.post('/api/models/local/add', (req, res) => {
+        try {
+            const rawPath = String(req.body?.path || '').trim();
+            if (!rawPath) return res.status(400).json({ success: false, error: 'Path file .gguf wajib diisi.' });
+            if (!/\.gguf$/i.test(rawPath)) {
+                return res.status(400).json({ success: false, error: 'File harus berekstensi .gguf.' });
+            }
+            const out = store.addLocalGgufModel(rawPath, { name: req.body?.name });
+            syncRootModelConfigGguf('add', out.added.path, out.added);
+            res.json({ success: true, ...out });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/models/local/select', (req, res) => {
+        try {
+            const rawPath = String(req.body?.path || '').trim();
+            if (!rawPath) return res.status(400).json({ success: false, error: 'Path model lokal wajib diisi.' });
+            const out = store.selectLocalGgufModel(rawPath);
+            syncRootModelConfigGguf('select', rawPath);
+            res.json({ success: true, ...out });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.delete('/api/models/local', (req, res) => {
+        try {
+            const rawPath = String(req.body?.path || req.query?.path || '').trim();
+            if (!rawPath) return res.status(400).json({ success: false, error: 'Path model lokal wajib diisi.' });
+            const out = store.removeLocalGgufModel(rawPath);
+            syncRootModelConfigGguf('remove', rawPath);
+            res.json({ success: true, ...out });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
     });
 
     app.all(['/api/moe', '/api/moe/settings', '/v1/moe'], (req, res) => {
@@ -2331,7 +2592,7 @@ function createAgentBackend({
         }
     });
 
-    // --- Providers (Commercial Gateway Models, Route Prefs, Local BYOK & Connectors) ---
+    // --- Providers (Commercial Gateway Models, Tier/Variants, Free-Only Personal Keys & Connectors) ---
     app.get('/api/providers', (req, res) => {
         res.json({
             ...store.getPublicProviders(),
@@ -2354,18 +2615,104 @@ function createAgentBackend({
         });
     });
 
+    app.post('/api/providers/personal-key', async (req, res) => {
+        try {
+            const ent = entitlementStore.getState();
+            const uRole = String(ent?.user?.role || ent?.role || '').toLowerCase();
+            const uPlan = String(ent?.user?.plan || ent?.plan || '').toLowerCase();
+            if (uRole === 'owner' || uPlan === 'paid' || uPlan === 'owner') {
+                return res.status(403).json({
+                    success: false,
+                    code: 'PERSONAL_KEY_FREE_ONLY',
+                    error: 'Personal Key hanya tersedia untuk pengguna paket Free. Akun Paid/Owner selalu menggunakan layanan server.',
+                });
+            }
+            const body = req.body || {};
+            const provider = String(body.provider || '').trim().toLowerCase();
+            if (!['google_studio', 'gemini', 'sandbase'].includes(provider)) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'UNSUPPORTED_PROVIDER',
+                    error: 'Personal Key hanya mendukung Google AI Studio atau Sandbase.',
+                });
+            }
+            const canonicalProv = provider === 'gemini' ? 'google_studio' : provider;
+            const apiKey = String(body.api_key || '').trim();
+            if (!apiKey) {
+                return res.status(400).json({ success: false, code: 'KEY_REQUIRED', error: 'API key tidak boleh kosong.' });
+            }
+            const validation = await validatePersonalKey({
+                provider: canonicalProv,
+                api_key: apiKey,
+                base_url: body.base_url,
+                model: body.model,
+            });
+            if (!validation || !validation.success) {
+                const status = validation?.code === 'RATE_LIMITED' ? 429 : 400;
+                return res.status(status).json({
+                    success: false,
+                    code: validation?.code || 'INVALID_KEY',
+                    error: validation?.error || 'Personal Key tidak valid dan tidak disimpan.',
+                });
+            }
+            const patch = canonicalProv === 'google_studio'
+                ? {
+                    personal_keys: {
+                        google_studio: {
+                            api_key: apiKey,
+                            ...(body.model !== undefined ? { model: body.model } : {}),
+                            ...(body.custom_model_id !== undefined ? { custom_model_id: body.custom_model_id } : {}),
+                        },
+                    },
+                }
+                : {
+                    personal_keys: {
+                        sandbase: {
+                            api_key: apiKey,
+                            ...(body.base_url !== undefined ? { base_url: body.base_url } : {}),
+                            ...(body.model !== undefined ? { model: body.model } : {}),
+                        },
+                    },
+                };
+            const publicProv = store.saveProviders(patch);
+            return res.json({
+                success: true,
+                ok: true,
+                detail: validation.detail || 'Personal Key valid dan tersimpan terenkripsi.',
+                providers: publicProv,
+                ...publicProv,
+            });
+        } catch (err) {
+            return res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    app.delete('/api/providers/personal-key/:provider', (req, res) => {
+        const provider = String(req.params.provider || '').trim().toLowerCase();
+        if (!['google_studio', 'gemini', 'sandbase'].includes(provider)) {
+            return res.status(400).json({ success: false, error: 'Provider Personal Key tidak dikenal.' });
+        }
+        const publicProv = store.removePersonalKey(provider);
+        res.json({
+            success: true,
+            ok: true,
+            providers: publicProv,
+            ...publicProv,
+        });
+    });
+
     app.post('/api/providers/test', async (req, res) => {
         const body = req.body || {};
         const prov = String(body.provider || '').trim();
         if (!['sandbase', 'google_studio', 'gemini'].includes(prov)) {
-            return res.status(400).json({ success: false, error: 'Hanya BYOK Google AI Studio dan Sandbase AI yang dapat diuji secara lokal.' });
+            return res.status(400).json({ success: false, error: 'Hanya Personal Key Google AI Studio dan Sandbase yang dapat diuji secara lokal.' });
         }
         res.json(await testProviderConnection(store, prov, body.config));
     });
 
     app.all('/api/providers/gemini-models', async (req, res) => {
         const keyFromReq = (req.body && req.body.api_key) || req.query.api_key || '';
-        const stored = store.getProvidersRaw().byok.google_studio.api_key;
+        const stored = store.getProvidersRaw().personal_keys?.google_studio?.api_key || '';
         const models = await fetchGeminiModels(keyFromReq || stored);
         res.json({ success: true, models });
     });
@@ -2918,13 +3265,11 @@ function createAgentBackend({
     });
 
     app.get('/api/diagnostics', (req, res) => {
-        const prov = store.getPublicProviders();
         res.json({
             uptime_sec: Math.round(process.uptime()),
             memory_mb: Math.round((process.memoryUsage().rss || 0) / (1024 * 1024)),
             os_admin: checkIsOsAdmin(),
             active_workspace: store.getActiveProjectRoot(),
-            active_provider: prov.active_provider,
             active_runs: activeSessionRuns.size,
             background_tasks: backgroundTasks.length,
         });
@@ -2998,13 +3343,230 @@ function createAgentBackend({
     });
 
     // --- Async Native Tool-Calling Agent Loop ---
+    function persistJobState(sessionId, payload) {
+        if (!sessionId) return;
+        if (!payload) {
+            sessionJobStates.delete(sessionId);
+            return;
+        }
+        sessionJobStates.set(sessionId, { ...payload, session_id: sessionId, updatedAt: Date.now() });
+    }
+
+    function isRetryableLlmError(err) {
+        if (!err) return false;
+        const code = String(err.code || '').toUpperCase();
+        const status = Number(err.status || 0);
+        if (err.name === 'AbortError' || code === 'MODEL_LOCKED' || code === 'ACCOUNT_BANNED' || code === 'AUTH_REQUIRED' || code === 'QUOTA_EXCEEDED' || code === 'PERSONAL_KEY_INVALID') {
+            return false;
+        }
+        if ([400, 401, 403, 404, 422].includes(status)) return false;
+        if ([408, 429, 500, 502, 503, 504].includes(status)) return true;
+        if (['UPSTREAM_TIMEOUT', 'STREAM_TRUNCATED', 'RATE_LIMITED', 'UPSTREAM_UNAVAILABLE', 'UPSTREAM_ERROR', 'NETWORK_ERROR'].includes(code)) return true;
+        return /timeout|econnreset|etimedout|socket|network|truncated|502|503|504|429|gateway/i.test(String(err.message || ''));
+    }
+
+    async function sleepAbortable(ms, signal) {
+        if (!ms || ms <= 0) return;
+        await new Promise((resolve, reject) => {
+            if (signal && signal.aborted) return reject(signal.reason || new Error('Aborted'));
+            const t = setTimeout(() => {
+                if (signal) signal.removeEventListener('abort', onAb);
+                resolve();
+            }, ms);
+            const onAb = () => {
+                clearTimeout(t);
+                reject(signal.reason || new Error('Aborted'));
+            };
+            if (signal) signal.addEventListener('abort', onAb, { once: true });
+        });
+    }
+
+    async function executeAndRecordSingleTool({ tc, turnResult, res, taskState, toolOpts, settings, persistBrain, emitStep = true }) {
+        if (!taskState.successfulToolSignatures) taskState.successfulToolSignatures = new Map();
+        if (!taskState.failedToolSignatures) taskState.failedToolSignatures = new Map();
+        const registeredProjects = toolOpts.registeredProjects || store.loadProjects().projects || [];
+
+        const riskInfo = classifyToolRisk(tc.name, tc.args || {});
+        const critInfo = isCriticalAction(tc.name, tc.args || {});
+        const isCrit = Boolean(riskInfo.critical || critInfo.critical);
+        const toolSig = makeToolSignature(tc.name, tc.args || {});
+
+        taskState.stepCount++;
+        const traceId = 'exec-active';
+        const stepDesc = `${tc.name}: ${String(tc.args?.path || tc.args?.command || tc.args?.pattern || tc.args?.target || '').slice(0, 72)}`.replace(/:\s*$/, '');
+        if (!taskState.hasEmittedPlan) {
+            taskState.hasEmittedPlan = true;
+            taskState.plan = { is_explicit: false, goal: taskState.goalTitle, steps: [] };
+        }
+        const stepIdx = tc.stepIdx !== undefined ? tc.stepIdx : taskState.plan.steps.length;
+        if (taskState.plan.steps[stepIdx]) {
+            taskState.plan.steps[stepIdx].status = 'in_progress';
+        } else {
+            taskState.plan.steps.push({ title: stepDesc, status: 'in_progress', risk: riskInfo.risk });
+        }
+
+        if (emitStep && res && !res.writableEnded) {
+            sendSse(res, {
+                type: 'agent_trace_step',
+                step: { id: traceId, title: `Langkah ${taskState.stepCount}: ${tc.name}`, detail: stepDesc, status: 'running' },
+            });
+        }
+
+        const isBgTracked = tc.name === 'run_command' || tc.name === 'run_admin_command' || tc.name === 'start_server' || tc.name === 'open_app' || String(tc.name || '').startsWith('browser_');
+        const bgTaskId = `bg_${taskState.taskId}_${taskState.stepCount}`;
+        const bgMeta = {
+            sessionId: taskState.sessionId,
+            abortController: taskState.abortController,
+            sseRes: res,
+            isDetached: Boolean((tc.name === 'run_command' && tc.args && tc.args.background) || tc.name === 'start_server'),
+            pid: 0,
+            cmdId: null,
+        };
+        if (isBgTracked) {
+            registerActiveBgTask(bgTaskId, bgMeta);
+            trackBackgroundTask({
+                id: bgTaskId,
+                session_id: taskState.sessionId,
+                title: stepDesc,
+                kind: String(tc.name || '').startsWith('browser_') ? 'browser' : (tc.name === 'open_app' ? 'app' : 'terminal'),
+                status: 'running',
+                started_at: Date.now(),
+                detail: riskInfo.reason,
+            }, res);
+        }
+
+        const stepToolOpts = {
+            ...toolOpts,
+            registeredProjects,
+            taskId: bgTaskId,
+            signal: taskState.abortController?.signal || null,
+            onBrowserCmdId: (cid) => { bgMeta.cmdId = cid; },
+        };
+
+        const toolRes = await dispatchAgentTool({
+            toolName: tc.name,
+            toolArgs: tc.args || {},
+            taskState,
+            toolOpts: stepToolOpts,
+            res,
+        });
+
+        if (isBgTracked) {
+            const isRunningDetached = Boolean(toolRes.ok && toolRes.background);
+            if (toolRes.pid) bgMeta.pid = toolRes.pid;
+            bgMeta.isDetached = isRunningDetached;
+            unregisterActiveBgTask(bgTaskId, isRunningDetached);
+            trackBackgroundTask({
+                id: bgTaskId,
+                server_id: toolRes.server_id || '',
+                pid: toolRes.pid || 0,
+                status: toolRes.cancelled ? 'cancelled' : (isRunningDetached ? 'running' : (toolRes.ok ? 'done' : 'error')),
+                ended_at: isRunningDetached ? null : Date.now(),
+                output: String(toolRes.output || '').slice(0, 600),
+            }, res);
+        }
+
+        if (toolRes.ok && !toolRes.cancelled) {
+            const existingSig = taskState.successfulToolSignatures.get(toolSig);
+            taskState.successfulToolSignatures.set(toolSig, {
+                count: (existingSig ? existingSig.count : 0) + 1,
+                lastOutput: String(toolRes.output || '').slice(0, 1500),
+                toolName: tc.name,
+            });
+            taskState.failedToolSignatures.delete(toolSig);
+        } else if (!toolRes.cancelled) {
+            taskState.failedToolSignatures.set(toolSig, (taskState.failedToolSignatures.get(toolSig) || 0) + 1);
+        }
+
+        taskState.toolLogs.push({ tool: tc.name, ok: toolRes.ok, output: toolRes.output });
+        if (taskState.contextManager) {
+            if (toolRes.ok && !toolRes.cancelled && tc.name !== 'read_file') {
+                taskState.contextManager.recordCompletedStep(`${tc.name}: ${String(toolRes.output || '').replace(/\s+/g, ' ').slice(0, 140)}`);
+            }
+            if (!toolRes.ok && !toolRes.cancelled) {
+                taskState.contextManager.appendTimelineEvent({
+                    type: 'error',
+                    toolName: tc.name,
+                    summary: `${tc.name} failed: ${String(toolRes.output || '').slice(0, 120)}`,
+                });
+            }
+        }
+        const findingSummary = tc.name === 'read_file' || tc.name === 'web_search' || tc.name === 'create_project' || tc.name === 'brain_note' || tc.name === 'brain_scratch'
+            ? `${tc.name}(${tc.args?.path || tc.args?.query || tc.args?.name || tc.args?.filename || ''}): ${String(toolRes.output || '').replace(/\s+/g, ' ').slice(0, 180)}`
+            : '';
+        if (typeof persistBrain === 'function') {
+            persistBrain(toolRes.cancelled ? 'interrupted' : 'running', findingSummary);
+        }
+
+        if (toolRes.ok && toolRes.changed_file) {
+            const summary = store.recordSessionChange(taskState.sessionId, toolRes.changed_file, computeLineDiffStats);
+            if (res && !res.writableEnded) sendSse(res, { type: 'files_changed', ...summary });
+        }
+
+        taskState.plan.steps[stepIdx].status = toolRes.cancelled ? 'skipped' : (toolRes.ok ? 'done' : 'failed');
+        const stepObj = {
+            id: `step-${taskState.stepCount}`,
+            task_id: taskState.taskId,
+            plan: taskState.plan,
+            step_index: taskState.stepCount,
+            tool: tc.name,
+            args: tc.args || {},
+            risk: riskInfo.risk,
+            status: toolRes.cancelled ? 'cancelled' : (toolRes.ok ? 'done' : 'error'),
+            output: toolRes.output,
+            cached: Boolean(toolRes.cached),
+        };
+        if (!Array.isArray(taskState.emittedSteps)) taskState.emittedSteps = [];
+        taskState.emittedSteps.push(stepObj);
+
+        if (res && !res.writableEnded) {
+            sendSse(res, {
+                type: 'agent_trace_step',
+                step: {
+                    id: traceId,
+                    title: `Langkah ${taskState.stepCount}: ${tc.name}`,
+                    detail: toolRes.cancelled ? 'Cancelled by user' : (toolRes.ok ? (toolRes.cached ? 'Cached' : 'Completed') : `Failed: ${String(toolRes.output || '').slice(0, 90)}`),
+                    status: toolRes.ok ? 'done' : 'error',
+                },
+            });
+            sendSse(res, { type: 'agent_step', ...stepObj });
+        }
+
+        const toolMsgEntry = {
+            role: 'tool',
+            tool_call_id: tc.id || ('fc_' + tc.name),
+            name: tc.name,
+            content: toolRes.output,
+            fromTextFallback: Boolean(turnResult?.fromTextFallback),
+        };
+        if (toolRes.imageData && toolRes.imageData.data) {
+            toolMsgEntry.imageData = toolRes.imageData;
+        }
+        taskState.agentMessages.push(toolMsgEntry);
+        pruneOldToolImages(taskState.agentMessages, 1);
+
+        return { toolRes, isCrit, critInfo, riskInfo, toolSig };
+    }
+
     async function runNativeAgentLoop({ res, taskState }) {
         const settings = store.getAgentSettings();
         const prefs = store.getAgentPrefs();
         const priv = store.getPrivacySettings();
         const maxSteps = settings.max_steps || 30;
+        const maxTurns = Math.max(maxSteps * 2, 40);
         const backupDir = path.join(store.getAccountDir(), 'snapshots');
         const registeredProjects = store.loadProjects().projects || [];
+
+        if (!taskState.pinnedModelId) {
+            const rawProv = store.getProvidersRaw();
+            taskState.pinnedModelId = taskState.requestedModelId || rawProv.active_model_id || 'gemini-flash';
+            taskState.pinnedTier = taskState.requestedTier || rawProv.active_tier || 'ultra_high';
+            taskState.pinnedVariantId = taskState.requestedVariantId || (rawProv.model_variants && rawProv.model_variants[taskState.pinnedModelId]) || null;
+        }
+        const pinnedTierMeta = DEFAULT_TIERS[taskState.pinnedTier] || DEFAULT_TIERS.ultra_high;
+        const tierContextTokens = Number(pinnedTierMeta.tokens || 1000000);
+        const tierMaxOutput = Number(pinnedTierMeta.max_output || 8192);
+
         const toolOpts = {
             autoSnapshots: prefs.auto_file_snapshots !== false,
             backupDir,
@@ -3021,6 +3583,7 @@ function createAgentBackend({
         const now = new Date();
         const dateStr = `${now.toISOString()} (${now.toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })})`;
         const resumeBlock = taskState.resumeCheckpoint ? brainManager.formatResumeContext(taskState.resumeCheckpoint) : '';
+        const contextPreamble = taskState.contextManager ? taskState.contextManager.buildContextPreamble() : '';
 
         const systemPrompt = [
             personaBlock,
@@ -3041,19 +3604,20 @@ function createAgentBackend({
             })(),
             `Status Admin UAC: ${checkIsOsAdmin() ? 'Elevated Administrator' : 'Standard User (tersedia tool run_admin_command untuk hak Administrator)'}.`,
             `ATURAN KETAT AGENT:`,
-            `0. FOKUS MUTLAK PADA PERINTAH TERBARU & PEMBATALAN TUGAS SEBELUMNYA: Selalu prioritaskan dan eksekusi secara langsung permintaan TERBARU dari pengguna! Jika tugas sebelumnya dihentikan/dibatalkan (Stop/Cancel) dan pengguna mengirim perintah baru yang berbeda topik (bukan kata "lanjut"/"resume"), WAJIB perlakukan pesan terbaru sebagai PERINTAH BARU SEPENUHNYA — JANGAN menganggapnya sebagai feedback, koreksi, atau kelanjutan dari tugas yang sudah dibatalkan! Jika permintaan terbaru berbeda topik dari riwayat chat sebelumnya (mis. sebelumnya membahas kode/browser lama, sekarang bertanya topik lain atau membuka situs baru), ABAIKAN tugas lama tersebut dan langsung kerjakan perintah terbaru!`,
+            `0. FOKUS MUTLAK PADA PERINTAH TERBARU & PEMBATALAN TUGAS SEBELUMNYA: Selalu prioritaskan dan eksekusi secara langsung permintaan TERBARU dari pengguna! Jika tugas sebelumnya dihentikan/dibatalkan (Stop/Cancel) dan pengguna mengirim perintah baru yang berbeda topik (bukan kata "lanjut"/"resume"), WAJIB perlakukan pesan terbaru sebagai PERINTAH BARU SEPENUHNYA — JANGAN menganggapnya sebagai feedback, koreksi, atau kelanjutan dari tugas yang sudah dibatalkan!`,
             `1. AKSES NYATA & REAL-TIME WAJIB: Kamu memiliki akses penuh ke filesystem, PowerShell (${AGENT_TOOLS.map(t => t.name).join(', ')}), web_search real-time, dan live Chrome Browser.`,
-            `2. DILARANG MENOLAK PERTANYAAN REAL-TIME / TERBARU: Jangan pernah menjawab "Saya tidak punya akses browsing real-time" atau "data hingga awal 2025". Untuk pertanyaan fakta terkini (mis. pemimpin negara, anime musim ini, berita, cuaca, harga, jadwal rilis), WAJIB panggil web_search (atau browser_open jika perlu halaman visual penuh) terlebih dahulu lalu jawab faktual!`,
-            `3. BROWSER BAWAAN SHIRO (MULTI-TAB) VS BROWSER PC: Untuk semua perintah membuka browser, website, atau localhost (contoh: "buka browser", "buka youtube", "cek localhost:5000"), WAJIB gunakan browser bawaan Shiro (browser_open, browser_new_tab, browser_switch_tab, browser_close_tab, browser_list_tabs) — BUKAN open_app! HANYA gunakan open_app untuk browser eksternal jika pengguna secara eksplisit menyebut "pc", "my pc", "browser pc", "chrome pc", atau "eksternal".`,
-            `4. SIKLUS HIDUP SERVER & UJI COBA MANDIRI: Untuk menjalankan server/aplikasi web atau backend guna uji coba, gunakan start_server (menyimpan server_id, PID, dan log live), verifikasi dengan get_server_logs / HTTP / browser_open, lalu tentukan sendiri secara mandiri kapan server perlu dihentikan atau di-restart menggunakan stop_server (misalnya matikan setelah uji coba selesai jika tidak diminta tetap menyala, atau biarkan aktif dan laporkan server_id & URL jika pengguna ingin melihatnya langsung).`,
-            `5. OTAK SEMENTARA /BRAIN & /BRAIN/SCRATCH: Kamu memiliki ruang kerja internal sementara (${brainManager.getScratchDir(store.getAccountDir(), taskState.sessionId)}) via brain_note / brain_scratch untuk riset, menyusun draft, dan menguji kode secara mandiri sebelum menerapkan hasil bersihnya ke folder Project aktif. Jangan pernah menyebut kata "/brain", "checkpoint", atau mekanisme internal dalam jawaban ke user — langsung berikan hasil nyata yang sudah teruji.`,
-            `6. PEMULIHAN MANDIRI: Jika sebuah tool gagal, analisis error lalu cari solusi alternatif hingga tuntas.`,
-            `7. ANTI-SPAM & HENTIKAN SETELAH SUKSES: Jika perintah yang diminta pengguna (membuka browser/URL, menjalankan server/app, mengedit file, git push, dll.) SUDAH berhasil dieksekusi tanpa error pada hasil tool, SEGERA hentikan pemanggilan tool dan berikan jawaban hasil ringkas ke pengguna. JANGAN pernah mengulang atau men-spam tool yang sama jika sudah berhasil!`,
-            `8. VISUAL BROWSER + DOM INSPECT & KURSOR SHIRO: Setiap aksi browser mengembalikan hasil visual (untuk model vision) dan daftar elemen DOM inspect bernomor [#N] beserta koordinat (x, y). Untuk interaksi seperti memutar musik, memilih hasil pencarian, atau klik tombol, baca keduanya lalu panggil browser_click (gunakan element_index, atau koordinat x & y, atau target teks/selector) agar Kursor Biru Shiro mengarah dan mengklik di browser bawaan. Jika muncul [VERIFICATION_PAGE_DETECTED] (CAPTCHA/anti-bot), JANGAN mencoba bypass atau loop — segera laporkan ke pengguna atau buka URL langsung alternatif.`,
-            `9. PLANNING & PROCEED: Jika pengguna meminta dibuatkan planning/rencana sebelum eksekusi, susun rencananya lalu panggil present_plan agar tombol Proceed muncul.`,
-            `10. PENYIMPANAN SEMENTARA (PHASE 7): Files you create for your own work are temporary. Call release_file when done. Use keep_file only when the user asks to keep something. Never write scratch files outside the managed temp directory.`,
-            `11. MULTI-BROWSER & PENGIRIMAN CHAT (PHASE 6 & 8): Default to the built-in browser. Use a system browser only when the user names it or says 'my PC browser'. If the user says not to open their PC browser, use only the built-in one. Call browser_list when a browser is named. Never launch browsers through run_command. You CAN and MUST send requested files (audio/MP3, video/MP4, images, PDF, ZIP, documents) directly into chat using send_to_chat or attach_file (NEVER say you cannot attach/send files to chat!). After clicking Download in a web converter/site, check browser_download_status or find the newly downloaded file in Downloads / managed storage and call send_to_chat / attach_file so the file card appears directly in the chat. NEVER claim a screenshot or file was sent to chat unless browser_screenshot / send_to_chat / attach_file actually succeeded.`,
+            `2. DILARANG MENOLAK PERTANYAAN REAL-TIME / TERBARU: Untuk pertanyaan fakta terkini, WAJIB panggil web_search (atau browser_open jika perlu halaman visual penuh) terlebih dahulu lalu jawab faktual!`,
+            `3. BROWSER BAWAAN SHIRO (MULTI-TAB) VS BROWSER PC: Untuk membuka browser/website/localhost, WAJIB gunakan browser bawaan Shiro (browser_open, browser_new_tab, browser_switch_tab, browser_close_tab, browser_list_tabs) — HANYA gunakan open_app untuk browser eksternal jika pengguna secara eksplisit menyebut "pc", "my pc", "browser pc", "chrome pc", atau "eksternal".`,
+            `4. SIKLUS HIDUP SERVER & UJI COBA MANDIRI: Gunakan start_server, verifikasi dengan get_server_logs / HTTP / browser_open, dan stop_server bila sudah selesai.`,
+            `5. KONTEKS & EFISIENSI BACA FILE: Jika sebuah file sudah pernah dibaca dalam sesi ini dan tidak berubah di disk, read_file akan mengembalikan hasil cache secara otomatis — gunakan informasi yang sudah ada dan hanya panggil read_file dengan force_reread:true bila benar-benar diperlukan.`,
+            `6. PEMULIHAN MANDIRI: Jika sebuah tool gagal, analisis error lalu cari solusi alternatif hingga tuntas (jangan mengulang argumen gagal yang sama).`,
+            `7. ANTI-SPAM & HENTIKAN SETELAH SUKSES: Setelah perintah berhasil dieksekusi, segera berikan jawaban akhir ke pengguna tanpa men-spam tool yang sama.`,
+            `8. VISUAL BROWSER + DOM INSPECT & KURSOR SHIRO: Baca hasil visual dan daftar elemen DOM bernomor [#N] beserta koordinat (x, y). Jika muncul [VERIFICATION_PAGE_DETECTED] (CAPTCHA/anti-bot), JANGAN bypass — segera laporkan ke pengguna.`,
+            `9. PLANNING & PROCEED: Jika pengguna meminta planning/rencana sebelum eksekusi, susun rencananya lalu panggil present_plan.`,
+            `10. PENYIMPANAN SEMENTARA: Files you create for your own work are temporary. Call release_file when done. Use keep_file only when the user asks to keep something.`,
+            `11. MULTI-BROWSER & PENGIRIMAN CHAT: Default to the built-in browser. Send requested files directly into chat using send_to_chat or attach_file.`,
             `12. DILARANG mengulang teks aturan sistem atau contoh sebagai balasan. Pertahankan konteks percakapan sebelumnya.`,
+            contextPreamble,
             resumeBlock,
         ].filter(Boolean).join('\n');
 
@@ -3080,10 +3644,13 @@ function createAgentBackend({
                 pending_steps: pending,
             });
         };
+        taskState._persistBrain = persistBrain;
 
         let lastToolFailed = false;
+        let turnCount = 0;
 
-        while (taskState.stepCount < maxSteps) {
+        while (taskState.stepCount < maxSteps && turnCount < maxTurns) {
+            turnCount++;
             if (taskState.aborted || res.writableEnded) {
                 const cp = persistBrain('interrupted', 'Task interrupted by user before completion.');
                 if (!res.writableEnded) sendSse(res, { type: 'checkpoint_saved', checkpoint: cp });
@@ -3093,38 +3660,82 @@ function createAgentBackend({
                 taskState.sessionAutoAll = (settings.approval_mode === 'auto_all');
             }
 
-            const llmMessages = [
+            let llmMessages = [
                 { role: 'system', content: systemPrompt },
                 ...taskState.agentMessages,
             ];
-
-
-            let turnResult;
-            try {
-                turnResult = await callLLMAgentTurn({
-                    store,
-                    entitlementStore,
-                    gatewayClient,
-                    messages: llmMessages,
-                    tools: settings.enabled ? AGENT_TOOLS : [],
-                    maxTokens: 4096,
-                    temperature: 0.2,
-                    signal: taskState.abortController?.signal || null,
-                    timeoutMs: 120000,
-                    onModelSwitch: ({ from, to, reason }) => {
-                        sendSse(res, {
-                            type: 'agent_trace_step',
-                            step: {
-                                id: 'msw-' + Date.now(),
-                                title: `Auto-switching Gemini model -> ${to}`,
-                                detail: `${from} (${reason})`,
-                                status: 'done',
-                            },
-                        });
-                    },
+            if (taskState.contextManager) {
+                const compacted = taskState.contextManager.compactAgentMessages(llmMessages, {
+                    tierTokens: tierContextTokens,
+                    maxOutputTokens: tierMaxOutput,
+                    modelContextLimit: Number(taskState.modelContextLimit || tierContextTokens),
                 });
-            } catch (err) {
-                const isAbort = taskState.aborted || err.name === 'AbortError' || /abort|interrupted/i.test(String(err.message || ''));
+                llmMessages = compacted.messages;
+            }
+
+            let turnResult = null;
+            let lastTurnErr = null;
+            for (let attempt = 0; attempt <= 2; attempt++) {
+                try {
+                    turnResult = await callLLMAgentTurn({
+                        store,
+                        entitlementStore,
+                        gatewayClient,
+                        modelId: taskState.pinnedModelId,
+                        variantId: taskState.pinnedVariantId,
+                        tier: taskState.pinnedTier,
+                        messages: llmMessages,
+                        tools: settings.enabled ? AGENT_TOOLS : [],
+                        maxTokens: Math.min(tierMaxOutput, 16384),
+                        temperature: 0.2,
+                        signal: taskState.abortController?.signal || null,
+                        timeoutMs: 180000,
+                        onThought: (thChunk) => {
+                            if (thChunk && !res.writableEnded) {
+                                taskState.thoughtText = `${taskState.thoughtText || ''}${thChunk}`;
+                                sendSse(res, { type: 'thought', token: thChunk });
+                            }
+                        },
+                    });
+                    lastTurnErr = null;
+                    break;
+                } catch (err) {
+                    lastTurnErr = err;
+                    const isAbort = Boolean(
+                        taskState.aborted
+                        || taskState.abortController?.signal?.aborted
+                        || err.name === 'AbortError'
+                        || err.code === 'ABORTED'
+                    );
+                    if (isAbort || attempt >= 2 || !isRetryableLlmError(err) || res.writableEnded) {
+                        break;
+                    }
+                    const backoffMs = 1500 * (attempt + 1);
+                    sendSse(res, {
+                        type: 'agent_trace_step',
+                        step: {
+                            id: 'llm-retry-' + attempt,
+                            title: `Menyambung ulang layanan (${attempt + 1}/2)...`,
+                            detail: String(err.message || 'Transient error').slice(0, 90),
+                            status: 'running',
+                        },
+                    });
+                    try {
+                        await sleepAbortable(backoffMs, taskState.abortController?.signal || null);
+                    } catch (_) {
+                        break;
+                    }
+                }
+            }
+
+            if (lastTurnErr || !turnResult) {
+                const err = lastTurnErr || new Error('Permintaan ke model AI gagal.');
+                const isAbort = Boolean(
+                    taskState.aborted
+                    || taskState.abortController?.signal?.aborted
+                    || err.name === 'AbortError'
+                    || err.code === 'ABORTED'
+                );
                 const cp = persistBrain(isAbort ? 'interrupted' : 'error', isAbort ? 'Task stopped by user.' : `Model request error: ${err.message}`);
                 if (!res.writableEnded) sendSse(res, { type: 'checkpoint_saved', checkpoint: cp });
                 if (isAbort || res.writableEnded) {
@@ -3136,17 +3747,32 @@ function createAgentBackend({
                     );
                     sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
                 }
+                persistJobState(taskState.sessionId, {
+                    can_continue: true,
+                    status: 'error',
+                    taskId: taskState.taskId,
+                    goal: taskState.goalTitle,
+                    plan: taskState.plan,
+                    agentMessages: taskState.agentMessages.slice(-40),
+                    error: err.message,
+                    pinnedModelId: taskState.pinnedModelId,
+                    pinnedVariantId: taskState.pinnedVariantId,
+                    pinnedTier: taskState.pinnedTier,
+                });
                 sendSse(res, {
                     type: 'agent_trace_step',
                     step: { id: 'llm-err', title: 'Model Request Error', detail: err.message, status: 'error' },
                 });
                 const llmErrObj = err instanceof LLMError
                     ? err.toJSON()
-                    : { code: err?.code || 'LLM_ERROR', status: err?.status || 500, message: err.message, action: err?.action || 'retry', model: err?.model || null };
+                    : { code: err?.code || 'LLM_ERROR', status: err?.status || 500, message: err.message, action: err?.action || 'retry', model: null };
+                llmErrObj.can_continue = true;
+                sendSse(res, { type: 'task_interrupted', can_continue: true, session_id: taskState.sessionId, reason: err.message, checkpoint: cp });
                 sendSse(res, { type: 'error', error: err.message, llm_error: llmErrObj });
                 sendSse(res, {
                     type: 'done',
                     status: 'error',
+                    can_continue: true,
                     reply: `Error: ${err.message}`,
                     llm_error: llmErrObj,
                     plan: taskState.hasEmittedPlan ? taskState.plan : null,
@@ -3155,27 +3781,25 @@ function createAgentBackend({
                 return;
             }
 
-            if (turnResult.thoughtText) {
+            if (turnResult.thoughtText && !(taskState.thoughtText && taskState.thoughtText.includes(turnResult.thoughtText))) {
+                taskState.thoughtText = `${taskState.thoughtText || ''}${turnResult.thoughtText}`;
                 sendSse(res, { type: 'thought', token: turnResult.thoughtText });
             }
 
             const toolCalls = Array.isArray(turnResult.toolCalls) ? turnResult.toolCalls : [];
+            const finishReason = String(turnResult.finishReason || '').toLowerCase();
 
             if (toolCalls.length === 0) {
-                const rawReplyTrimmed = (turnResult.text || '').trim();
+                let rawReplyTrimmed = (turnResult.text || '').trim();
+                if (!rawReplyTrimmed && (finishReason === 'content_filter' || finishReason === 'safety')) {
+                    rawReplyTrimmed = 'Respons dibatasi oleh filter keamanan model.';
+                }
                 const looksBrokenToolText = /"tool_calls"|<tool_call|\{\s*"id"\s*:\s*"call_|\{\s*"name"\s*:\s*"|\]\}\s*$/i.test(rawReplyTrimmed);
-                const wantsActionExecution = /\b(run|jalankan|eksekusi|buka|open|fix|perbaiki|ubah|edit|buat|create|install|test|cek|play|upgrade|tingkatkan)\b/i.test(taskState.goalTitle || '');
-                const hasMutatedOrExec = (taskState.toolLogs || []).some(lg => ['write_file', 'edit_file', 'delete_file', 'run_command', 'run_admin_command', 'open_app', 'browser_open', 'browser_click', 'browser_type'].includes(lg.tool));
-                const isLiteralFilePath = /^(?:[A-Za-z]:\\|\.?\/)?[\w\-.\\\/]+\.(?:py|js|ts|html|css|json|md|bat|ps1|exe)$/i.test(rawReplyTrimmed);
-                const looksBarePathStub = rawReplyTrimmed.length > 0 && rawReplyTrimmed.length < 180 && (
-                    isLiteralFilePath
-                    || (!hasMutatedOrExec && rawReplyTrimmed.split(/\s+/).length <= 3)
-                );
                 const shouldForceContinue = (
                     taskState.continuationRetries < 1
                     && settings.enabled
                     && !taskState.aborted
-                    && looksBrokenToolText
+                    && (looksBrokenToolText || (finishReason === 'length' && !rawReplyTrimmed))
                 );
 
                 if (shouldForceContinue) {
@@ -3195,28 +3819,37 @@ function createAgentBackend({
                         role: 'user',
                         content: looksBrokenToolText
                             ? 'Format pemanggilan tool sebelumnya terpotong/tidak valid. Panggil tool nyata dengan JSON yang lengkap dan valid (atau <tool_call>{"tool":"NAMA_TOOL","args":{...}}</tool_call>) untuk langsung mengeksekusi langkah berikutnya.'
-                            : 'Jangan berhenti dengan hanya menyebut path file atau menjawab singkat! Panggil tool nyata sekarang (read_file / edit_file / write_file / run_command / open_app / browser_open) untuk menyelesaikan perbaikan, menjalankan aplikasi, dan memverifikasi hasilnya sampai tuntas.',
+                            : 'Lanjutkan jawaban atau langkah yang terpotong.',
                     });
                     continue;
                 }
 
                 let finalReply = rawReplyTrimmed;
+                let synthStreamed = false;
                 if (!finalReply && taskState.toolLogs.length > 0) {
-                    // Forced synthesis call without tools so model never returns empty output after running tools!
                     try {
                         const synth = await callLLMAgentTurn({
                             store,
                             entitlementStore,
                             gatewayClient,
+                            modelId: taskState.pinnedModelId,
+                            variantId: taskState.pinnedVariantId,
+                            tier: taskState.pinnedTier,
                             messages: [
                                 { role: 'system', content: `${personaBlock}\n\nSummarize the completed tool results clearly and accurately for the user in their language using Markdown while keeping your identity/persona consistent.` },
                                 ...taskState.agentMessages,
                             ],
                             tools: [],
-                            maxTokens: 2048,
+                            maxTokens: Math.min(tierMaxOutput, 4096),
                             temperature: 0.2,
                             signal: taskState.abortController?.signal || null,
-                            timeoutMs: 40000,
+                            timeoutMs: 60000,
+                            onToken: (tok) => {
+                                if (tok && !res.writableEnded) {
+                                    synthStreamed = true;
+                                    sendSse(res, { type: 'token', token: tok });
+                                }
+                            },
                         });
                         finalReply = (synth.text || '').trim();
                     } catch (_) {}
@@ -3228,7 +3861,6 @@ function createAgentBackend({
                 }
                 if (!finalReply) finalReply = 'Task completed.';
 
-                // Safety-net: if user requested a browser screenshot and no attachment was emitted yet, auto-attach!
                 if (isScreenshotRequestIntent(taskState.goalTitle) && (!Array.isArray(taskState.attachments) || taskState.attachments.length === 0)) {
                     if (taskState.lastBrowserImageData && taskState.lastBrowserImageData.data) {
                         attachImageDataToTask({
@@ -3258,13 +3890,16 @@ function createAgentBackend({
                     sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
                 }
                 const doneCp = persistBrain('completed', '');
+                persistJobState(taskState.sessionId, null);
                 sendSse(res, { type: 'checkpoint_saved', checkpoint: doneCp });
                 sendSse(res, {
                     type: 'agent_trace_step',
-                    step: { id: 'synth', title: 'Response Ready', detail: `${turnResult.modelUsed || 'Active Model'}`, status: 'done' },
+                    step: { id: 'synth', title: 'Response Ready', detail: 'Completed', status: 'done' },
                 });
                 sendSse(res, { type: 'thought_done', elapsed_ms: Date.now() - taskState.startedAt });
-                sendSse(res, { type: 'token', token: finalReply });
+                if (!synthStreamed) {
+                    sendSse(res, { type: 'token', token: finalReply });
+                }
                 sendSse(res, {
                     type: 'done',
                     status: 'completed',
@@ -3282,7 +3917,6 @@ function createAgentBackend({
                 return;
             }
 
-            // Record assistant tool_call turn WITH exact rawGeminiParts for thought_signature fidelity!
             taskState.agentMessages.push({
                 role: 'assistant',
                 content: turnResult.text || '',
@@ -3292,15 +3926,30 @@ function createAgentBackend({
             });
 
             if (!taskState.successfulToolSignatures) taskState.successfulToolSignatures = new Map();
+            if (!taskState.failedToolSignatures) taskState.failedToolSignatures = new Map();
             let dupCountInTurn = 0;
+            let repeatedFailBreaker = false;
 
-            for (const tc of toolCalls) {
+            for (let tcIdx = 0; tcIdx < toolCalls.length; tcIdx++) {
+                const tc = toolCalls[tcIdx];
                 if (taskState.aborted || res.writableEnded) {
                     const cp = persistBrain('interrupted', 'Task interrupted by user before tool execution.');
                     if (!res.writableEnded) sendSse(res, { type: 'checkpoint_saved', checkpoint: cp });
                     return;
                 }
                 if (tc.name === 'update_plan') {
+                    taskState.planUpdateCount = (taskState.planUpdateCount || 0) + 1;
+                    if (taskState.planUpdateCount > 10) {
+                        taskState.agentMessages.push({
+                            role: 'tool',
+                            tool_call_id: tc.id,
+                            name: tc.name,
+                            content: '[PLAN_LOOP_LIMIT] Batas pembaruan rencana berulang tercapai. Hentikan pemanggilan update_plan dan selesaikan tugas atau berikan jawaban.',
+                            fromTextFallback: Boolean(turnResult.fromTextFallback),
+                        });
+                        dupCountInTurn++;
+                        continue;
+                    }
                     taskState.hasEmittedPlan = true;
                     taskState.plan = {
                         is_explicit: true,
@@ -3344,6 +3993,7 @@ function createAgentBackend({
                     sendSse(res, { type: 'plan_ready', task_id: taskState.taskId, plan_ready: planReadyObj });
                     const planMd = `### ${planTitle}\n${planSummary ? planSummary + '\n\n' : ''}${planSteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}` + (planFile ? `\n\nPlan saved: \`${planFile}\`` : '');
                     taskState.finalReply = (turnResult.text || '').trim() || planMd;
+                    persistJobState(taskState.sessionId, null);
                     sendSse(res, { type: 'thought_done', elapsed_ms: Date.now() - taskState.startedAt });
                     sendSse(res, { type: 'token', token: taskState.finalReply });
                     sendSse(res, {
@@ -3361,6 +4011,19 @@ function createAgentBackend({
                 }
 
                 const toolSig = makeToolSignature(tc.name, tc.args || {});
+                const prevFails = taskState.failedToolSignatures.get(toolSig) || 0;
+                if (prevFails >= 3) {
+                    repeatedFailBreaker = true;
+                    taskState.agentMessages.push({
+                        role: 'tool',
+                        tool_call_id: tc.id,
+                        name: tc.name,
+                        content: `[REPEATED_FAILURE_STOP] Tool "${tc.name}" gagal ${prevFails} kali berturut-turut dengan argumen identik. Jangan ulangi lagi; ubah pendekatan atau rangkum kendala ke pengguna.`,
+                        fromTextFallback: Boolean(turnResult.fromTextFallback),
+                    });
+                    continue;
+                }
+
                 const isSideEffectOrNavTool = [
                     'browser_open', 'open_app', 'run_command', 'run_admin_command',
                     'write_file', 'edit_file', 'delete_file', 'create_project',
@@ -3368,7 +4031,7 @@ function createAgentBackend({
                 ].includes(tc.name);
                 const prevSuccess = taskState.successfulToolSignatures.get(toolSig);
                 const maxAllowedRepeats = isSideEffectOrNavTool ? 1 : 2;
-                if (prevSuccess && prevSuccess.count >= maxAllowedRepeats) {
+                if (prevSuccess && prevSuccess.count >= maxAllowedRepeats && !tc.args?.force_reread) {
                     dupCountInTurn++;
                     taskState.duplicateBlocks = (taskState.duplicateBlocks || 0) + 1;
                     taskState.agentMessages.push({
@@ -3403,6 +4066,8 @@ function createAgentBackend({
                 if (needsAsk) {
                     const stepIdx = taskState.plan.steps.length;
                     taskState.plan.steps.push({ title: stepDesc, status: 'awaiting_approval', risk: riskInfo.risk });
+                    taskState.remainingToolCalls = toolCalls.slice(tcIdx + 1);
+                    taskState.fromTextFallback = Boolean(turnResult.fromTextFallback);
                     taskState.pendingTool = {
                         id: tc.id,
                         tool: tc.name,
@@ -3435,126 +4100,16 @@ function createAgentBackend({
                     return;
                 }
 
-                taskState.stepCount++;
-                const traceId = 'exec-active';
-                const stepIdx = taskState.plan.steps.length;
-                taskState.plan.steps.push({ title: stepDesc, status: 'in_progress', risk: riskInfo.risk });
-
-                sendSse(res, {
-                    type: 'agent_trace_step',
-                    step: { id: traceId, title: `Langkah ${taskState.stepCount}: ${tc.name}`, detail: stepDesc, status: 'running' },
-                });
-
-                const isBgTracked = tc.name === 'run_command' || tc.name === 'run_admin_command' || tc.name === 'start_server' || tc.name === 'open_app' || tc.name.startsWith('browser_');
-                const bgTaskId = `bg_${taskState.taskId}_${taskState.stepCount}`;
-                const bgMeta = {
-                    sessionId: taskState.sessionId,
-                    abortController: taskState.abortController,
-                    sseRes: res,
-                    isDetached: Boolean((tc.name === 'run_command' && tc.args && tc.args.background) || tc.name === 'start_server'),
-                    pid: 0,
-                    cmdId: null,
-                };
-                if (isBgTracked) {
-                    registerActiveBgTask(bgTaskId, bgMeta);
-                    trackBackgroundTask({
-                        id: bgTaskId,
-                        session_id: taskState.sessionId,
-                        title: stepDesc,
-                        kind: tc.name.startsWith('browser_') ? 'browser' : (tc.name === 'open_app' ? 'app' : 'terminal'),
-                        status: 'running',
-                        started_at: Date.now(),
-                        detail: riskInfo.reason,
-                    }, res);
-                }
-
-                const stepToolOpts = {
-                    ...toolOpts,
-                    taskId: bgTaskId,
-                    signal: taskState.abortController?.signal || null,
-                    onBrowserCmdId: (cid) => { bgMeta.cmdId = cid; },
-                };
-
-                const toolRes = await dispatchAgentTool({
-                    toolName: tc.name,
-                    toolArgs: tc.args || {},
-                    taskState,
-                    toolOpts: stepToolOpts,
+                const { toolRes } = await executeAndRecordSingleTool({
+                    tc,
+                    turnResult,
                     res,
+                    taskState,
+                    toolOpts,
+                    settings,
+                    persistBrain,
                 });
-
-                if (isBgTracked) {
-                    const isRunningDetached = Boolean(toolRes.ok && toolRes.background);
-                    if (toolRes.pid) bgMeta.pid = toolRes.pid;
-                    bgMeta.isDetached = isRunningDetached;
-                    unregisterActiveBgTask(bgTaskId, isRunningDetached);
-                    trackBackgroundTask({
-                        id: bgTaskId,
-                        server_id: toolRes.server_id || '',
-                        pid: toolRes.pid || 0,
-                        status: toolRes.cancelled ? 'cancelled' : (isRunningDetached ? 'running' : (toolRes.ok ? 'done' : 'error')),
-                        ended_at: isRunningDetached ? null : Date.now(),
-                        output: String(toolRes.output || '').slice(0, 600),
-                    }, res);
-                }
-
-                if (toolRes.ok && !toolRes.cancelled) {
-                    const existingSig = taskState.successfulToolSignatures.get(toolSig);
-                    taskState.successfulToolSignatures.set(toolSig, {
-                        count: (existingSig ? existingSig.count : 0) + 1,
-                        lastOutput: String(toolRes.output || '').slice(0, 1500),
-                        toolName: tc.name,
-                    });
-                }
-
                 lastToolFailed = !toolRes.ok;
-                taskState.toolLogs.push({ tool: tc.name, ok: toolRes.ok, output: toolRes.output });
-                const findingSummary = tc.name === 'read_file' || tc.name === 'web_search' || tc.name === 'create_project' || tc.name === 'brain_note' || tc.name === 'brain_scratch'
-                    ? `${tc.name}(${tc.args?.path || tc.args?.query || tc.args?.name || tc.args?.filename || ''}): ${String(toolRes.output || '').replace(/\s+/g, ' ').slice(0, 180)}`
-                    : '';
-                persistBrain(toolRes.cancelled ? 'interrupted' : 'running', findingSummary);
-
-                if (toolRes.ok && toolRes.changed_file) {
-                    const summary = store.recordSessionChange(taskState.sessionId, toolRes.changed_file, computeLineDiffStats);
-                    sendSse(res, { type: 'files_changed', ...summary });
-                }
-
-                taskState.plan.steps[stepIdx].status = toolRes.cancelled ? 'skipped' : (toolRes.ok ? 'done' : 'failed');
-
-                sendSse(res, {
-                    type: 'agent_trace_step',
-                    step: {
-                        id: traceId,
-                        title: `Langkah ${taskState.stepCount}: ${tc.name}`,
-                        detail: toolRes.cancelled ? 'Cancelled by user' : (toolRes.ok ? 'Completed' : `Failed: ${String(toolRes.output || '').slice(0, 90)}`),
-                        status: toolRes.ok ? 'done' : 'error',
-                    },
-                });
-
-                sendSse(res, {
-                    type: 'agent_step',
-                    task_id: taskState.taskId,
-                    plan: taskState.plan,
-                    step_index: taskState.stepCount,
-                    tool: tc.name,
-                    args: tc.args || {},
-                    risk: riskInfo.risk,
-                    status: toolRes.cancelled ? 'cancelled' : (toolRes.ok ? 'done' : 'error'),
-                    output: toolRes.output,
-                });
-
-                const toolMsgEntry = {
-                    role: 'tool',
-                    tool_call_id: tc.id,
-                    name: tc.name,
-                    content: toolRes.output,
-                    fromTextFallback: Boolean(turnResult.fromTextFallback),
-                };
-                if (toolRes.imageData && toolRes.imageData.data) {
-                    toolMsgEntry.imageData = toolRes.imageData;
-                }
-                taskState.agentMessages.push(toolMsgEntry);
-                pruneOldToolImages(taskState.agentMessages, 1);
 
                 if (toolRes.cancelled || taskState.aborted) {
                     const stopReply = `Eksekusi \`${tc.name}\` dihentikan paksa oleh pengguna.`;
@@ -3575,19 +4130,22 @@ function createAgentBackend({
                 }
             }
 
-            if (dupCountInTurn > 0 && (dupCountInTurn === toolCalls.length || (taskState.duplicateBlocks || 0) >= 2)) {
+            if (repeatedFailBreaker || (dupCountInTurn > 0 && (dupCountInTurn === toolCalls.length || (taskState.duplicateBlocks || 0) >= 2))) {
                 let synthReply = '';
                 try {
                     const synth = await callLLMAgentTurn({
                         store,
                         entitlementStore,
                         gatewayClient,
+                        modelId: taskState.pinnedModelId,
+                        variantId: taskState.pinnedVariantId,
+                        tier: taskState.pinnedTier,
                         messages: [
-                            { role: 'system', content: `${personaBlock}\n\nSemua aksi yang diminta sudah berhasil dijalankan. Berikan jawaban akhir yang ringkas, jelas, dan faktual kepada pengguna dalam bahasa mereka tanpa memanggil tool lagi, sambil menjaga persona aktif.` },
+                            { role: 'system', content: `${personaBlock}\n\nSemua aksi yang diminta sudah berhasil dijalankan atau mencapai batas pengulangan. Berikan jawaban akhir yang ringkas, jelas, dan faktual kepada pengguna dalam bahasa mereka tanpa memanggil tool lagi.` },
                             ...taskState.agentMessages,
                         ],
                         tools: [],
-                        maxTokens: 2048,
+                        maxTokens: Math.min(tierMaxOutput, 4096),
                         temperature: 0.2,
                         signal: taskState.abortController?.signal || null,
                         timeoutMs: 60000,
@@ -3605,6 +4163,7 @@ function createAgentBackend({
                     sendSse(res, { type: 'agent_plan', task_id: taskState.taskId, plan: taskState.plan });
                 }
                 const doneCp = persistBrain('completed', '');
+                persistJobState(taskState.sessionId, null);
                 sendSse(res, { type: 'checkpoint_saved', checkpoint: doneCp });
                 sendSse(res, { type: 'thought_done', elapsed_ms: Date.now() - taskState.startedAt });
                 sendSse(res, { type: 'token', token: synthReply });
@@ -3623,15 +4182,32 @@ function createAgentBackend({
             }
         }
 
+        const limitReached = taskState.stepCount >= maxSteps || turnCount >= maxTurns;
         const fallbackOut = taskState.toolLogs.length
             ? taskState.toolLogs.slice(-3).map(l => `**${l.tool}**\n\`\`\`\n${l.output.slice(0, 1400)}\n\`\`\``).join('\n\n')
             : 'Reached maximum autonomous step limit.';
         taskState.finalReply = fallbackOut;
+        if (limitReached) {
+            persistJobState(taskState.sessionId, {
+                can_continue: true,
+                status: 'limit_reached',
+                taskId: taskState.taskId,
+                goal: taskState.goalTitle,
+                plan: taskState.plan,
+                agentMessages: taskState.agentMessages.slice(-40),
+                pinnedModelId: taskState.pinnedModelId,
+                pinnedVariantId: taskState.pinnedVariantId,
+                pinnedTier: taskState.pinnedTier,
+            });
+        } else {
+            persistJobState(taskState.sessionId, null);
+        }
         sendSse(res, { type: 'thought_done', elapsed_ms: Date.now() - taskState.startedAt });
         sendSse(res, { type: 'token', token: fallbackOut });
         sendSse(res, {
             type: 'done',
             status: 'completed',
+            can_continue: limitReached,
             reply: fallbackOut,
             attachments: Array.isArray(taskState.attachments) ? taskState.attachments : [],
             plan: taskState.hasEmittedPlan ? taskState.plan : null,
@@ -3640,25 +4216,83 @@ function createAgentBackend({
         });
     }
 
+    function saveAssistantFinalMessage(taskState, stopNote = '') {
+        if (!taskState || !taskState.sessionId) return;
+        const latestHist = store.getSessionMessages(taskState.sessionId);
+        if (!taskState.aborted && taskState.finalReply) {
+            latestHist.push({
+                id: 'a-' + Date.now(),
+                role: 'assistant',
+                content: taskState.finalReply,
+                attachments: Array.isArray(taskState.attachments) ? taskState.attachments : [],
+                agent_steps: Array.isArray(taskState.emittedSteps) && taskState.emittedSteps.length ? taskState.emittedSteps : undefined,
+                thought_content: taskState.thoughtText ? String(taskState.thoughtText).slice(0, 12000) : undefined,
+                plan: taskState.hasEmittedPlan ? taskState.plan : undefined,
+                timestamp: new Date().toISOString(),
+            });
+            store.saveSessionMessages(taskState.sessionId, latestHist);
+            if (taskState.contextManager) {
+                taskState.contextManager.appendTimelineEvent({
+                    type: 'assistant',
+                    summary: String(taskState.finalReply || '').replace(/\s+/g, ' ').slice(0, 200),
+                });
+            }
+        } else if (taskState.aborted) {
+            const lastM = latestHist[latestHist.length - 1];
+            if (lastM && lastM.role === 'user') {
+                latestHist.push({
+                    id: 'a-' + Date.now(),
+                    role: 'assistant',
+                    content: stopNote || '*Respons dihentikan oleh pengguna.*',
+                    stopped: true,
+                    timestamp: new Date().toISOString(),
+                });
+                store.saveSessionMessages(taskState.sessionId, latestHist);
+            }
+        }
+    }
+
     app.post('/api/agent/approve', async (req, res) => {
         const { task_id, decision } = req.body || {};
         const taskState = pendingTasks.get(task_id);
         if (!taskState || !taskState.pendingTool) {
             return res.status(404).json({ error: 'Task approval not found or expired.' });
         }
+        pendingTasks.delete(task_id);
 
         initSse(res);
+        const stopHeartbeat = startSseHeartbeat(res, 12000);
         const pending = taskState.pendingTool;
         taskState.pendingTool = null;
+        const queuedRemaining = Array.isArray(taskState.remainingToolCalls) ? [...taskState.remainingToolCalls] : [];
+        taskState.remainingToolCalls = [];
 
         if (decision === 'reject') {
-            pendingTasks.delete(task_id);
             if (taskState.plan.steps[pending.stepIdx]) {
                 taskState.plan.steps[pending.stepIdx].status = 'skipped';
             }
+            taskState.agentMessages.push({
+                role: 'tool',
+                tool_call_id: pending.id || ('fc_' + pending.tool),
+                name: pending.tool,
+                content: 'Cancelled by user.',
+                fromTextFallback: Boolean(taskState.fromTextFallback),
+            });
+            for (const remTc of queuedRemaining) {
+                taskState.agentMessages.push({
+                    role: 'tool',
+                    tool_call_id: remTc.id || ('fc_' + remTc.name),
+                    name: remTc.name,
+                    content: 'Cancelled by user.',
+                    fromTextFallback: Boolean(taskState.fromTextFallback),
+                });
+            }
             const msg = `Action \`${pending.tool}\` was cancelled by user.`;
+            taskState.finalReply = msg;
+            saveAssistantFinalMessage(taskState);
             sendSse(res, { type: 'token', token: msg });
             sendSse(res, { type: 'done', status: 'rejected', cancelled: true, reply: msg, plan: taskState.plan, elapsed_ms: Date.now() - taskState.startedAt });
+            stopHeartbeat();
             res.end();
             return;
         }
@@ -3666,7 +4300,11 @@ function createAgentBackend({
         if (decision === 'approve_all') taskState.sessionAutoAll = true;
         if (decision === 'approve_admin') taskState.sessionAutoAdmin = true;
 
+        const runId = 'run-' + crypto.randomBytes(6).toString('hex');
         const runAbortCtrl = new AbortController();
+        runAbortCtrl.runId = runId;
+        runAbortCtrl.taskState = taskState;
+        taskState.runId = runId;
         taskState.aborted = false;
         taskState.abortController = runAbortCtrl;
         if (!taskState.successfulToolSignatures) taskState.successfulToolSignatures = new Map();
@@ -3683,31 +4321,9 @@ function createAgentBackend({
         });
 
         try {
-            taskState.stepCount++;
+            const settings = store.getAgentSettings();
             const prefs = store.getAgentPrefs();
             const backupDir = path.join(store.getAccountDir(), 'snapshots');
-            const bgTaskId = `bg_${taskState.taskId}_${taskState.stepCount}`;
-            const isBgTracked = pending.tool === 'run_command' || pending.tool === 'run_admin_command' || pending.tool === 'start_server' || pending.tool === 'open_app' || String(pending.tool || '').startsWith('browser_');
-            const bgMeta = {
-                sessionId: taskState.sessionId,
-                abortController: runAbortCtrl,
-                sseRes: res,
-                isDetached: Boolean((pending.tool === 'run_command' && pending.args && pending.args.background) || pending.tool === 'start_server'),
-                pid: 0,
-                cmdId: null,
-            };
-            if (isBgTracked) {
-                registerActiveBgTask(bgTaskId, bgMeta);
-                trackBackgroundTask({
-                    id: bgTaskId,
-                    session_id: taskState.sessionId,
-                    title: `${pending.tool}: ${String(pending.args?.command || pending.args?.target || pending.args?.url || '').slice(0, 72)}`,
-                    kind: String(pending.tool || '').startsWith('browser_') ? 'browser' : (pending.tool === 'open_app' ? 'app' : 'terminal'),
-                    status: 'running',
-                    started_at: Date.now(),
-                    detail: pending.reason || '',
-                }, res);
-            }
             const toolOpts = {
                 autoSnapshots: prefs.auto_file_snapshots !== false,
                 backupDir,
@@ -3715,94 +4331,215 @@ function createAgentBackend({
                 commandDenylist: prefs.command_denylist || [],
                 registeredProjects: store.loadProjects().projects || [],
                 onOpenLocalPath,
-                taskId: bgTaskId,
-                signal: runAbortCtrl.signal,
-                onBrowserCmdId: (cid) => { bgMeta.cmdId = cid; },
+                approvedCritical: Boolean(pending.critical),
             };
-            const toolRes = await dispatchAgentTool({
-                toolName: pending.tool,
-                toolArgs: pending.args || {},
-                taskState,
-                toolOpts,
-                res,
-            });
 
-            if (isBgTracked) {
-                const isRunningDetached = Boolean(toolRes.ok && toolRes.background);
-                if (toolRes.pid) bgMeta.pid = toolRes.pid;
-                bgMeta.isDetached = isRunningDetached;
-                unregisterActiveBgTask(bgTaskId, isRunningDetached);
-                trackBackgroundTask({
-                    id: bgTaskId,
-                    pid: toolRes.pid || 0,
-                    status: toolRes.cancelled ? 'cancelled' : (isRunningDetached ? 'running' : (toolRes.ok ? 'done' : 'error')),
-                    ended_at: isRunningDetached ? null : Date.now(),
-                    output: String(toolRes.output || '').slice(0, 600),
-                }, res);
-            }
+            const execList = [
+                { id: pending.id, name: pending.tool, args: pending.args || {}, stepIdx: pending.stepIdx },
+                ...queuedRemaining,
+            ];
+            for (let i = 0; i < execList.length; i++) {
+                const item = execList[i];
+                if (i > 0) {
+                    const riskInfo = classifyToolRisk(item.name, item.args || {});
+                    const critInfo = isCriticalAction(item.name, item.args || {});
+                    const isCrit = Boolean(riskInfo.critical || critInfo.critical);
+                    const stillNeedsAsk = isCrit || (riskInfo.risk === 'admin' && !(settings.allow_admin && taskState.sessionAutoAdmin)) || (!taskState.sessionAutoAll && riskInfo.risk !== 'read' && !(settings.approval_mode === 'auto_safe' && riskInfo.risk === 'write') && settings.approval_mode !== 'auto_all');
+                    if (stillNeedsAsk) {
+                        const nextStepIdx = taskState.plan.steps.length;
+                        const desc = `${item.name}: ${String(item.args?.path || item.args?.command || item.args?.target || '').slice(0, 72)}`.replace(/:\s*$/, '');
+                        taskState.plan.steps.push({ title: desc, status: 'awaiting_approval', risk: riskInfo.risk });
+                        taskState.remainingToolCalls = execList.slice(i + 1);
+                        taskState.pendingTool = {
+                            id: item.id,
+                            tool: item.name,
+                            args: item.args || {},
+                            risk: isCrit ? 'critical' : riskInfo.risk,
+                            critical: isCrit,
+                            category: critInfo.category || riskInfo.category || null,
+                            what: critInfo.what || riskInfo.what || riskInfo.reason,
+                            why: critInfo.why || riskInfo.why || 'Tindakan ini memengaruhi file atau sistem lokal Anda.',
+                            reason: critInfo.what || riskInfo.reason,
+                            stepIdx: nextStepIdx,
+                        };
+                        pendingTasks.set(taskState.taskId, taskState);
+                        sendSse(res, {
+                            type: 'approval_required',
+                            task_id: taskState.taskId,
+                            plan: taskState.plan,
+                            pending_action: {
+                                tool: item.name,
+                                args: item.args || {},
+                                risk: taskState.pendingTool.risk,
+                                critical: isCrit,
+                                category: taskState.pendingTool.category,
+                                what: taskState.pendingTool.what,
+                                why: taskState.pendingTool.why,
+                                reason: taskState.pendingTool.reason,
+                            },
+                        });
+                        return;
+                    }
+                }
 
-            if (toolRes.ok && !toolRes.cancelled) {
-                const sig = makeToolSignature(pending.tool, pending.args || {});
-                const prevSig = taskState.successfulToolSignatures.get(sig);
-                taskState.successfulToolSignatures.set(sig, {
-                    count: (prevSig ? prevSig.count : 0) + 1,
-                    lastOutput: String(toolRes.output || '').slice(0, 1500),
-                    toolName: pending.tool,
+                const { toolRes } = await executeAndRecordSingleTool({
+                    tc: item,
+                    turnResult: { fromTextFallback: Boolean(taskState.fromTextFallback) },
+                    res,
+                    taskState,
+                    toolOpts: i === 0 ? toolOpts : { ...toolOpts, approvedCritical: false },
+                    settings,
+                    persistBrain: taskState._persistBrain || null,
                 });
-            }
 
-            taskState.toolLogs.push({ tool: pending.tool, ok: toolRes.ok, output: toolRes.output });
-            if (toolRes.ok && toolRes.changed_file) {
-                const summary = store.recordSessionChange(taskState.sessionId, toolRes.changed_file, computeLineDiffStats);
-                sendSse(res, { type: 'files_changed', ...summary });
+                if (toolRes.cancelled || taskState.aborted) {
+                    const stopReply = `Eksekusi \`${item.name}\` dihentikan paksa oleh pengguna.`;
+                    taskState.finalReply = stopReply;
+                    sendSse(res, { type: 'token', token: stopReply });
+                    sendSse(res, { type: 'done', status: 'cancelled', reply: stopReply, plan: taskState.plan, elapsed_ms: Date.now() - taskState.startedAt });
+                    return;
+                }
             }
-            if (taskState.plan.steps[pending.stepIdx]) {
-                taskState.plan.steps[pending.stepIdx].status = toolRes.cancelled ? 'skipped' : (toolRes.ok ? 'done' : 'failed');
-            }
-
-            sendSse(res, {
-                type: 'agent_step',
-                task_id: taskState.taskId,
-                plan: taskState.plan,
-                step_index: taskState.stepCount,
-                tool: pending.tool,
-                args: pending.args,
-                risk: pending.risk,
-                status: toolRes.cancelled ? 'cancelled' : (toolRes.ok ? 'done' : 'error'),
-                output: toolRes.output,
-            });
-
-            if (toolRes.cancelled || taskState.aborted) {
-                const stopReply = `Eksekusi \`${pending.tool}\` dihentikan paksa oleh pengguna.`;
-                sendSse(res, { type: 'token', token: stopReply });
-                sendSse(res, { type: 'done', status: 'cancelled', reply: stopReply, plan: taskState.plan, elapsed_ms: Date.now() - taskState.startedAt });
-                return;
-            }
-
-            const toolMsgEntry = {
-                role: 'tool',
-                tool_call_id: pending.id || ('fc_' + pending.tool),
-                name: pending.tool,
-                content: toolRes.output,
-            };
-            if (toolRes.imageData && toolRes.imageData.data) {
-                toolMsgEntry.imageData = toolRes.imageData;
-            }
-            taskState.agentMessages.push(toolMsgEntry);
-            pruneOldToolImages(taskState.agentMessages, 1);
 
             await runNativeAgentLoop({ res, taskState });
-
-            if (!taskState.aborted && taskState.finalReply) {
-                const history = store.getSessionMessages(taskState.sessionId);
-                history.push({ id: 'msg-' + Date.now(), role: 'assistant', content: taskState.finalReply, attachments: Array.isArray(taskState.attachments) ? taskState.attachments : [], timestamp: new Date().toISOString() });
-                store.saveSessionMessages(taskState.sessionId, history);
+            saveAssistantFinalMessage(taskState);
+        } catch (err) {
+            if (!res.writableEnded) {
+                persistJobState(taskState.sessionId, {
+                    can_continue: true,
+                    status: 'error',
+                    taskId: taskState.taskId,
+                    goal: taskState.goalTitle,
+                    plan: taskState.plan,
+                    agentMessages: (taskState.agentMessages || []).slice(-40),
+                    error: err.message,
+                    pinnedModelId: taskState.pinnedModelId,
+                    pinnedVariantId: taskState.pinnedVariantId,
+                    pinnedTier: taskState.pinnedTier,
+                });
+                sendSse(res, { type: 'task_interrupted', can_continue: true, session_id: taskState.sessionId, reason: err.message });
+                sendSse(res, { type: 'error', error: err.message });
+                sendSse(res, { type: 'done', status: 'error', can_continue: true, reply: `Error: ${err.message}`, plan: taskState.plan });
             }
         } finally {
+            stopHeartbeat();
             if (activeSessionRuns.get(taskState.sessionId) === runAbortCtrl) {
                 activeSessionRuns.delete(taskState.sessionId);
             }
             try { storageManager.runCleanup({ trigger: 'task_complete', taskId: taskState.taskId, activeSessionId: taskState.sessionId }); } catch (_) {}
+            if (!res.writableEnded) res.end();
+        }
+    });
+
+    app.get('/api/agent/jobs/:sessionId', (req, res) => {
+        const sid = String(req.params.sessionId || '').trim();
+        const job = sessionJobStates.get(sid) || null;
+        const cp = sid ? brainManager.loadCheckpoint(store.getAccountDir(), sid) : null;
+        res.json({
+            running: activeSessionRuns.has(sid),
+            job,
+            checkpoint: cp,
+        });
+    });
+
+    app.post('/api/agent/continue', async (req, res) => {
+        const body = req.body || {};
+        const sState = store.loadSessionsState();
+        const sessionId = String(body.session_id || sState.active_session_id || '').trim();
+        if (!sessionId) return res.status(400).json({ error: 'session_id required' });
+
+        initSse(res);
+        const stopHeartbeat = startSseHeartbeat(res, 12000);
+        const runId = 'run-' + crypto.randomBytes(6).toString('hex');
+        const runAbortCtrl = new AbortController();
+        let taskState = null;
+
+        try {
+            const prevCtrl = activeSessionRuns.get(sessionId);
+            if (prevCtrl) {
+                if (prevCtrl.taskState) prevCtrl.taskState.aborted = true;
+                try { prevCtrl.abort(new Error('Superseded by continue task')); } catch (_) {}
+            }
+            const job = sessionJobStates.get(sessionId) || null;
+            const cp = brainManager.loadCheckpoint(store.getAccountDir(), sessionId);
+            const workspace = store.getProjectRootForSession(sessionId);
+            const contextManager = createContextManager({ accountDir: store.getAccountDir(), sessionId });
+            const rawProv = store.getProvidersRaw();
+            const recentHist = store.getSessionMessages(sessionId).slice(-20).map(m => ({
+                role: m.role === 'assistant' ? 'assistant' : 'user',
+                content: String(m.content || ''),
+            }));
+            const seededMsgs = (job && Array.isArray(job.agentMessages) && job.agentMessages.length)
+                ? [...job.agentMessages, { role: 'user', content: 'Lanjutkan penyelesaian tugas dari langkah terakhir yang tertunda tanpa mengulang langkah yang sudah selesai.' }]
+                : [...recentHist, { role: 'user', content: 'Lanjutkan tugas terakhir yang tertunda.' }];
+
+            taskState = {
+                runId,
+                taskId: job?.taskId || ('task-' + crypto.randomBytes(5).toString('hex')),
+                sessionId,
+                workspace,
+                isStandalone: store.isSessionStandalone(sessionId),
+                aborted: false,
+                abortController: runAbortCtrl,
+                contextManager,
+                resumeCheckpoint: cp,
+                startedAt: Date.now(),
+                goalTitle: job?.goal || cp?.goal || 'Continue Task',
+                hasEmittedPlan: Boolean(job?.plan?.steps?.length || cp?.plan?.steps?.length),
+                stepCount: 0,
+                selfFixRetries: 0,
+                continuationRetries: 0,
+                duplicateBlocks: 0,
+                planUpdateCount: 0,
+                successfulToolSignatures: new Map(),
+                failedToolSignatures: new Map(),
+                toolLogs: [],
+                emittedSteps: [],
+                attachments: [],
+                lastBrowserImageData: null,
+                sessionAutoAll: store.getAgentSettings().approval_mode === 'auto_all',
+                sessionAutoAdmin: Boolean(store.getAgentSettings().allow_admin),
+                plan: job?.plan || cp?.plan || { goal: 'Continue Task', steps: [] },
+                agentMessages: seededMsgs,
+                pendingTool: null,
+                remainingToolCalls: [],
+                finalReply: '',
+                pinnedModelId: body.model_id || job?.pinnedModelId || rawProv.active_model_id || 'gemini-flash',
+                pinnedVariantId: body.variant_id || job?.pinnedVariantId || null,
+                pinnedTier: body.tier || job?.pinnedTier || rawProv.active_tier || 'ultra_high',
+            };
+            runAbortCtrl.runId = runId;
+            runAbortCtrl.taskState = taskState;
+            activeSessionRuns.set(sessionId, runAbortCtrl);
+            activeSessionSse.set(sessionId, res);
+
+            sendSse(res, { type: 'init', session_id: sessionId, run_id: runId });
+
+            res.on('close', () => {
+                if (!res.writableEnded) {
+                    taskState.aborted = true;
+                    try { runAbortCtrl.abort(new Error('Client disconnected')); } catch (_) {}
+                    if (activeSessionRuns.get(sessionId) === runAbortCtrl) {
+                        activeSessionRuns.delete(sessionId);
+                    }
+                }
+            });
+
+            await runNativeAgentLoop({ res, taskState });
+            saveAssistantFinalMessage(taskState);
+        } catch (err) {
+            if (!res.writableEnded) {
+                sendSse(res, { type: 'error', error: err.message });
+                sendSse(res, { type: 'done', status: 'error', can_continue: true, reply: `Error: ${err.message}` });
+            }
+        } finally {
+            stopHeartbeat();
+            if (activeSessionRuns.get(sessionId) === runAbortCtrl) {
+                activeSessionRuns.delete(sessionId);
+            }
+            if (activeSessionSse.get(sessionId) === res) {
+                activeSessionSse.delete(sessionId);
+            }
             if (!res.writableEnded) res.end();
         }
     });
@@ -3818,240 +4555,277 @@ function createAgentBackend({
         const history = store.getSessionMessages(sessionId);
 
         initSse(res);
-        sendSse(res, { type: 'init', session_id: sessionId });
-
-        if (/^\/turbo\b/i.test(message)) {
-            store.saveAgentSettings({ approval_mode: 'auto_all' });
-            const reply = 'Security mode switched to **Turbo (`auto_all`)**.';
-            history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
-            history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
-            store.saveSessionMessages(sessionId, history);
-            sendSse(res, { type: 'token', token: reply });
-            sendSse(res, { type: 'done', reply, session_id: sessionId });
-            res.end();
-            return;
-        }
-        if (/^\/default\b/i.test(message)) {
-            store.saveAgentSettings({ approval_mode: 'ask' });
-            const reply = 'Security mode switched to **Default (`ask`)**.';
-            history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
-            history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
-            store.saveSessionMessages(sessionId, history);
-            sendSse(res, { type: 'token', token: reply });
-            sendSse(res, { type: 'done', reply, session_id: sessionId });
-            res.end();
-            return;
-        }
-
-        const quotaRes = store.consumeUsageQuota(entitlementStore.getState());
-        const sessionWorkspace = store.getProjectRootForSession(sessionId);
-        if (!quotaRes.allowed) {
-            const cp = brainManager.saveCheckpoint(store.getAccountDir(), sessionId, {
-                workspace_root: sessionWorkspace,
-                status: 'quota_exceeded',
-                goal: message ? message.slice(0, 120) : undefined,
-            });
-            sendSse(res, { type: 'checkpoint_saved', checkpoint: cp });
-            sendSse(res, { type: 'error', error: quotaRes.reason });
-            sendSse(res, { type: 'done', status: 'quota_exceeded', reply: quotaRes.reason, quota: quotaRes.quota, checkpoint: cp, session_id: sessionId });
-            res.end();
-            return;
-        }
-
-        history.push({ id: 'u-' + Date.now(), role: 'user', content: message, timestamp: new Date().toISOString() });
-        const updatedTitle = store.saveSessionMessages(sessionId, history);
-        if (updatedTitle) {
-            sendSse(res, { type: 'init', session_id: sessionId, session_title: updatedTitle });
-        }
-
-        const isStandaloneSession = store.isSessionStandalone(sessionId);
-        const workspace = sessionWorkspace;
-        const taskId = 'task-' + crypto.randomBytes(5).toString('hex');
-        const existingCheckpoint = brainManager.loadCheckpoint(store.getAccountDir(), sessionId);
-
-        sendSse(res, {
-            type: 'agent_trace_step',
-            step: {
-                id: 'ctx-read',
-                title: 'Analyze Request & Workspace Context',
-                detail: isStandaloneSession ? 'General Conversation' : `Project: ${path.basename(workspace)}`,
-                status: 'running',
-            },
-        });
-
-        const mentionCtx = resolveAtMentionsContext(workspace, mentions, message, store.loadProjects().projects || []);
-        const skillCtx = resolveSkillsContext(workspace, skills, message);
-        let extraContext = '';
-        if (mentionCtx) extraContext += `\n\n[REFERENSI KONTEKS @]\n${mentionCtx}`;
-        if (skillCtx) extraContext += `\n\n[INSTRUKSI SKILL AKTIF /]\n${skillCtx}`;
-
-        sendSse(res, {
-            type: 'agent_trace_step',
-            step: { id: 'ctx-read', title: 'Analyze Request & Workspace Context', detail: 'Context ready', status: 'done' },
-        });
-
-        const prevCtrl = activeSessionRuns.get(sessionId);
-        if (prevCtrl) {
-            try { prevCtrl.abort(new Error('Superseded by new user request')); } catch (_) {}
-        }
+        const stopHeartbeat = startSseHeartbeat(res, 12000);
+        const runId = 'run-' + crypto.randomBytes(6).toString('hex');
         const runAbortCtrl = new AbortController();
-        activeSessionRuns.set(sessionId, runAbortCtrl);
-        activeSessionSse.set(sessionId, res);
-
-        const uploadedImages = [];
-        const rawImageList = Array.isArray(body.images) ? body.images : (body.image ? [body.image] : []);
-        for (const rawImg of rawImageList.slice(0, 6)) {
-            const parsedImg = parseDataUrlImage(rawImg);
-            if (parsedImg) uploadedImages.push(parsedImg);
-        }
-
-        const docChunks = [];
-        if (Array.isArray(body.documents) && body.documents.length > 0) {
-            for (const d of body.documents.slice(0, 8)) {
-                const fname = String(d?.filename || 'document').trim();
-                const dtxt = String(d?.text || '').slice(0, 24000);
-                if (dtxt) docChunks.push(`### Lampiran Dokumen: ${fname}\n${dtxt}`);
-            }
-        } else if (body.document_text) {
-            const fname = String(body.document_name || 'document').trim();
-            docChunks.push(`### Lampiran Dokumen: ${fname}\n${String(body.document_text).slice(0, 24000)}`);
-        }
-        if (Array.isArray(body.videos) && body.videos.length > 0) {
-            for (const v of body.videos.slice(0, 4)) {
-                docChunks.push(`### Lampiran Video: ${v?.filename || 'video'}\n${v?.summary || v?.path || 'Video attached'}`);
-            }
-        }
-        if (docChunks.length > 0) {
-            extraContext += `\n\n[LAMPIRAN FILE PENGGUNA]\n${docChunks.join('\n\n')}`;
-        }
-
-        const effectiveMsgText = message || (uploadedImages.length ? 'Analisis gambar yang saya lampirkan.' : (docChunks.length ? 'Analisis file yang saya lampirkan.' : ''));
-        const isPureWebOrBrowserIntent = (
-            /\b(buka\s+browser|browser|duckduckgo|google\.com|youtube|wikipedia|httpbin|example\.com|buka\s+web|website|cari\s+di\s+web|search\s+web|tab\s+baru|buka\s+tab|https?:\/\/|[a-z0-9-]+\.(?:com|org|net|id|io|dev|ai|co))\b/i.test(effectiveMsgText)
-            && !/\b(localhost|127\.0\.0\.1|project|workspace|folder|file|kode|code|script|edit|ubah|fix|perbaiki|buatkan|server|app\.py|index\.html|package\.json|deploy|git|build|install)\b/i.test(effectiveMsgText)
-            && (!mentions || mentions.length === 0)
-        );
-        const wantsWorkspaceOverview = !isStandaloneSession && !isPureWebOrBrowserIntent && (
-            (mentions && mentions.length > 0)
-            || /\b(project|workspace|folder|direktori|file|kode|code|script|edit|ubah|fix|perbaiki|buatkan|buat\s+|server|port|localhost|127\.0\.0\.1|app|web|html|css|js|ts|py|python|node|npm|git|build|install|run|jalankan|cek\s+file|baca\s+file|desain|tampilan|ui|ux|bug|error)\b/i.test(effectiveMsgText)
-        );
-        const wantsExplicitResume = /^(?:lanjut|lanjutkan|continue|resume|teruskan|sambung|proceed)\b/i.test(effectiveMsgText.trim());
-        const prevHistSlice = history.slice(-20, -1);
-        const lastPrevMsg = prevHistSlice.length > 0 ? prevHistSlice[prevHistSlice.length - 1] : null;
-        const previousWasStopped = Boolean(
-            (existingCheckpoint && existingCheckpoint.status === 'interrupted')
-            || (lastPrevMsg && (lastPrevMsg.stopped || (lastPrevMsg.role === 'assistant' && /dihentikan oleh pengguna|dihentikan paksa|stopped by user/i.test(String(lastPrevMsg.content || '')))))
-            || (lastPrevMsg && lastPrevMsg.role === 'user')
-        );
-        if (previousWasStopped && !wantsExplicitResume && existingCheckpoint && existingCheckpoint.status === 'interrupted') {
-            brainManager.saveCheckpoint(store.getAccountDir(), sessionId, {
-                ...existingCheckpoint,
-                status: 'cancelled',
-            });
-        }
-        const workspaceOverviewSuffix = wantsWorkspaceOverview ? `\n\n[ACTIVE WORKSPACE OVERVIEW]\n${buildProjectOverview(workspace, 4000)}` : '';
-        const newTopicAfterStopPrefix = (previousWasStopped && !wantsExplicitResume)
-            ? '[CATATAN SISTEM: Tugas/eksekusi sebelumnya telah DIHENTIKAN/DIBATALKAN oleh pengguna. Pesan pengguna di bawah ini adalah PERINTAH BARU yang berdiri sendiri — JANGAN menganggapnya sebagai feedback atau kelanjutan dari tugas yang dibatalkan, kecuali jika pengguna secara jelas merujuk ke tugas lama.]\n\n'
-            : '';
-        const initialUserContent = newTopicAfterStopPrefix + effectiveMsgText + (extraContext || workspaceOverviewSuffix);
-        const initialUserMsg = uploadedImages.length
-            ? { role: 'user', content: initialUserContent, images: uploadedImages }
-            : { role: 'user', content: initialUserContent };
-        const formattedPriorHistory = prevHistSlice.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') }));
-        if (formattedPriorHistory.length > 0 && formattedPriorHistory[formattedPriorHistory.length - 1].role === 'user') {
-            formattedPriorHistory.push({ role: 'assistant', content: '*Respons sebelumnya dihentikan/dibatalkan oleh pengguna.*' });
-        }
-        const taskState = {
-            taskId,
-            sessionId,
-            sessionTitle: updatedTitle || '',
-            workspace,
-            isStandalone: isStandaloneSession,
-            aborted: false,
-            abortController: runAbortCtrl,
-            resumeCheckpoint: (wantsExplicitResume && existingCheckpoint && existingCheckpoint.status !== 'completed' && existingCheckpoint.status !== 'cancelled') ? existingCheckpoint : null,
-            startedAt: Date.now(),
-            goalTitle: message.slice(0, 120),
-            hasEmittedPlan: false,
-            stepCount: 0,
-            selfFixRetries: 0,
-            continuationRetries: 0,
-            duplicateBlocks: 0,
-            successfulToolSignatures: new Map(),
-            toolLogs: [],
-            attachments: [],
-            lastBrowserImageData: null,
-            sessionAutoAll: store.getAgentSettings().approval_mode === 'auto_all',
-            sessionAutoAdmin: Boolean(store.getAgentSettings().allow_admin),
-            plan: { goal: message.slice(0, 120), steps: [] },
-            agentMessages: [
-                ...formattedPriorHistory,
-                initialUserMsg,
-            ],
-            pendingTool: null,
-            finalReply: '',
-        };
-
-        res.on('close', () => {
-            if (!res.writableEnded) {
-                taskState.aborted = true;
-                try { runAbortCtrl.abort(new Error('Client disconnected')); } catch (_) {}
-                if (activeSessionRuns.get(sessionId) === runAbortCtrl) {
-                    activeSessionRuns.delete(sessionId);
-                }
-                brainManager.saveCheckpoint(store.getAccountDir(), sessionId, {
-                    workspace_root: taskState.workspace,
-                    status: 'interrupted',
-                    goal: taskState.goalTitle,
-                    plan: taskState.plan,
-                });
-            }
-        });
+        runAbortCtrl.runId = runId;
+        let taskState = null;
 
         try {
-            await runNativeAgentLoop({ res, taskState });
+            sendSse(res, { type: 'init', session_id: sessionId, run_id: runId });
 
-            if (!taskState.aborted && taskState.finalReply) {
-                history.push({
-                    id: 'a-' + Date.now(),
-                    role: 'assistant',
-                    content: taskState.finalReply,
-                    attachments: Array.isArray(taskState.attachments) ? taskState.attachments : [],
-                    timestamp: new Date().toISOString(),
-                });
+            if (/^\/turbo\b/i.test(message)) {
+                store.saveAgentSettings({ approval_mode: 'auto_all' });
+                const reply = 'Security mode switched to **Turbo (`auto_all`)**.';
+                history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
+                history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
                 store.saveSessionMessages(sessionId, history);
-            } else if (taskState.aborted) {
-                const latestHist = store.getSessionMessages(sessionId);
-                const lastM = latestHist[latestHist.length - 1];
-                if (lastM && lastM.role === 'user') {
-                    latestHist.push({
-                        id: 'a-' + Date.now(),
-                        role: 'assistant',
-                        content: '*Respons dihentikan oleh pengguna.*',
-                        stopped: true,
-                        timestamp: new Date().toISOString(),
-                    });
-                    store.saveSessionMessages(sessionId, latestHist);
+                sendSse(res, { type: 'token', token: reply });
+                sendSse(res, { type: 'done', reply, session_id: sessionId });
+                return;
+            }
+            if (/^\/default\b/i.test(message)) {
+                store.saveAgentSettings({ approval_mode: 'ask' });
+                const reply = 'Security mode switched to **Default (`ask`)**.';
+                history.push({ id: 'u-' + Date.now(), role: 'user', content: message });
+                history.push({ id: 'a-' + Date.now(), role: 'assistant', content: reply });
+                store.saveSessionMessages(sessionId, history);
+                sendSse(res, { type: 'token', token: reply });
+                sendSse(res, { type: 'done', reply, session_id: sessionId });
+                return;
+            }
+
+            const quotaRes = store.consumeUsageQuota(entitlementStore.getState());
+            const sessionWorkspace = store.getProjectRootForSession(sessionId);
+            if (!quotaRes.allowed) {
+                const cp = brainManager.saveCheckpoint(store.getAccountDir(), sessionId, {
+                    workspace_root: sessionWorkspace,
+                    status: 'quota_exceeded',
+                    goal: message ? message.slice(0, 120) : undefined,
+                });
+                sendSse(res, { type: 'checkpoint_saved', checkpoint: cp });
+                sendSse(res, { type: 'error', error: quotaRes.reason });
+                sendSse(res, { type: 'done', status: 'quota_exceeded', reply: quotaRes.reason, quota: quotaRes.quota, checkpoint: cp, session_id: sessionId });
+                return;
+            }
+
+            history.push({ id: 'u-' + Date.now(), role: 'user', content: message, timestamp: new Date().toISOString() });
+            const updatedTitle = store.saveSessionMessages(sessionId, history);
+            if (updatedTitle) {
+                sendSse(res, { type: 'init', session_id: sessionId, session_title: updatedTitle, run_id: runId });
+            }
+
+            const isStandaloneSession = store.isSessionStandalone(sessionId);
+            const workspace = sessionWorkspace;
+            const taskId = 'task-' + crypto.randomBytes(5).toString('hex');
+            const existingCheckpoint = brainManager.loadCheckpoint(store.getAccountDir(), sessionId);
+            const contextManager = createContextManager({ accountDir: store.getAccountDir(), sessionId });
+            contextManager.appendTimelineEvent({ type: 'user', summary: message.slice(0, 220) });
+
+            sendSse(res, {
+                type: 'agent_trace_step',
+                step: {
+                    id: 'ctx-read',
+                    title: 'Analyze Request & Workspace Context',
+                    detail: isStandaloneSession ? 'General Conversation' : `Project: ${path.basename(workspace)}`,
+                    status: 'running',
+                },
+            });
+
+            const mentionCtx = resolveAtMentionsContext(workspace, mentions, message, store.loadProjects().projects || []);
+            const skillCtx = resolveSkillsContext(workspace, skills, message);
+            let extraContext = '';
+            if (mentionCtx) extraContext += `\n\n[REFERENSI KONTEKS @]\n${mentionCtx}`;
+            if (skillCtx) extraContext += `\n\n[INSTRUKSI SKILL AKTIF /]\n${skillCtx}`;
+
+            sendSse(res, {
+                type: 'agent_trace_step',
+                step: { id: 'ctx-read', title: 'Analyze Request & Workspace Context', detail: 'Context ready', status: 'done' },
+            });
+
+            const prevCtrl = activeSessionRuns.get(sessionId);
+            if (prevCtrl) {
+                if (prevCtrl.taskState) prevCtrl.taskState.aborted = true;
+                try { prevCtrl.abort(new Error('Superseded by new user request')); } catch (_) {}
+            }
+            activeSessionRuns.set(sessionId, runAbortCtrl);
+            activeSessionSse.set(sessionId, res);
+
+            const uploadedImages = [];
+            const rawImageList = Array.isArray(body.images) ? body.images : (body.image ? [body.image] : []);
+            for (const rawImg of rawImageList.slice(0, 6)) {
+                const parsedImg = parseDataUrlImage(rawImg);
+                if (parsedImg) uploadedImages.push(parsedImg);
+            }
+
+            const docChunks = [];
+            if (Array.isArray(body.documents) && body.documents.length > 0) {
+                for (const d of body.documents.slice(0, 8)) {
+                    const fname = String(d?.filename || 'document').trim();
+                    const dtxt = String(d?.text || '').slice(0, 24000);
+                    if (dtxt) docChunks.push(`### Lampiran Dokumen: ${fname}\n${dtxt}`);
+                }
+            } else if (body.document_text) {
+                const fname = String(body.document_name || 'document').trim();
+                docChunks.push(`### Lampiran Dokumen: ${fname}\n${String(body.document_text).slice(0, 24000)}`);
+            }
+            if (Array.isArray(body.videos) && body.videos.length > 0) {
+                for (const v of body.videos.slice(0, 4)) {
+                    docChunks.push(`### Lampiran Video: ${v?.filename || 'video'}\n${v?.summary || v?.path || 'Video attached'}`);
                 }
             }
+            if (docChunks.length > 0) {
+                extraContext += `\n\n[LAMPIRAN FILE PENGGUNA]\n${docChunks.join('\n\n')}`;
+            }
+
+            const effectiveMsgText = message || (uploadedImages.length ? 'Analisis gambar yang saya lampirkan.' : (docChunks.length ? 'Analisis file yang saya lampirkan.' : ''));
+            const isPureWebOrBrowserIntent = (
+                /\b(buka\s+browser|browser|duckduckgo|google\.com|youtube|wikipedia|httpbin|example\.com|buka\s+web|website|cari\s+di\s+web|search\s+web|tab\s+baru|buka\s+tab|https?:\/\/|[a-z0-9-]+\.(?:com|org|net|id|io|dev|ai|co))\b/i.test(effectiveMsgText)
+                && !/\b(localhost|127\.0\.0\.1|project|workspace|folder|file|kode|code|script|edit|ubah|fix|perbaiki|buatkan|server|app\.py|index\.html|package\.json|deploy|git|build|install)\b/i.test(effectiveMsgText)
+                && (!mentions || mentions.length === 0)
+            );
+            const wantsWorkspaceOverview = !isStandaloneSession && !isPureWebOrBrowserIntent && (
+                (mentions && mentions.length > 0)
+                || /\b(project|workspace|folder|direktori|file|kode|code|script|edit|ubah|fix|perbaiki|buatkan|buat\s+|server|port|localhost|127\.0\.0\.1|app|web|html|css|js|ts|py|python|node|npm|git|build|install|run|jalankan|cek\s+file|baca\s+file|desain|tampilan|ui|ux|bug|error)\b/i.test(effectiveMsgText)
+            );
+            const wantsExplicitResume = /^(?:lanjut|lanjutkan|continue|resume|teruskan|sambung|proceed)\b/i.test(effectiveMsgText.trim());
+            const prevHistSlice = history.slice(-20, -1);
+            const lastPrevMsg = prevHistSlice.length > 0 ? prevHistSlice[prevHistSlice.length - 1] : null;
+            const previousWasStopped = Boolean(
+                (existingCheckpoint && existingCheckpoint.status === 'interrupted')
+                || (lastPrevMsg && (lastPrevMsg.stopped || (lastPrevMsg.role === 'assistant' && /dihentikan oleh pengguna|dihentikan paksa|stopped by user/i.test(String(lastPrevMsg.content || '')))))
+                || (lastPrevMsg && lastPrevMsg.role === 'user')
+            );
+            if (previousWasStopped && !wantsExplicitResume && existingCheckpoint && existingCheckpoint.status === 'interrupted') {
+                brainManager.saveCheckpoint(store.getAccountDir(), sessionId, {
+                    ...existingCheckpoint,
+                    status: 'cancelled',
+                });
+            }
+            const workspaceOverviewSuffix = wantsWorkspaceOverview ? `\n\n[ACTIVE WORKSPACE OVERVIEW]\n${buildProjectOverview(workspace, 4000)}` : '';
+            const newTopicAfterStopPrefix = (previousWasStopped && !wantsExplicitResume)
+                ? '[CATATAN SISTEM: Tugas/eksekusi sebelumnya telah DIHENTIKAN/DIBATALKAN oleh pengguna. Pesan pengguna di bawah ini adalah PERINTAH BARU yang berdiri sendiri — JANGAN menganggapnya sebagai feedback atau kelanjutan dari tugas yang dibatalkan, kecuali jika pengguna secara jelas merujuk ke tugas lama.]\n\n'
+                : '';
+            const initialUserContent = newTopicAfterStopPrefix + effectiveMsgText + extraContext + workspaceOverviewSuffix;
+            const initialUserMsg = uploadedImages.length
+                ? { role: 'user', content: initialUserContent, images: uploadedImages }
+                : { role: 'user', content: initialUserContent };
+            const formattedPriorHistory = prevHistSlice.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') }));
+            if (formattedPriorHistory.length > 0 && formattedPriorHistory[formattedPriorHistory.length - 1].role === 'user') {
+                formattedPriorHistory.push({ role: 'assistant', content: '*Respons sebelumnya dihentikan/dibatalkan oleh pengguna.*' });
+            }
+
+            const rawProv = store.getProvidersRaw();
+            const reqModelId = String(body.model_id || rawProv.active_model_id || 'gemini-flash').trim();
+            const reqTier = String(body.tier || rawProv.active_tier || 'ultra_high').trim().toLowerCase();
+            const reqVariantId = body.variant_id ? String(body.variant_id).trim() : ((rawProv.model_variants && rawProv.model_variants[reqModelId]) || null);
+
+            taskState = {
+                runId,
+                taskId,
+                sessionId,
+                sessionTitle: updatedTitle || '',
+                workspace,
+                isStandalone: isStandaloneSession,
+                aborted: false,
+                abortController: runAbortCtrl,
+                contextManager,
+                requestedModelId: reqModelId,
+                requestedTier: reqTier,
+                requestedVariantId: reqVariantId,
+                pinnedModelId: reqModelId,
+                pinnedTier: reqTier,
+                pinnedVariantId: reqVariantId,
+                resumeCheckpoint: (wantsExplicitResume && existingCheckpoint && existingCheckpoint.status !== 'completed' && existingCheckpoint.status !== 'cancelled') ? existingCheckpoint : null,
+                startedAt: Date.now(),
+                goalTitle: message.slice(0, 120),
+                hasEmittedPlan: false,
+                stepCount: 0,
+                selfFixRetries: 0,
+                continuationRetries: 0,
+                duplicateBlocks: 0,
+                planUpdateCount: 0,
+                successfulToolSignatures: new Map(),
+                failedToolSignatures: new Map(),
+                toolLogs: [],
+                emittedSteps: [],
+                thoughtText: '',
+                attachments: [],
+                lastBrowserImageData: null,
+                sessionAutoAll: store.getAgentSettings().approval_mode === 'auto_all',
+                sessionAutoAdmin: Boolean(store.getAgentSettings().allow_admin),
+                plan: { goal: message.slice(0, 120), steps: [] },
+                agentMessages: [
+                    ...formattedPriorHistory,
+                    initialUserMsg,
+                ],
+                pendingTool: null,
+                remainingToolCalls: [],
+                finalReply: '',
+            };
+            runAbortCtrl.taskState = taskState;
+
+            res.on('close', () => {
+                if (!res.writableEnded) {
+                    taskState.aborted = true;
+                    try { runAbortCtrl.abort(new Error('Client disconnected')); } catch (_) {}
+                    if (activeSessionRuns.get(sessionId) === runAbortCtrl) {
+                        activeSessionRuns.delete(sessionId);
+                    }
+                    const cp = brainManager.saveCheckpoint(store.getAccountDir(), sessionId, {
+                        workspace_root: taskState.workspace,
+                        status: 'interrupted',
+                        goal: taskState.goalTitle,
+                        plan: taskState.plan,
+                    });
+                    persistJobState(sessionId, {
+                        can_continue: true,
+                        status: 'interrupted',
+                        taskId: taskState.taskId,
+                        goal: taskState.goalTitle,
+                        plan: taskState.plan,
+                        agentMessages: taskState.agentMessages.slice(-40),
+                        pinnedModelId: taskState.pinnedModelId,
+                        pinnedVariantId: taskState.pinnedVariantId,
+                        pinnedTier: taskState.pinnedTier,
+                    });
+                    if (cp) contextManager.appendTimelineEvent({ type: 'error', summary: 'Koneksi terputus saat eksekusi' });
+                }
+            });
+
+            await runNativeAgentLoop({ res, taskState });
+            saveAssistantFinalMessage(taskState);
+        } catch (err) {
+            if (taskState) {
+                persistJobState(sessionId, {
+                    can_continue: true,
+                    status: 'error',
+                    taskId: taskState.taskId,
+                    goal: taskState.goalTitle,
+                    plan: taskState.plan,
+                    agentMessages: (taskState.agentMessages || []).slice(-40),
+                    error: err.message,
+                    pinnedModelId: taskState.pinnedModelId,
+                    pinnedVariantId: taskState.pinnedVariantId,
+                    pinnedTier: taskState.pinnedTier,
+                });
+            }
+            if (!res.writableEnded) {
+                sendSse(res, { type: 'task_interrupted', can_continue: true, session_id: sessionId, reason: err.message });
+                sendSse(res, { type: 'error', error: err.message });
+                sendSse(res, { type: 'done', status: 'error', can_continue: true, reply: `Error: ${err.message}` });
+            }
         } finally {
+            stopHeartbeat();
             if (activeSessionRuns.get(sessionId) === runAbortCtrl) {
                 activeSessionRuns.delete(sessionId);
             }
             if (activeSessionSse.get(sessionId) === res) {
                 activeSessionSse.delete(sessionId);
             }
+            if (!res.writableEnded) res.end();
         }
-        if (!res.writableEnded) res.end();
     });
 
     app.post('/api/chat/stop', (req, res) => {
         const sid = String(req.body?.session_id || '').trim();
+        const reqRunId = String(req.body?.run_id || '').trim();
         if (!sid) return res.status(400).json({ success: false, error: 'session_id required' });
         const ctrl = activeSessionRuns.get(sid);
         let stopped = false;
-        if (ctrl) {
+        if (ctrl && (!reqRunId || !ctrl.runId || ctrl.runId === reqRunId)) {
             stopped = true;
+            if (ctrl.taskState) ctrl.taskState.aborted = true;
             try { ctrl.abort(new Error('Stopped by user')); } catch (_) {}
             activeSessionRuns.delete(sid);
         }
@@ -4273,6 +5047,7 @@ function createAgentBackend({
                         taskState: autoTaskState,
                         toolOpts: {
                             autoSnapshots: true,
+                            enforceCriticalGuardrail: true,
                             backupDir: path.join(store.getAccountDir(), 'snapshots'),
                             registeredProjects: store.loadProjects().projects || [],
                             onOpenLocalPath,

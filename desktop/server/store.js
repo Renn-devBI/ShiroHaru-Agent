@@ -46,7 +46,7 @@ function createStore({ userDataDir, safeStorage }) {
     const installerPermFile = path.join(baseDir, 'installer_permissions.json');
     const keyFile = path.join(baseDir, 'local_api_key.txt');
 
-    function encryptSecret(plain) {
+    function encryptSecret(plain, { requireStrong = false } = {}) {
         if (!plain) return '';
         try {
             if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
@@ -54,6 +54,9 @@ function createStore({ userDataDir, safeStorage }) {
                 return 'dpapi:' + buf.toString('base64');
             }
         } catch (_) {}
+        if (requireStrong) {
+            throw new Error('Enkripsi perangkat (Windows DPAPI / safeStorage) tidak tersedia untuk menyimpan Personal Key.');
+        }
         return 'b64:' + Buffer.from(plain, 'utf8').toString('base64');
     }
 
@@ -237,17 +240,20 @@ function createStore({ userDataDir, safeStorage }) {
         return { allowed: true, quota: formatQuotaView(cur) };
     }
 
-    // --- Commercial Model Selection, Route Prefs, BYOK Keys & Connectors (Schema v2) ---
-    const PROVIDERS_SCHEMA_VERSION = 2;
+    // --- Model Selection, Tiers, Route Prefs, Personal Keys (Free only), Local GGUF & Connectors (Schema v3) ---
+    const PROVIDERS_SCHEMA_VERSION = 3;
     const VALID_MODEL_IDS = new Set(['shiroharu', 'gemini-high', 'gemini-flash', 'sandbase']);
-    const VALID_ROUTE_PREFS = new Set(['auto', 'server', 'byok']);
+    const VALID_ROUTE_PREFS = new Set(['auto', 'server', 'personal_key']);
+    const VALID_TIERS = new Set(['low', 'medium', 'high', 'extra_high', 'ultra_high']);
+    const strongSecretRequired = Boolean(process.versions?.electron && (!safeStorage || !safeStorage.isEncryptionAvailable?.()));
 
     function normalizeRoutePref(prefObj) {
         const pObj = prefObj && typeof prefObj === 'object' ? prefObj : {};
-        const pick = (val, allowByok) => {
-            const v = String(val || 'auto').trim().toLowerCase();
+        const pick = (val, allowPersonal) => {
+            let v = String(val || 'auto').trim().toLowerCase();
+            if (v === 'byok') v = 'personal_key';
             if (!VALID_ROUTE_PREFS.has(v)) return 'auto';
-            if (!allowByok && v === 'byok') return 'server';
+            if (!allowPersonal && v === 'personal_key') return 'server';
             return v;
         };
         return {
@@ -257,17 +263,42 @@ function createStore({ userDataDir, safeStorage }) {
         };
     }
 
+    function normalizeTierId(raw) {
+        const norm = String(raw || 'high').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        return VALID_TIERS.has(norm) ? norm : 'high';
+    }
+
+    function normalizeModelVariants(rawObj) {
+        const out = {};
+        if (rawObj && typeof rawObj === 'object') {
+            for (const [k, v] of Object.entries(rawObj)) {
+                if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
+                    out[k.trim()] = v.trim();
+                }
+            }
+        }
+        return out;
+    }
+
     function migrateProvidersPayload(rawObj) {
         const src = rawObj && typeof rawObj === 'object' ? rawObj : {};
         let changed = Number(src.schema_version) !== PROVIDERS_SCHEMA_VERSION;
         if ('shiroharu_key' in src) changed = true;
         if ('active_provider' in src) changed = true;
-        if (src.google_studio?.api_key || src.sandbase?.api_key || src.byok?.google_studio?.api_key || src.byok?.sandbase?.api_key) {
+        if ('byok' in src) changed = true;
+        if (
+            src.google_studio?.api_key
+            || src.sandbase?.api_key
+            || src.byok?.google_studio?.api_key
+            || src.byok?.sandbase?.api_key
+            || src.personal_keys?.google_studio?.api_key
+            || src.personal_keys?.sandbase?.api_key
+        ) {
             changed = true;
         }
 
-        const rawGs = src.byok?.google_studio || src.google_studio || {};
-        const rawSb = src.byok?.sandbase || src.sandbase || {};
+        const rawGs = src.personal_keys?.google_studio || src.byok?.google_studio || src.google_studio || {};
+        const rawSb = src.personal_keys?.sandbase || src.byok?.sandbase || src.sandbase || {};
         const gsPlain = decryptSecret(rawGs.api_key_enc || '') || String(rawGs.api_key || '').trim();
         const sbPlain = decryptSecret(rawSb.api_key_enc || '') || String(rawSb.api_key || '').trim();
 
@@ -290,26 +321,34 @@ function createStore({ userDataDir, safeStorage }) {
             } else if (leg === 'sandbase') {
                 activeModelId = 'sandbase';
             } else {
-                // shiroharu_key, local, or unknown removed providers -> reset to null
                 activeModelId = null;
             }
         }
 
+        const canEncryptStrongly = Boolean(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable());
+        const safeEncryptPersonal = (val) => {
+            if (!val) return '';
+            if (canEncryptStrongly) return encryptSecret(val, { requireStrong: true });
+            return process.versions?.electron ? '' : encryptSecret(val, { requireStrong: false });
+        };
+
         const serialized = {
             schema_version: PROVIDERS_SCHEMA_VERSION,
             active_model_id: activeModelId,
+            active_tier: normalizeTierId(src.active_tier),
+            model_variants: normalizeModelVariants(src.model_variants),
             force_model_picker: forceModelPicker,
             route_pref: normalizeRoutePref(src.route_pref),
-            byok: {
+            personal_keys: {
                 google_studio: {
-                    api_key_enc: gsPlain ? encryptSecret(gsPlain) : '',
+                    api_key_enc: safeEncryptPersonal(gsPlain),
                     model: String(rawGs.model || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash',
                     custom_model_id: String(rawGs.custom_model_id || rawGs.custom_model || '').trim(),
                 },
                 sandbase: {
-                    api_key_enc: sbPlain ? encryptSecret(sbPlain) : '',
-                    base_url: String(rawSb.base_url || '').trim().replace(/\/+$/, ''),
-                    model: String(rawSb.model || '').trim(),
+                    api_key_enc: safeEncryptPersonal(sbPlain),
+                    base_url: String(rawSb.base_url || 'https://api.sandbase.ai/v1').trim().replace(/\/+$/, ''),
+                    model: String(rawSb.model || 'deepseek/deepseek-v4.1-flash:free').trim(),
                 },
             },
             connectors: {
@@ -327,7 +366,6 @@ function createStore({ userDataDir, safeStorage }) {
         const raw = readJsonSafe(filePath, {});
         const mig = migrateProvidersPayload(raw);
         if (mig.changed) {
-            // Persist migrated v2 format immediately (deletes shiroharu_key & wipes plaintext keys in same write)
             writeJsonSafe(filePath, mig.serialized);
         }
         return mig;
@@ -336,30 +374,40 @@ function createStore({ userDataDir, safeStorage }) {
     function getProvidersRaw() {
         const accDir = getAccountDir();
         const file = path.join(accDir, 'providers.json');
-        const vaultFile = path.join(baseDir, 'providers_vault.json');
+        let accMig = readAndMigrateProvidersFile(file);
 
-        const accMig = readAndMigrateProvidersFile(file);
-        const vaultMig = readAndMigrateProvidersFile(vaultFile);
-        const primary = accMig?.serialized || vaultMig?.serialized || migrateProvidersPayload({}).serialized;
+        // One-time legacy migration from providers_vault.json ONLY if no per-account providers.json exists, then remove shared vault
+        const legacyVaultFile = path.join(baseDir, 'providers_vault.json');
+        if (!accMig && fs.existsSync(legacyVaultFile)) {
+            const legacyMig = readAndMigrateProvidersFile(legacyVaultFile);
+            if (legacyMig) {
+                writeJsonSafe(file, legacyMig.serialized);
+                accMig = legacyMig;
+                try { fs.unlinkSync(legacyVaultFile); } catch (_) {}
+            }
+        }
 
-        const gsKey = accMig?.gsPlain || vaultMig?.gsPlain || '';
-        const sbKey = accMig?.sbPlain || vaultMig?.sbPlain || '';
+        const primary = accMig?.serialized || migrateProvidersPayload({}).serialized;
+        const gsKey = accMig?.gsPlain || '';
+        const sbKey = accMig?.sbPlain || '';
 
         return {
             schema_version: PROVIDERS_SCHEMA_VERSION,
             active_model_id: primary.active_model_id ?? null,
+            active_tier: normalizeTierId(primary.active_tier),
+            model_variants: normalizeModelVariants(primary.model_variants),
             force_model_picker: Boolean(primary.force_model_picker),
             route_pref: normalizeRoutePref(primary.route_pref),
-            byok: {
+            personal_keys: {
                 google_studio: {
                     api_key: gsKey,
-                    model: primary.byok.google_studio.model || 'gemini-2.5-flash',
-                    custom_model_id: primary.byok.google_studio.custom_model_id || '',
+                    model: primary.personal_keys.google_studio.model || 'gemini-2.5-flash',
+                    custom_model_id: primary.personal_keys.google_studio.custom_model_id || '',
                 },
                 sandbase: {
                     api_key: sbKey,
-                    base_url: primary.byok.sandbase.base_url || '',
-                    model: primary.byok.sandbase.model || '',
+                    base_url: primary.personal_keys.sandbase.base_url || 'https://api.sandbase.ai/v1',
+                    model: primary.personal_keys.sandbase.model || 'deepseek/deepseek-v4.1-flash:free',
                 },
             },
             connectors: {
@@ -375,20 +423,22 @@ function createStore({ userDataDir, safeStorage }) {
         return {
             schema_version: raw.schema_version,
             active_model_id: raw.active_model_id,
+            active_tier: raw.active_tier,
+            model_variants: raw.model_variants,
             force_model_picker: raw.force_model_picker,
             route_pref: raw.route_pref,
-            byok: {
+            personal_keys: {
                 google_studio: {
-                    has_key: Boolean(raw.byok.google_studio.api_key),
-                    api_key_masked: maskSecret(raw.byok.google_studio.api_key),
-                    model: raw.byok.google_studio.model,
-                    custom_model_id: raw.byok.google_studio.custom_model_id,
+                    has_key: Boolean(raw.personal_keys.google_studio.api_key),
+                    api_key_masked: maskSecret(raw.personal_keys.google_studio.api_key),
+                    model: raw.personal_keys.google_studio.model,
+                    custom_model_id: raw.personal_keys.google_studio.custom_model_id,
                 },
                 sandbase: {
-                    has_key: Boolean(raw.byok.sandbase.api_key),
-                    api_key_masked: maskSecret(raw.byok.sandbase.api_key),
-                    base_url: raw.byok.sandbase.base_url,
-                    model: raw.byok.sandbase.model,
+                    has_key: Boolean(raw.personal_keys.sandbase.api_key),
+                    api_key_masked: maskSecret(raw.personal_keys.sandbase.api_key),
+                    base_url: raw.personal_keys.sandbase.base_url,
+                    model: raw.personal_keys.sandbase.model,
                 },
             },
             connectors: {
@@ -410,27 +460,27 @@ function createStore({ userDataDir, safeStorage }) {
             return trimmed;
         };
 
-        const gsIn = payload.byok?.google_studio || payload.google_studio;
+        const gsIn = payload.personal_keys?.google_studio || payload.google_studio;
         if (gsIn && typeof gsIn === 'object') {
-            current.byok.google_studio.api_key = mergeKey(gsIn.api_key, current.byok.google_studio.api_key, Boolean(gsIn.clear_key));
+            current.personal_keys.google_studio.api_key = mergeKey(gsIn.api_key, current.personal_keys.google_studio.api_key, Boolean(gsIn.clear_key));
             if (typeof gsIn.model === 'string' && gsIn.model.trim()) {
-                current.byok.google_studio.model = gsIn.model.trim();
+                current.personal_keys.google_studio.model = gsIn.model.trim();
             }
             if (typeof gsIn.custom_model_id === 'string') {
-                current.byok.google_studio.custom_model_id = gsIn.custom_model_id.trim();
+                current.personal_keys.google_studio.custom_model_id = gsIn.custom_model_id.trim();
             } else if (typeof gsIn.custom_model === 'string') {
-                current.byok.google_studio.custom_model_id = gsIn.custom_model.trim();
+                current.personal_keys.google_studio.custom_model_id = gsIn.custom_model.trim();
             }
         }
 
-        const sbIn = payload.byok?.sandbase || payload.sandbase;
+        const sbIn = payload.personal_keys?.sandbase || payload.sandbase;
         if (sbIn && typeof sbIn === 'object') {
-            current.byok.sandbase.api_key = mergeKey(sbIn.api_key, current.byok.sandbase.api_key, Boolean(sbIn.clear_key));
+            current.personal_keys.sandbase.api_key = mergeKey(sbIn.api_key, current.personal_keys.sandbase.api_key, Boolean(sbIn.clear_key));
             if (typeof sbIn.base_url === 'string') {
-                current.byok.sandbase.base_url = sbIn.base_url.trim().replace(/\/+$/, '');
+                current.personal_keys.sandbase.base_url = sbIn.base_url.trim().replace(/\/+$/, '') || 'https://api.sandbase.ai/v1';
             }
             if (typeof sbIn.model === 'string') {
-                current.byok.sandbase.model = sbIn.model.trim();
+                current.personal_keys.sandbase.model = sbIn.model.trim();
             }
         }
 
@@ -440,6 +490,18 @@ function createStore({ userDataDir, safeStorage }) {
 
         if (payload.connectors?.gemini_mcp && typeof payload.connectors.gemini_mcp.enabled === 'boolean') {
             current.connectors.gemini_mcp.enabled = payload.connectors.gemini_mcp.enabled;
+        }
+
+        if (typeof payload.active_tier === 'string' && payload.active_tier.trim()) {
+            current.active_tier = normalizeTierId(payload.active_tier);
+        }
+
+        if (payload.model_variants && typeof payload.model_variants === 'object') {
+            current.model_variants = normalizeModelVariants({ ...current.model_variants, ...payload.model_variants });
+        }
+        if (typeof payload.variant_id === 'string' && (payload.active_model_id || current.active_model_id)) {
+            const tgtId = String(payload.active_model_id || current.active_model_id).trim();
+            if (payload.variant_id.trim()) current.model_variants[tgtId] = payload.variant_id.trim();
         }
 
         if (payload.active_model_id === null) {
@@ -453,22 +515,29 @@ function createStore({ userDataDir, safeStorage }) {
             current.force_model_picker = payload.force_model_picker;
         }
 
+        const encryptPersonal = (secret) => {
+            if (!secret) return '';
+            return encryptSecret(secret, { requireStrong: strongSecretRequired });
+        };
+
         const accDir = getAccountDir();
         const serialized = {
             schema_version: PROVIDERS_SCHEMA_VERSION,
             active_model_id: current.active_model_id,
+            active_tier: current.active_tier,
+            model_variants: current.model_variants,
             force_model_picker: current.force_model_picker,
             route_pref: normalizeRoutePref(current.route_pref),
-            byok: {
+            personal_keys: {
                 google_studio: {
-                    api_key_enc: current.byok.google_studio.api_key ? encryptSecret(current.byok.google_studio.api_key) : '',
-                    model: current.byok.google_studio.model,
-                    custom_model_id: current.byok.google_studio.custom_model_id,
+                    api_key_enc: encryptPersonal(current.personal_keys.google_studio.api_key),
+                    model: current.personal_keys.google_studio.model,
+                    custom_model_id: current.personal_keys.google_studio.custom_model_id,
                 },
                 sandbase: {
-                    api_key_enc: current.byok.sandbase.api_key ? encryptSecret(current.byok.sandbase.api_key) : '',
-                    base_url: current.byok.sandbase.base_url,
-                    model: current.byok.sandbase.model,
+                    api_key_enc: encryptPersonal(current.personal_keys.sandbase.api_key),
+                    base_url: current.personal_keys.sandbase.base_url,
+                    model: current.personal_keys.sandbase.model,
                 },
             },
             connectors: {
@@ -478,8 +547,72 @@ function createStore({ userDataDir, safeStorage }) {
             },
         };
         writeJsonSafe(path.join(accDir, 'providers.json'), serialized);
-        writeJsonSafe(path.join(baseDir, 'providers_vault.json'), serialized);
         return getPublicProviders();
+    }
+
+    function removePersonalKey(provider) {
+        const prov = String(provider || '').trim().toLowerCase();
+        if (prov === 'google_studio' || prov === 'gemini') {
+            return saveProviders({ personal_keys: { google_studio: { clear_key: true } }, route_pref: { gemini: 'auto' } });
+        }
+        if (prov === 'sandbase') {
+            return saveProviders({ personal_keys: { sandbase: { clear_key: true } }, route_pref: { sandbase: 'auto' } });
+        }
+        return getPublicProviders();
+    }
+
+    // --- Local GGUF Model Registry (Per-Account) ---
+    function getLocalGgufFile() {
+        return path.join(getAccountDir(), 'local_gguf_models.json');
+    }
+
+    function getLocalGgufState() {
+        const data = readJsonSafe(getLocalGgufFile(), { active_path: '', models: [] });
+        if (!Array.isArray(data.models)) data.models = [];
+        return data;
+    }
+
+    function addLocalGgufModel(filePath, extraMeta = {}) {
+        const abs = path.resolve(String(filePath || '').trim());
+        if (!abs || !fs.existsSync(abs)) {
+            throw new Error(`File model GGUF tidak ditemukan: ${abs}`);
+        }
+        const st = fs.statSync(abs);
+        const name = String(extraMeta.name || path.basename(abs, '.gguf')).trim();
+        const data = getLocalGgufState();
+        const key = abs.toLowerCase();
+        const idx = data.models.findIndex(m => String(m.path || '').toLowerCase() === key);
+        const entry = {
+            path: abs,
+            name,
+            size_bytes: st.size,
+            size_gb: Number((st.size / (1024 * 1024 * 1024)).toFixed(2)),
+            added_at: Date.now(),
+        };
+        if (idx >= 0) data.models[idx] = { ...data.models[idx], ...entry };
+        else data.models.unshift(entry);
+        data.active_path = abs;
+        writeJsonSafe(getLocalGgufFile(), data);
+        return { active_path: data.active_path, models: data.models, added: entry };
+    }
+
+    function selectLocalGgufModel(filePath) {
+        const abs = path.resolve(String(filePath || '').trim());
+        const data = getLocalGgufState();
+        data.active_path = abs;
+        writeJsonSafe(getLocalGgufFile(), data);
+        return { active_path: data.active_path, models: data.models };
+    }
+
+    function removeLocalGgufModel(filePath) {
+        const abs = path.resolve(String(filePath || '').trim()).toLowerCase();
+        const data = getLocalGgufState();
+        data.models = data.models.filter(m => String(m.path || '').toLowerCase() !== abs);
+        if (String(data.active_path || '').toLowerCase() === abs) {
+            data.active_path = data.models[0]?.path || '';
+        }
+        writeJsonSafe(getLocalGgufFile(), data);
+        return { active_path: data.active_path, models: data.models };
     }
 
     // --- Projects (Strict Per-Project Session Isolation) ---
@@ -873,6 +1006,9 @@ function createStore({ userDataDir, safeStorage }) {
             if (fs.existsSync(f)) fs.unlinkSync(f);
             const cf = path.join(getSessionsDir(), `changes_${sessionId}.json`);
             if (fs.existsSync(cf)) fs.unlinkSync(cf);
+            const safeSid = String(sessionId || '').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const bd = path.join(getAccountDir(), 'brain', safeSid);
+            if (safeSid && fs.existsSync(bd)) fs.rmSync(bd, { recursive: true, force: true });
         } catch (_) {}
         if (raw.active_by_project[projId] === sessionId) {
             delete raw.active_by_project[projId];
@@ -950,6 +1086,11 @@ function createStore({ userDataDir, safeStorage }) {
             try {
                 const f = path.join(getSessionsDir(), `${s.id}.json`);
                 if (fs.existsSync(f)) fs.unlinkSync(f);
+                const cf = path.join(getSessionsDir(), `changes_${s.id}.json`);
+                if (fs.existsSync(cf)) fs.unlinkSync(cf);
+                const safeSid = String(s.id || '').replace(/[^a-zA-Z0-9._-]/g, '_');
+                const bd = path.join(getAccountDir(), 'brain', safeSid);
+                if (safeSid && fs.existsSync(bd)) fs.rmSync(bd, { recursive: true, force: true });
             } catch (_) {}
         }
         raw.sessions = raw.sessions.filter(s => s.project_id !== targetProjId);
@@ -1363,6 +1504,11 @@ function createStore({ userDataDir, safeStorage }) {
         getProvidersRaw,
         getPublicProviders,
         saveProviders,
+        removePersonalKey,
+        getLocalGgufState,
+        addLocalGgufModel,
+        selectLocalGgufModel,
+        removeLocalGgufModel,
         loadProjects,
         loadProjectsWithSessions,
         addOrActivateProject,

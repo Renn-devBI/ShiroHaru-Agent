@@ -233,6 +233,11 @@ async function bootApp() {
         if (opts?.defaultPath && typeof opts.defaultPath === 'string') {
             dlgOpts.defaultPath = opts.defaultPath;
         }
+        if (Array.isArray(opts?.filters) && opts.filters.length > 0) {
+            dlgOpts.filters = opts.filters
+                .filter(f => f && f.name && Array.isArray(f.extensions))
+                .map(f => ({ name: String(f.name), extensions: f.extensions.map(e => String(e)) }));
+        }
         const res = await dialog.showOpenDialog(mainWindow, dlgOpts);
         if (res.canceled || !res.filePaths || res.filePaths.length === 0) return '';
         return res.filePaths[0];

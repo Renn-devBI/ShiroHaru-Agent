@@ -12,6 +12,7 @@ const { createGatewayClient } = require('../server/gatewayClient');
 const { createGatewayDiscovery, extractFirestoreGatewayUrl } = require('../server/gatewayDiscovery');
 const { compareSemver, parseReleasePayload, createAutoUpdater } = require('../server/autoUpdater');
 const { createAgentBackend } = require('../server/agentBackend');
+const { createContextManager } = require('../server/contextManager');
 
 function mkUrl(proto, host) {
     return [proto + ':', '', host].join('/');
@@ -26,13 +27,14 @@ function createMockSafeStorage() {
     };
 }
 
-function makeModels({ sh = 'locked', gh = 'locked', gf = 'locked', sb = 'locked' } = {}) {
+function makeModels({ sh = 'locked', gh = 'locked', gf = 'locked', sb = 'locked', plan = 'free', role = 'user' } = {}) {
     return {
+        user: { plan, role },
         models: [
-            { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', byok_allowed: false, access: sh },
-            { id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', byok_allowed: true, access: gh },
-            { id: 'gemini-flash', label: 'Gemini Flash', provider: 'gemini', tier: 'gemini_standard', byok_allowed: true, access: gf },
-            { id: 'sandbase', label: 'Sandbase AI', provider: 'sandbase', tier: 'sandbase', byok_allowed: true, access: sb },
+            { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', personal_key_allowed: false, access: sh },
+            { id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', personal_key_allowed: true, access: gh },
+            { id: 'gemini-flash', label: 'Gemini Flash', provider: 'gemini', tier: 'gemini_standard', personal_key_allowed: true, access: gf },
+            { id: 'sandbase', label: 'Sandbase AI', provider: 'sandbase', tier: 'sandbase', personal_key_allowed: true, access: sb },
         ],
     };
 }
@@ -45,67 +47,74 @@ async function runDesktopTests() {
         console.log(`  [PASS] ${name}`);
     }
 
-    await test('resolveRoute truth table across auto/server/byok & ShiroHaru never uses BYOK (I3, I4)', async () => {
-        const byokAll = {
+    await test('resolveRoute truth table: Paid/Owner always server, Free Personal Key allowed, ShiroHaru server-only (I3, I4)', async () => {
+        const keysAll = {
             gemini: { api_key: 'user-gem-key', model: 'gemini-2.5-flash' },
             sandbase: { api_key: 'user-sb-key', base_url: mkUrl('https', 'sb.local'), model: 'sb-1' },
         };
-        const byokNone = {
+        const keysNone = {
             gemini: { api_key: '', model: '' },
             sandbase: { api_key: '', base_url: '', model: '' },
         };
 
         assert.throws(
-            () => resolveRoute('non-existent', { route_pref: {} }, makeModels(), byokAll),
+            () => resolveRoute('non-existent', { route_pref: {} }, makeModels(), keysAll),
             (e) => e instanceof LLMError && e.code === 'MODEL_UNKNOWN'
         );
 
         assert.throws(
-            () => resolveRoute('shiroharu', { route_pref: { shiroharu: 'byok' } }, makeModels({ sh: 'locked' }), byokAll),
+            () => resolveRoute('shiroharu', { route_pref: { shiroharu: 'personal_key' } }, makeModels({ sh: 'locked' }), keysAll),
             (e) => e instanceof LLMError && e.code === 'MODEL_LOCKED' && e.action === 'subscribe'
         );
         assert.strictEqual(
-            resolveRoute('shiroharu', { route_pref: { shiroharu: 'auto' } }, makeModels({ sh: 'server' }), byokNone).route,
+            resolveRoute('shiroharu', { route_pref: { shiroharu: 'auto' } }, makeModels({ sh: 'server' }), keysNone).route,
             'server'
         );
 
+        // Paid plan ALWAYS routes through Gateway server even if route_pref says personal_key
         assert.strictEqual(
-            resolveRoute('gemini-flash', { route_pref: { gemini: 'auto' } }, makeModels({ gf: 'server' }), byokAll).route,
+            resolveRoute('gemini-flash', { route_pref: { gemini: 'personal_key' } }, makeModels({ gf: 'server', plan: 'paid' }), keysAll).route,
             'server'
         );
         assert.strictEqual(
-            resolveRoute('gemini-flash', { route_pref: { gemini: 'auto' } }, makeModels({ gf: 'locked' }), byokAll).route,
-            'byok'
+            resolveRoute('gemini-high', { route_pref: { gemini: 'auto' } }, makeModels({ gh: 'server', plan: 'owner', role: 'owner' }), keysAll).route,
+            'server'
+        );
+
+        // Free user uses Personal Key when server model is locked
+        assert.strictEqual(
+            resolveRoute('gemini-flash', { route_pref: { gemini: 'auto' } }, makeModels({ gf: 'locked', plan: 'free' }), keysAll).route,
+            'personal_key'
         );
         assert.throws(
-            () => resolveRoute('gemini-flash', { route_pref: { gemini: 'auto' } }, makeModels({ gf: 'locked' }), byokNone),
-            (e) => e instanceof LLMError && e.code === 'MODEL_LOCKED' && e.action === 'byok'
+            () => resolveRoute('gemini-flash', { route_pref: { gemini: 'auto' } }, makeModels({ gf: 'locked', plan: 'free' }), keysNone),
+            (e) => e instanceof LLMError && e.code === 'MODEL_LOCKED' && e.action === 'personal_key'
         );
         assert.throws(
-            () => resolveRoute('gemini-flash', { route_pref: { gemini: 'server' } }, makeModels({ gf: 'locked' }), byokAll),
+            () => resolveRoute('gemini-flash', { route_pref: { gemini: 'server' } }, makeModels({ gf: 'locked', plan: 'free' }), keysAll),
             (e) => e instanceof LLMError && e.code === 'MODEL_LOCKED'
         );
         assert.throws(
-            () => resolveRoute('gemini-flash', { route_pref: { gemini: 'byok' } }, makeModels({ gf: 'server' }), byokNone),
-            (e) => e instanceof LLMError && e.code === 'BYOK_KEY_MISSING' && e.action === 'byok'
+            () => resolveRoute('gemini-flash', { route_pref: { gemini: 'personal_key' } }, makeModels({ gf: 'server', plan: 'free' }), keysNone),
+            (e) => e instanceof LLMError && e.code === 'PERSONAL_KEY_MISSING' && e.action === 'personal_key'
         );
         assert.strictEqual(
-            resolveRoute('gemini-high', { route_pref: { gemini: 'byok' } }, makeModels({ gh: 'server' }), byokAll).route,
-            'byok'
+            resolveRoute('gemini-high', { route_pref: { gemini: 'personal_key' } }, makeModels({ gh: 'server', plan: 'free' }), keysAll).route,
+            'personal_key'
         );
     });
 
-    await test('No silent cross-route fallback: server failure NEVER retries BYOK (I3)', async () => {
+    await test('No silent cross-route fallback: server failure NEVER retries Personal Key (I3)', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-i3-'));
         try {
             const store = createStore({ userDataDir: tmpDir, safeStorage: createMockSafeStorage() });
             store.saveProviders({
                 active_model_id: 'gemini-flash',
                 route_pref: { gemini: 'auto' },
-                byok: { google_studio: { api_key: 'fake-user-byok-key', model: 'gemini-2.5-flash' } },
+                personal_keys: { google_studio: { api_key: 'fake-user-personal-key', model: 'gemini-2.5-flash' } },
             });
 
-            let byokFetchCalled = false;
+            let pkFetchCalled = false;
             const fakeEntStore = { getState: () => makeModels({ gf: 'server' }) };
             const failingGatewayClient = {
                 async *streamChat() {
@@ -121,8 +130,8 @@ async function runDesktopTests() {
                     gatewayClient: failingGatewayClient,
                     messages: [{ role: 'user', content: 'hello' }],
                     fetchImpl: async () => {
-                        byokFetchCalled = true;
-                        throw new Error('BYOK should never be called!');
+                        pkFetchCalled = true;
+                        throw new Error('Personal Key should never be called!');
                     },
                 });
             } catch (err) {
@@ -131,13 +140,13 @@ async function runDesktopTests() {
 
             assert.ok(caught instanceof LLMError);
             assert.strictEqual(caught.code, 'UPSTREAM_ERROR');
-            assert.strictEqual(byokFetchCalled, false, 'BYOK must NEVER be invoked when SERVER route fails');
+            assert.strictEqual(pkFetchCalled, false, 'Personal Key must NEVER be invoked when SERVER route fails');
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
 
-    await test('Store migration (Section 8.4): deletes shiroharu_key, encrypts plaintext BYOK, migrates gemini_mcp, idempotent', async () => {
+    await test('Store migration v3: deletes legacy vault, encrypts personal_keys per account, isolates accounts', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-mig-'));
         try {
             const safeStorage = createMockSafeStorage();
@@ -145,32 +154,39 @@ async function runDesktopTests() {
             fs.writeFileSync(vaultPath, JSON.stringify({
                 active_provider: 'gemini_mcp',
                 shiroharu_key: { api_key: 'LEGACY_SHIROHARU_SECRET', endpoint_url: mkUrl('https', 'old.local'), model: 'old' },
-                google_studio: { api_key: 'PLAIN_BYOK_GEMINI_SECRET', model: 'gemini-2.5-pro' },
-                sandbase: { api_key: 'PLAIN_BYOK_SANDBASE_SECRET', base_url: mkUrl('https', 'sb.local'), model: 'sb-model' },
+                google_studio: { api_key: 'PLAIN_PERSONAL_GEMINI_SECRET', model: 'gemini-2.5-pro' },
+                sandbase: { api_key: 'PLAIN_PERSONAL_SANDBASE_SECRET', base_url: mkUrl('https', 'sb.local'), model: 'sb-model' },
             }, null, 2));
 
             const store = createStore({ userDataDir: tmpDir, safeStorage });
             const pub = store.getPublicProviders();
-            assert.strictEqual(pub.schema_version, 2);
+            assert.strictEqual(pub.schema_version, 3);
             assert.strictEqual(pub.active_model_id, null, 'gemini_mcp active_provider must reset active_model_id to null');
             assert.strictEqual(pub.force_model_picker, true);
             assert.strictEqual(pub.connectors.gemini_mcp.enabled, true);
             assert.strictEqual('shiroharu_key' in pub, false);
-            assert.strictEqual(pub.byok.google_studio.has_key, true);
-            assert.strictEqual(pub.byok.sandbase.has_key, true);
+            assert.strictEqual(pub.personal_keys.google_studio.has_key, true);
+            assert.strictEqual(pub.personal_keys.sandbase.has_key, true);
+            assert.strictEqual(fs.existsSync(vaultPath), false, 'legacy shared providers_vault.json must be removed');
 
-            const diskText = fs.readFileSync(vaultPath, 'utf8');
+            const accFile = path.join(store.getAccountDir(), 'providers.json');
+            const diskText = fs.readFileSync(accFile, 'utf8');
             assert.ok(!diskText.includes('shiroharu_key'), 'shiroharu_key must be deleted on disk');
             assert.ok(!diskText.includes('LEGACY_SHIROHARU_SECRET'), 'legacy shiroharu secret must be wiped');
-            assert.ok(!diskText.includes('PLAIN_BYOK_GEMINI_SECRET'), 'plaintext BYOK key must be encrypted on disk');
-            assert.ok(!diskText.includes('PLAIN_BYOK_SANDBASE_SECRET'), 'plaintext Sandbase key must be encrypted on disk');
-            assert.ok(diskText.includes('dpapi:'), 'BYOK keys must be DPAPI-encrypted');
+            assert.ok(!diskText.includes('PLAIN_PERSONAL_GEMINI_SECRET'), 'plaintext key must be encrypted on disk');
+            assert.ok(!diskText.includes('PLAIN_PERSONAL_SANDBASE_SECRET'), 'plaintext Sandbase key must be encrypted on disk');
+            assert.ok(diskText.includes('dpapi:'), 'Personal keys must be DPAPI-encrypted');
 
             const raw = store.getProvidersRaw();
-            assert.strictEqual(raw.byok.google_studio.api_key, 'PLAIN_BYOK_GEMINI_SECRET');
-            assert.strictEqual(raw.byok.sandbase.api_key, 'PLAIN_BYOK_SANDBASE_SECRET');
-            const pub2 = store.getPublicProviders();
-            assert.deepStrictEqual(pub2, pub);
+            assert.strictEqual(raw.personal_keys.google_studio.api_key, 'PLAIN_PERSONAL_GEMINI_SECRET');
+            assert.strictEqual(raw.personal_keys.sandbase.api_key, 'PLAIN_PERSONAL_SANDBASE_SECRET');
+            assert.deepStrictEqual(store.getPublicProviders(), pub);
+
+            // Switching account isolates Personal Keys completely
+            store.setActiveAccount({ id: 'other-google-uid', email: 'other@example.com' });
+            const otherPub = store.getPublicProviders();
+            assert.strictEqual(otherPub.personal_keys.google_studio.has_key, false);
+            assert.strictEqual(otherPub.personal_keys.sandbase.has_key, false);
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
@@ -336,8 +352,8 @@ async function runDesktopTests() {
         assert.strictEqual(u2, mkUrl('http', 'vps.local:9202'));
     });
 
-    await test('Instant Ban locks ALL models (including BYOK) with ACCOUNT_BANNED & ToS ban_reason', async () => {
-        const byokAll = {
+    await test('Instant Ban locks ALL models (including Personal Key) with ACCOUNT_BANNED & ToS ban_reason', async () => {
+        const keysAll = {
             gemini: { api_key: 'user-gem-key', model: 'gemini-2.5-flash' },
             sandbase: { api_key: 'user-sb-key', base_url: mkUrl('https', 'sb.local'), model: 'sb-1' },
         };
@@ -348,7 +364,7 @@ async function runDesktopTests() {
         };
         for (const mId of ['shiroharu', 'gemini-high', 'gemini-flash', 'sandbase']) {
             assert.throws(
-                () => resolveRoute(mId, { route_pref: { gemini: 'byok', sandbase: 'byok' } }, bannedState, byokAll),
+                () => resolveRoute(mId, { route_pref: { gemini: 'personal_key', sandbase: 'personal_key' } }, bannedState, keysAll),
                 (e) => e instanceof LLMError && e.code === 'ACCOUNT_BANNED' && e.action === 'banned' && e.banReason.includes('Terms of Service')
             );
         }
@@ -677,6 +693,251 @@ async function runDesktopTests() {
             backend.entitlementStore.stopPolling();
             backend.gatewayDiscovery.stopPolling();
             fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('ContextManager (Phase D): file cache hit/invalidation, timeline ordering & universal compaction across tiers', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-ctx-'));
+        try {
+            const sampleFile = path.join(tmpDir, 'notes.txt');
+            fs.writeFileSync(sampleFile, 'alpha line 1\nbeta line 2\ngamma line 3\n', 'utf8');
+            const cm = createContextManager({ accountDir: tmpDir, sessionId: 'sess-ctx-1' });
+
+            const miss = cm.lookupFile(sampleFile, 1, null);
+            assert.strictEqual(miss.hit, false);
+            assert.strictEqual(miss.exists, true);
+
+            const buf = fs.readFileSync(sampleFile);
+            const stat = fs.statSync(sampleFile);
+            cm.recordFileRead(sampleFile, {
+                relPath: 'notes.txt',
+                mtimeMs: stat.mtimeMs,
+                size: stat.size,
+                content: buf,
+                startLine: 1,
+                endLine: null,
+            });
+            cm.appendTimelineEvent({ type: 'user', summary: 'Read notes.txt' });
+            cm.recordCompletedStep('Inspected notes.txt');
+
+            const hit = cm.lookupFile(sampleFile, 1, null);
+            assert.strictEqual(hit.hit, true);
+            assert.ok(hit.entry.contentSnippet.includes('alpha line 1'));
+
+            // Modify file -> cache invalidates automatically by hash/mtime
+            fs.writeFileSync(sampleFile, 'alpha line 1\nMODIFIED line 2\ngamma line 3\n', 'utf8');
+            const invalidated = cm.lookupFile(sampleFile, 1, null);
+            assert.strictEqual(invalidated.hit, false);
+
+            // Re-load from disk confirms persistence
+            const cmReloaded = createContextManager({ accountDir: tmpDir, sessionId: 'sess-ctx-1' });
+            assert.ok(cmReloaded.buildContextPreamble().includes('notes.txt'));
+
+            // Universal compaction preserves system prompt & latest user turn across low/ultra_high tiers
+            const hugeMsgs = [
+                { role: 'system', content: 'System Instructions' },
+                ...Array.from({ length: 40 }, (_, i) => ({
+                    role: i % 2 === 0 ? 'user' : 'assistant',
+                    content: `Turn ${i}: ` + 'x'.repeat(2500),
+                })),
+                { role: 'user', content: 'LATEST_COMMAND_MUST_STAY' },
+            ];
+            const compactedLow = cm.compactAgentMessages(hugeMsgs, { tierTokens: 16000, maxOutputTokens: 2048 });
+            assert.strictEqual(compactedLow.compacted, true);
+            assert.strictEqual(compactedLow.messages[0].role, 'system');
+            assert.strictEqual(compactedLow.messages[compactedLow.messages.length - 1].content, 'LATEST_COMMAND_MUST_STAY');
+            assert.ok(compactedLow.messages.length < hugeMsgs.length);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('Long multi-step Sandbase task completes without disconnect + follow-up command reuses file cache', async () => {
+        const gwRoot = 'C:/Users/shiro/Downloads/ShiroBotDcv4/ShiroHaru';
+        const { loadConfig } = require(path.join(gwRoot, 'src/config'));
+        const { createDataLayer } = require(path.join(gwRoot, 'src/firestore'));
+        const { createGatewayApp } = require(path.join(gwRoot, 'src/app'));
+
+        const gwCfg = loadConfig({
+            rootDir: gwRoot,
+            skipDotenv: true,
+            env: {
+                SHIROHARU_TEST_MEMORY_DB: '1',
+                JWT_SECRET: 'sandbase-long-task-jwt-secret-must-be-32-chars-min',
+                OWNER_EMAILS: 'owner@shiroharu.test',
+                OWNER_DISCORD_IDS: '777999',
+                MIN_APP_VERSION: '1.7.0',
+            },
+        });
+        const dataLayer = createDataLayer(gwCfg);
+
+        let sbCalls = 0;
+        let injectedTransient502 = false;
+        const mockAdapters = {
+            async *streamModel({ reqBody }) {
+                sbCalls++;
+                const msgs = reqBody.messages || [];
+                const lastUser = [...msgs].reverse().find(m => m.role === 'user');
+                const lastTool = [...msgs].reverse().find(m => m.role === 'tool');
+                const lastUserTxt = typeof lastUser?.content === 'string' ? lastUser.content : '';
+
+                // Inject transient 502 once on turn 2 to verify automatic retry & recovery
+                if (sbCalls === 2 && !injectedTransient502) {
+                    injectedTransient502 = true;
+                    const err = new Error('Transient gateway 502');
+                    err.code = 'UPSTREAM_ERROR';
+                    err.status = 502;
+                    err.action = 'retry';
+                    throw err;
+                }
+
+                // Follow-up command test: expects CACHED FILE UNCHANGED in tool result
+                if (lastUserTxt.includes('FOLLOWUP_CHECK_CACHE') && (!lastTool || !String(lastTool.content).includes('CACHED FILE UNCHANGED'))) {
+                    yield {
+                        event: 'tool_call',
+                        data: { id: `tc_cache_${sbCalls}`, name: 'read_file', arguments: JSON.stringify({ path: 'target_cache.txt' }) },
+                    };
+                    yield { event: 'done', data: { finish_reason: 'tool_calls' } };
+                    return;
+                }
+                if (lastUserTxt.includes('FOLLOWUP_CHECK_CACHE') && lastTool && String(lastTool.content).includes('CACHED FILE UNCHANGED')) {
+                    yield { event: 'delta', data: { text: 'CACHE_REUSED_CONFIRMED' } };
+                    yield { event: 'done', data: { finish_reason: 'stop' } };
+                    return;
+                }
+
+                // Multi-step sequence: 4 tool steps (list_dir -> read_file -> list_dir step3 -> done)
+                const toolMsgCount = msgs.filter(m => m.role === 'tool').length;
+                if (toolMsgCount === 0) {
+                    yield { event: 'thought', data: { text: 'Inspecting workspace... ' } };
+                    yield { event: 'tool_call', data: { id: 'tc_s1', name: 'list_dir', arguments: JSON.stringify({ path: '.' }) } };
+                    yield { event: 'done', data: { finish_reason: 'tool_calls' } };
+                    return;
+                }
+                if (toolMsgCount === 1) {
+                    yield { event: 'tool_call', data: { id: 'tc_s2', name: 'read_file', arguments: JSON.stringify({ path: 'target_cache.txt' }) } };
+                    yield { event: 'done', data: { finish_reason: 'tool_calls' } };
+                    return;
+                }
+                if (toolMsgCount === 2) {
+                    yield { event: 'tool_call', data: { id: 'tc_s3', name: 'file_search', arguments: JSON.stringify({ pattern: 'CACHE_LINE' }) } };
+                    yield { event: 'done', data: { finish_reason: 'tool_calls' } };
+                    return;
+                }
+                yield { event: 'delta', data: { text: 'SANDBASE_MULTI_STEP_DONE' } };
+                yield { event: 'done', data: { finish_reason: 'stop' } };
+            },
+        };
+
+        const gw = createGatewayApp({ config: gwCfg, dataLayer, adapters: mockAdapters, logger: { info() {}, error() {} }, heartbeatMs: 150 });
+        const gwSrv = http.createServer(gw.app);
+        await new Promise(r => gwSrv.listen(0, '127.0.0.1', r));
+        const gwPort = gwSrv.address().port;
+        const gwUrl = mkUrl('http', `127.0.0.1:${gwPort}`);
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-sb-long-'));
+        const wsDir = path.join(tmpDir, 'ws');
+        fs.mkdirSync(wsDir, { recursive: true });
+        fs.writeFileSync(path.join(wsDir, 'target_cache.txt'), 'CACHE_LINE_ONE\nCACHE_LINE_TWO\n', 'utf8');
+
+        const backend = createAgentBackend({
+            templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+            staticDir: path.resolve(__dirname, '..', '..', 'static'),
+            profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+            userDataDir: tmpDir,
+            safeStorage: createMockSafeStorage(),
+            gatewayUrl: gwUrl,
+            appVersion: '1.7.5',
+        });
+        const { server: beSrv, port: bePort } = await backend.start(0);
+        try {
+            // Login as owner -> all models unlocked server-side
+            const start = await backend.authManager.startLogin({ customGatewayUrl: gwUrl });
+            await fetch(start.auth_url);
+            const compRes = await fetch(`${gwUrl}/auth/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ id_token: 'test-id:u_owner_sb:owner@shiroharu.test:true:Owner', state: start.state }),
+            });
+            const compData = await compRes.json();
+            await backend.authManager.handleCallbackUrl(compData.redirect_url);
+
+            backend.store.addOrActivateProject(wsDir, 'test-ws');
+            backend.store.saveProviders({ active_model_id: 'sandbase', active_tier: 'high' });
+
+            // 1. Multi-step Sandbase task finishes despite transient 502 + multi-step calls
+            const res1 = await fetch(`http://127.0.0.1:${bePort}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: 'sess-sb-1', message: 'Baca target_cache.txt dan cek file', model_id: 'sandbase', tier: 'high' }),
+            });
+            assert.strictEqual(res1.status, 200);
+            const sse1 = await res1.text();
+            assert.ok(injectedTransient502, 'Test should have triggered transient 502 retry recovery');
+            assert.ok(sse1.includes('SANDBASE_MULTI_STEP_DONE'), 'Multi-step Sandbase task must complete cleanly');
+
+            // 2. Follow-up command in same session reuses cached file without re-reading disk
+            const res2 = await fetch(`http://127.0.0.1:${bePort}/api/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: 'sess-sb-1', message: 'FOLLOWUP_CHECK_CACHE target_cache.txt', model_id: 'sandbase', tier: 'high' }),
+            });
+            assert.strictEqual(res2.status, 200);
+            const sse2 = await res2.text();
+            assert.ok(sse2.includes('"cached":true'), 'Follow-up read_file must emit cached:true step');
+            assert.ok(sse2.includes('CACHE_REUSED_CONFIRMED'), 'Follow-up turn must confirm cached file reuse');
+
+            // 3. Owner cannot configure Personal Key (403 PERSONAL_KEY_FREE_ONLY)
+            const pkOwnerRes = await fetch(`http://127.0.0.1:${bePort}/api/providers/personal-key`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider: 'google_studio', api_key: 'AIzaTestOwnerBlocked' }),
+            });
+            assert.strictEqual(pkOwnerRes.status, 403);
+            assert.strictEqual((await pkOwnerRes.json()).code, 'PERSONAL_KEY_FREE_ONLY');
+
+            // 4. Local .gguf add / select / remove endpoints
+            const fakeGguf = path.join(tmpDir, 'test-model.gguf');
+            fs.writeFileSync(fakeGguf, 'GGUF_MOCK_HEADER');
+            const ggAdd = await fetch(`http://127.0.0.1:${bePort}/api/models/local/add`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: fakeGguf }),
+            });
+            assert.strictEqual(ggAdd.status, 200);
+            const ggAddJson = await ggAdd.json();
+            assert.strictEqual(ggAddJson.active_path, path.resolve(fakeGguf));
+
+            const modelsCat = await (await fetch(`http://127.0.0.1:${bePort}/api/models`)).json();
+            assert.ok(Array.isArray(modelsCat.tiers) && modelsCat.tiers.length === 5);
+            assert.strictEqual(modelsCat.local_gguf.active_path, path.resolve(fakeGguf));
+
+            const ggDel = await fetch(`http://127.0.0.1:${bePort}/api/models/local`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: fakeGguf }),
+            });
+            assert.strictEqual(ggDel.status, 200);
+            assert.strictEqual((await ggDel.json()).active_path, '');
+        } finally {
+            await new Promise(r => beSrv.close(r));
+            backend.entitlementStore.stopPolling();
+            backend.gatewayDiscovery.stopPolling();
+            await gw.gracefulShutdown(gwSrv, 1000);
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('UI & Zero-Leak assertions: no BYOK, no model-pill, no status badges, exact Personal Key subtitle', async () => {
+        const html = fs.readFileSync(path.resolve(__dirname, '..', '..', 'templates', 'index.html'), 'utf8');
+        const changelog = fs.readFileSync(path.resolve(__dirname, '..', '..', 'CHANGELOG.md'), 'utf8');
+        assert.ok(!/\bbyok\b/i.test(html), 'templates/index.html must contain zero BYOK references');
+        assert.ok(!html.includes('model-pill'), 'templates/index.html must not contain navbar .model-pill');
+        assert.ok(!html.includes('current-model-badge'), 'templates/index.html must not contain #current-model-badge');
+        assert.ok(html.includes('Use your own Google AI Studio or Sandbase key (Free plan).'), 'Exact Personal Key subtitle must appear');
+        for (const forbidden of ['!setai', '!setshiro', '!gifacces', 'trycloudflare', 'ngrok', 'Google Colab', 'OpenAI', 'Alibaba']) {
+            assert.ok(!html.includes(forbidden), `Forbidden string "${forbidden}" found in templates/index.html`);
+            assert.ok(!changelog.includes(forbidden), `Forbidden string "${forbidden}" found in CHANGELOG.md`);
         }
     });
 

@@ -742,7 +742,7 @@ const SHIRO_I18N = {
         moe_opt_concurrent: 'Berdampingan: model visi tetap di VRAM (GPU kapasitas besar)',
         moe_opt_swap: 'Bergantian: muat model secara bergilir (hemat VRAM)',
         moe_opt_off: 'Nonaktif: hanya ekstraksi OCR lokal',
-        vision_moe_help: 'Memasangkan model visi Qwen2.5-VL dengan model percakapan untuk membaca lampiran visual.',
+        vision_moe_help: 'Memasangkan Vision Expert dengan model percakapan untuk membaca lampiran visual.',
         save_vision_mode: 'Simpan mode visi',
         theme_presets_label: 'Preset skema warna',
         theme_custom_title: 'Penyesuaian warna kustom',
@@ -1106,7 +1106,7 @@ const SHIRO_I18N = {
         moe_opt_concurrent: 'Concurrent: keep vision model in VRAM (high VRAM GPU)',
         moe_opt_swap: 'Swap: load models alternately (saves VRAM)',
         moe_opt_off: 'Off: local OCR extraction only',
-        vision_moe_help: 'Pairs Qwen2.5-VL vision model with the chat model to inspect visual attachments.',
+        vision_moe_help: 'Pairs the Vision Expert model with the chat model to inspect visual attachments.',
         save_vision_mode: 'Save vision mode',
         theme_presets_label: 'Color scheme presets',
         theme_custom_title: 'Custom color adjustments',
@@ -2596,9 +2596,10 @@ function regenerateLastResponse() {
 
 let lastFailedPayload = null;
 function retryLastFailedMessage() {
-    if (lastFailedPayload && lastFailedPayload.message) {
-        userInput.value = lastFailedPayload.message;
-        sendMessage();
+    if (lastFailedPayload && (lastFailedPayload.message || lastFailedPayload.images?.length || lastFailedPayload.documents?.length || lastFailedPayload.videos?.length)) {
+        const retryPayload = { ...lastFailedPayload };
+        if (userInput && retryPayload.message) userInput.value = '';
+        sendMessage(retryPayload);
     }
 }
 
@@ -2610,15 +2611,17 @@ function addErrorMessage(errorMsg, failedPayload = null) {
         <div class="error-retry-card">
             <div class="error-retry-card-msg">
                 <i class="ph ph-warning-circle"></i>
-                <span>${errorMsg}</span>
+                <span>${escapeHtml(String(errorMsg || 'Terjadi kesalahan.'))}</span>
             </div>
             <button type="button" class="btn-retry-action" onclick="retryLastFailedMessage()">
                 <i class="ph ph-arrows-clockwise"></i> Coba lagi
             </button>
         </div>
     `;
-    chatMessages.appendChild(messageDiv);
-    scrollToBottom();
+    if (chatMessages) {
+        chatMessages.appendChild(messageDiv);
+        scrollToBottom();
+    }
 }
 
 const CODE_EXTENSIONS_SET = new Set([
@@ -3823,6 +3826,8 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         return;
     }
 
+    if (typeof dismissContinueTaskBanner === 'function') dismissContinueTaskBanner();
+
     if (!message && !sendingImages.length && !sendingDocs.length && !sendingVideos.length) return;
     if (isSessionActivelyRunningLocally(targetSessionId)) {
         if (!overridePayload) return;
@@ -4010,6 +4015,15 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
         if (isLyraActive && activeLyraTier) {
             payload.lyra_tier = activeLyraTier;
         }
+        const activeProvState = shiroProvidersState || {};
+        const selectedModelId = activeProvState.active_model_id || 'gemini-flash';
+        const selectedTierId = activeProvState.active_tier || activeLyraTier || 'ultra_high';
+        const selectedVariantId = (activeProvState.model_variants && selectedModelId)
+            ? (activeProvState.model_variants[selectedModelId] || null)
+            : null;
+        payload.model_id = selectedModelId;
+        payload.tier = selectedTierId;
+        if (selectedVariantId) payload.variant_id = selectedVariantId;
         if (sendingImages.length) {
             payload.image = sendingImages[0].dataUrl;
             payload.images = sendingImages.map(im => im.dataUrl);
@@ -4187,9 +4201,14 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                         const evData = JSON.parse(jsonStr);
                         if (evData.type === 'init') {
                             run.userMsgId = evData.user_message_id || run.userMsgId;
+                            if (evData.run_id) run.runId = evData.run_id;
                             if (evData.session_title) syncRunTitle(evData.session_title);
                             if (isMounted() && run.userMsgEl && evData.user_message_id) {
                                 run.userMsgEl.dataset.msgId = evData.user_message_id;
+                            }
+                        } else if (evData.type === 'task_interrupted') {
+                            if (evData.can_continue && typeof showContinueTaskBanner === 'function') {
+                                showContinueTaskBanner(evData.reason || 'Tugas terhenti. Klik Continue Task untuk melanjutkan dari langkah terakhir.');
                             }
                         } else if (evData.type === 'status') {
                             if (evData.status) {
@@ -4390,6 +4409,11 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
                             if (isMounted()) updateAssistantUI(run.streamText, false);
                         } else if (evData.type === 'done') {
                             run.finalData = evData;
+                            if (evData.can_continue && typeof showContinueTaskBanner === 'function') {
+                                showContinueTaskBanner('Batas langkah atau gangguan sementara tercapai. Klik Continue Task untuk melanjutkan.');
+                            } else if (evData.status === 'completed' && !evData.can_continue && typeof dismissContinueTaskBanner === 'function') {
+                                dismissContinueTaskBanner();
+                            }
                             if (evData.status && run.lastAgentTaskId && isMounted()) {
                                 createOrUpdateAgentWorkspaceCard(run.lastAgentTaskId, evData.plan || null, null, null, evData.status === 'error' ? 'failed' : (evData.status === 'rejected' ? 'rejected' : 'completed'));
                             }
@@ -4671,7 +4695,17 @@ async function sendMessage(overridePayload = null, explicitSessionId = null) {
             run.errorText = error.message || 'Gagal terhubung ke server.';
             if (isMounted()) {
                 showTyping(false);
-                addErrorMessage(run.errorText, { message: displayMsg });
+                addErrorMessage(run.errorText, {
+                    message: displayMsg,
+                    images: sendingImages,
+                    documents: sendingDocs,
+                    videos: sendingVideos,
+                    mentions: sendingMentions,
+                    skills: sendingSkills,
+                });
+                if (typeof showContinueTaskBanner === 'function') {
+                    showContinueTaskBanner(`Terhenti karena gangguan (${run.errorText.slice(0, 80)}). Anda dapat melanjutkan tugas dari langkah terakhir.`);
+                }
                 if (status) status.textContent = t('status_ready');
             } else {
                 unreadDoneSessions.add(targetSessionId);
@@ -4723,6 +4757,7 @@ function stopGeneration(targetSessionId = activeSessionId) {
     recentlyAbortedSessions.set(sid, Date.now());
     serverRunningSessions.delete(sid);
     const run = sessionRuns.get(sid);
+    const activeRunId = run?.runId || null;
     if (run) {
         run.aborted = true;
         run.isRunning = false;
@@ -4733,7 +4768,7 @@ function stopGeneration(targetSessionId = activeSessionId) {
     fetch('/api/chat/stop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: sid }),
+        body: JSON.stringify({ session_id: sid, ...(activeRunId ? { run_id: activeRunId } : {}) }),
     })
         .then(r => r.ok ? r.json() : null)
         .then(d => {
@@ -6352,8 +6387,8 @@ const SETTINGS_TAB_META = {
         id: { title: 'Tampilan', sub: 'Sesuaikan tema Terang / Gelap dan aksen antarmuka.' }
     },
     model: {
-        en: { title: 'Models & API Keys', sub: 'Manage your ShiroHaru plan, server model access, local BYOK keys, and connectors.' },
-        id: { title: 'Model & Kunci API', sub: 'Kelola paket ShiroHaru, akses model server, kunci BYOK lokal, dan konektor.' }
+        en: { title: 'Models & API Keys', sub: 'Manage your ShiroHaru plan, tiers, Personal Key (Free plan), local models, and connectors.' },
+        id: { title: 'Model & Kunci API', sub: 'Kelola paket ShiroHaru, tier, Personal Key (paket Free), model lokal, dan konektor.' }
     },
     skills: {
         en: { title: 'Skills & Rules', sub: 'Inspect discovered global and project /skills and workspace rules.' },
@@ -7504,12 +7539,6 @@ function toggleLyraTierMenu(forceState = null) {
 
 function selectLyraTier(tierId) {
     if (!tierId || !LYRA_TIER_LABELS[tierId]) return;
-    if (isAnySessionRunning()) {
-        showToast(currentLang === 'en' ? 'Wait until active session finishes' : 'Tunggu hingga sesi yang sedang berjalan selesai');
-        toggleLyraTierMenu(false);
-        return;
-    }
-
     toggleLyraTierMenu(false);
     const changed = tierId !== activeLyraTier;
     activeLyraTier = tierId;
@@ -7520,25 +7549,20 @@ function selectLyraTier(tierId) {
     if (typeof syncLyraSubmenuSelection === 'function') syncLyraSubmenuSelection();
     if (typeof closeAgModelMenu === 'function') closeAgModelMenu();
 
+    if (shiroProvidersState) {
+        shiroProvidersState.active_tier = tierId;
+        renderCommercialModelUI();
+    }
     if (changed) {
-        showToast(`Mode dipilih: ${LYRA_TIER_LABELS[tierId]}`);
+        showToast(`Tier: ${LYRA_TIER_LABELS[tierId] || tierId}`);
     }
 
-    fetch('/api/providers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active_model_id: 'shiroharu' })
-    }).then(() => {
-        if (typeof loadProviderSettings === 'function') loadProviderSettings();
-    }).catch(() => {});
-
-    // Simpan preferensi secara non-blocking di background tanpa mengunci tombol
     fetch('/api/models/context-tier', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tier: tierId, defer_reload: true })
     }).catch((err) => {
-        console.warn('[Lyra Tier] Background sync failed:', err);
+        console.warn('[Context Tier] Background sync failed:', err);
     });
 }
 
@@ -7574,97 +7598,139 @@ function initLyraTierPicker() {
     });
 }
 
-// Load models for dropdown
+function renderLocalGgufSelector(localGgufState = null) {
+    const select = document.getElementById('model-select');
+    const modelDescText = document.getElementById('model-desc-text');
+    const removeBtn = document.getElementById('remove-local-gguf-btn');
+    const state = localGgufState || window.__shiroLocalGgufState || { active_path: '', models: [] };
+    window.__shiroLocalGgufState = state;
+    const list = Array.isArray(state.models) ? state.models : [];
+    const activePath = String(state.active_path || '');
+
+    if (removeBtn) {
+        removeBtn.classList.toggle('hidden', !activePath || list.length === 0);
+    }
+    if (!select) return;
+
+    select.innerHTML = '';
+    if (list.length === 0) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '-- Pilih file .gguf melalui Browse --';
+        select.appendChild(emptyOpt);
+        if (modelDescText) modelDescText.textContent = 'Belum ada file .gguf lokal dipilih. Klik "Browse .gguf..." untuk menambahkan.';
+        return;
+    }
+
+    for (const item of list) {
+        const opt = document.createElement('option');
+        opt.value = item.path;
+        const sz = item.size_gb ? ` (${item.size_gb} GB)` : '';
+        opt.textContent = `${item.name || item.path}${sz}`;
+        if (item.path === activePath) {
+            opt.selected = true;
+            if (modelDescText) modelDescText.textContent = `${item.path}${sz}`;
+        }
+        select.appendChild(opt);
+    }
+    if (!activePath && list[0] && modelDescText) {
+        modelDescText.textContent = list[0].path;
+    }
+}
+
+async function browseLocalGgufModel(btnEl = null) {
+    try {
+        if (!window.shiroDesktop || typeof window.shiroDesktop.selectFile !== 'function') {
+            showToast('File picker hanya tersedia di aplikasi desktop.');
+            return;
+        }
+        if (btnEl) btnEl.disabled = true;
+        const picked = await window.shiroDesktop.selectFile({
+            title: 'Select Local GGUF Model (.gguf)',
+            filters: [{ name: 'GGUF Model Files', extensions: ['gguf'] }],
+        });
+        const chosenPath = picked?.path || picked?.filePath || (Array.isArray(picked?.paths) ? picked.paths[0] : '') || (Array.isArray(picked?.filePaths) ? picked.filePaths[0] : '') || '';
+        if (!chosenPath || picked?.canceled || picked?.cancelled) return;
+
+        const res = await fetch('/api/models/local/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: chosenPath }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            showToast(data.error || 'Gagal menambahkan file .gguf.');
+            return;
+        }
+        renderLocalGgufSelector({ active_path: data.active_path, models: data.models });
+        showToast(`Model .gguf ditambahkan: ${data.added?.name || chosenPath}`);
+    } catch (err) {
+        showToast('Gagal memilih file .gguf: ' + err.message);
+    } finally {
+        if (btnEl) btnEl.disabled = false;
+    }
+}
+
+async function selectLocalGgufModel(filePath) {
+    if (!filePath) return;
+    try {
+        const res = await fetch('/api/models/local/select', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: filePath }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            renderLocalGgufSelector({ active_path: data.active_path, models: data.models });
+            showToast('Model .gguf lokal dipilih.');
+        }
+    } catch (e) {
+        showToast('Gagal memilih model .gguf: ' + e.message);
+    }
+}
+
+async function removeLocalGgufModel() {
+    const sel = document.getElementById('model-select');
+    const targetPath = sel?.value || window.__shiroLocalGgufState?.active_path || '';
+    if (!targetPath) return;
+    try {
+        const res = await fetch('/api/models/local', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: targetPath }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            renderLocalGgufSelector({ active_path: data.active_path, models: data.models });
+            showToast('File .gguf dihapus dari daftar.');
+        }
+    } catch (e) {
+        showToast('Gagal menghapus model .gguf: ' + e.message);
+    }
+}
+
+// Load server models catalog, tiers, and local GGUF registry
 async function loadModels() {
     try {
         const response = await fetch('/api/models');
         const data = await response.json();
-        
-        const badge = document.getElementById('current-model-badge');
-        const navPill = document.querySelector('.model-pill');
-        if (data.current_model) {
-            const modelName = data.current_model_display_name || getModelDisplayName(data.current_model, data.model_info);
-            if (badge) badge.textContent = modelName;
-            if (navPill) navPill.textContent = modelName;
-        }
-        
-        const select = document.getElementById('model-select');
-        const modelDescText = document.getElementById('model-desc-text');
-        
-        if (select) {
-            select.innerHTML = '';
-            
-            // Opsi Auto-Detect: Otomatis memilih model terbaik tanpa terikat default kaku
-            const autoOpt = document.createElement('option');
-            autoOpt.value = 'auto';
-            autoOpt.textContent = '⚡ Auto-Detect (Otomatis Deteksi)';
-            if (data.current_model === 'auto') {
-                autoOpt.selected = true;
-                if (modelDescText) {
-                    modelDescText.textContent = 'Mode Auto-Detect: Shiro akan secara otomatis mendeteksi dan memilih model terbaik di folder model/.';
-                }
-            }
-            select.appendChild(autoOpt);
+        window.__shiroModelsCatalog = data;
 
-            if (!data.available_models || data.available_models.length === 0) {
-                const option = document.createElement('option');
-                option.textContent = 'Tidak ada model ditemukan di folder model/';
-                option.disabled = true;
-                select.appendChild(option);
-            } else {
-                data.available_models.forEach(model => {
-                    const option = document.createElement('option');
-                    option.value = model;
-                    const info = data.model_info?.[model] || {};
-                    const displayName = getModelDisplayName(model, data.model_info);
-                    const sizeStr = info.size ? ` (${info.size})` : '';
-                    option.textContent = `${displayName}${sizeStr}`;
-                    
-                    if (model === data.current_model) {
-                        option.selected = true;
-                        if (modelDescText) {
-                            modelDescText.textContent = info.description || `Model aktif: ${displayName}`;
-                        }
-                    }
-                    select.appendChild(option);
-                });
-            }
-            
-            select.onchange = () => {
-                const sel = select.value;
-                if (sel === 'auto') {
-                    if (modelDescText) {
-                        modelDescText.textContent = 'Mode Auto-Detect: Otomatis mendeteksi dan memilih model terbaik di folder model/.';
-                    }
-                    return;
-                }
-                const info = data.model_info?.[sel] || {};
-                if (modelDescText) {
-                    modelDescText.textContent = info.description || `Model terpilih: ${getModelDisplayName(sel, data.model_info)}`;
-                }
+        if (Array.isArray(data.models) && data.models.length) {
+            shiroEntitlementsState = {
+                ...(shiroEntitlementsState || {}),
+                models: data.models,
+                tiers: data.tiers_map || data.tiers || shiroEntitlementsState?.tiers,
             };
         }
+        renderLocalGgufSelector(data.local_gguf || { active_path: '', models: [] });
 
-        const lyraEnabled = typeof data.is_lyra_active === 'boolean'
-            ? data.is_lyra_active
-            : isQwen38UncensoredPath(data.current_model);
-        let resolvedTier = data.lyra_tier;
-        if (!resolvedTier || !LYRA_TIER_LABELS[resolvedTier]) {
-            try {
-                resolvedTier = localStorage.getItem('shiro_lyra_tier') || activeLyraTier;
-            } catch (_) {
-                resolvedTier = activeLyraTier;
-            }
-        }
-        syncLyraTierUI(lyraEnabled, resolvedTier);
-
+        const resolvedTier = data.active_tier || data.lyra_tier || activeLyraTier || 'ultra_high';
+        syncLyraTierUI(true, resolvedTier);
+        renderCommercialModelUI();
         loadMoeSettings();
     } catch (error) {
         console.error('Error loading models:', error);
-        const badge = document.getElementById('current-model-badge');
-        if (badge) {
-            badge.textContent = 'Gagal memuat';
-        }
     }
 }
 
@@ -8777,6 +8843,14 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
                     status.textContent = 'Menunggu persetujuan Anda...';
                 } else if (ev.type === 'agent_action') {
                     finalAction = ev.agent_action;
+                } else if (ev.type === 'task_interrupted') {
+                    if (ev.can_continue && typeof showContinueTaskBanner === 'function') {
+                        showContinueTaskBanner(ev.reason || 'Tugas terhenti. Klik Continue Task untuk melanjutkan.');
+                    }
+                } else if (ev.type === 'chat_attachments') {
+                    // Handled via done/reply persistence
+                } else if (ev.type === 'thought') {
+                    status.textContent = 'Menganalisis langkah berikutnya...';
                 } else if (ev.type === 'token') {
                     finalReply += ev.token || '';
                 } else if (ev.type === 'error') {
@@ -8785,6 +8859,11 @@ async function approveAgentTask(taskId, decision, triggerBtn) {
                     finalData = ev;
                     if (ev.reply) finalReply = ev.reply;
                     if (ev.agent_action) finalAction = ev.agent_action;
+                    if (ev.can_continue && typeof showContinueTaskBanner === 'function') {
+                        showContinueTaskBanner('Klik Continue Task untuk melanjutkan tugas yang tertunda.');
+                    } else if (ev.status === 'completed' && !ev.can_continue && typeof dismissContinueTaskBanner === 'function') {
+                        dismissContinueTaskBanner();
+                    }
                 }
             } catch (_) {}
         };
@@ -9193,25 +9272,62 @@ function handleComposerAutocompleteKeydown(e) {
     return false;
 }
 
-// --- Commercial Plan, Entitlements, Model Registry, BYOK Keys & Terms of Service Ban UI ---
+// --- Commercial Plan, Entitlements, Model Registry, Personal Keys & Terms of Service Ban UI ---
 let shiroProvidersState = null;
 let shiroEntitlementsState = null;
 let shiroLastBanPopupReason = '';
 let shiroLastLockedModalModel = null;
 window.__shiroIsBanned = false;
 window.__shiroSelectedModelLocked = false;
+window.__shiroModelsCatalog = null;
+
+const SHIRO_DEFAULT_TIERS = [
+    { id: 'low', label: 'Low', tokens: 190000 },
+    { id: 'medium', label: 'Medium', tokens: 262144 },
+    { id: 'high', label: 'High', tokens: 500000 },
+    { id: 'extra_high', label: 'Extra High', tokens: 700000 },
+    { id: 'ultra_high', label: 'Ultra High', tokens: 1000000 },
+];
 
 const SHIRO_DEFAULT_MODELS = [
-    { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', byok_allowed: false, access: 'locked', expires_at: null },
-    { id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', byok_allowed: true, access: 'locked', expires_at: null },
-    { id: 'gemini-flash', label: 'Gemini Flash', provider: 'gemini', tier: 'gemini_standard', byok_allowed: true, access: 'locked', expires_at: null },
-    { id: 'sandbase', label: 'Sandbase AI', provider: 'sandbase', tier: 'sandbase', byok_allowed: true, access: 'locked', expires_at: null },
+    { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', context_tiers: ['low', 'medium', 'high', 'extra_high', 'ultra_high'], personal_key_allowed: false, access: 'locked', expires_at: null, variants: [{ id: 'ShiroHaru-Lyra-Agent', label: 'ShiroHaru Lyra Agent' }] },
+    {
+        id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', context_tiers: ['high', 'extra_high', 'ultra_high'], personal_key_allowed: true, access: 'locked', expires_at: null,
+        variants: [
+            { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+            { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+            { id: 'gemini-4-argon', label: 'Gemini 4 Argon' },
+            { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+            { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro Preview' },
+            { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+        ],
+    },
+    {
+        id: 'gemini-flash', label: 'Gemini Flash', provider: 'gemini', tier: 'gemini_standard', context_tiers: ['low', 'medium', 'high'], personal_key_allowed: true, access: 'locked', expires_at: null,
+        variants: [
+            { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+            { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+            { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+            { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+            { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite' },
+            { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+            { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash-Lite' },
+        ],
+    },
+    {
+        id: 'sandbase', label: 'Sandbase AI', provider: 'sandbase', tier: 'sandbase', context_tiers: ['low', 'medium', 'high', 'extra_high', 'ultra_high'], personal_key_allowed: true, access: 'locked', expires_at: null,
+        variants: [
+            { id: 'deepseek/deepseek-v4.1-flash:free', label: 'Sandbase Fast' },
+            { id: 'deepseek/deepseek-v4-flash', label: 'Sandbase Standard' },
+            { id: 'deepseek/deepseek-r1', label: 'Sandbase Reasoning' },
+        ],
+    },
 ];
 
 function computeModelUiAccess(model, providers, entState) {
     const isBanned = Boolean(entState?.banned || entState?.user?.banned);
     if (isBanned) {
-        return { available: false, banned: true, disabled: false, route: 'locked', badgeText: 'Terkunci', badgeClass: 'is-ban-lock' };
+        return { available: false, banned: true, disabled: false, route: 'locked', reason: 'Akun diblokir (Terms of Service ShiroHaru).' };
     }
     if (model.access === 'disabled' || model.enabled === false) {
         return {
@@ -9219,51 +9335,50 @@ function computeModelUiAccess(model, providers, entState) {
             banned: false,
             disabled: true,
             route: 'disabled',
-            badgeText: 'Nonaktif',
-            badgeClass: 'is-locked',
             reason: model.disabled_reason || `Model ${model.label} sedang dinonaktifkan sementara oleh server.`,
         };
     }
-    const routePrefs = providers?.route_pref || {};
-    const pref = String(routePrefs[model.provider] || 'auto').toLowerCase();
+    const role = String(entState?.user?.role || 'user').toLowerCase();
+    const plan = role === 'owner' ? 'owner' : String(entState?.user?.plan || 'free').toLowerCase();
+    const isPaidOrOwner = plan === 'owner' || plan === 'paid';
     const isNetworkOffline = (typeof navigator !== 'undefined' && navigator.onLine === false) || Boolean(entState?.network_offline);
     const serverOk = model.access === 'server' && !isNetworkOffline;
-    const byokAllowed = model.provider !== 'shiroharu' && Boolean(model.byok_allowed);
-    const hasGemByok = Boolean(providers?.byok?.google_studio?.has_key);
-    const hasSbByok = Boolean(providers?.byok?.sandbase?.has_key && providers?.byok?.sandbase?.base_url);
-    const byokOk = byokAllowed && (model.provider === 'gemini' ? hasGemByok : (model.provider === 'sandbase' ? hasSbByok : false));
 
-    if (pref === 'server') {
-        if (serverOk) return { available: true, banned: false, disabled: false, route: 'server', badgeText: 'Server', badgeClass: 'is-server' };
+    if (serverOk) {
+        return { available: true, banned: false, disabled: false, route: 'server' };
+    }
+
+    if (isPaidOrOwner) {
         return {
             available: false,
             banned: false,
             disabled: false,
             route: 'locked',
-            badgeText: 'Paid',
-            badgeClass: 'is-locked',
             reason: isNetworkOffline
                 ? 'Koneksi internet perangkat Anda sedang terputus.'
-                : 'Membutuhkan paket Paid aktif atau sinkronisasi ulang akun.',
+                : 'Sinkronkan akses akun atau periksa status paket Anda.',
         };
     }
-    if (pref === 'byok') {
-        if (byokOk) return { available: true, banned: false, disabled: false, route: 'byok', badgeText: 'Your key', badgeClass: 'is-byok' };
-        if (byokAllowed) return { available: false, banned: false, disabled: false, route: 'locked', badgeText: 'Key', badgeClass: 'is-locked', reason: 'API Key pribadi (BYOK) belum diisi.' };
-        return { available: false, banned: false, disabled: false, route: 'locked', badgeText: 'Paid', badgeClass: 'is-locked', reason: 'ShiroHaru hanya tersedia lewat server secara otomatis (tanpa API Key pribadi).' };
+
+    const personalAllowed = model.provider !== 'shiroharu' && Boolean(model.personal_key_allowed ?? model.byok_allowed);
+    const pkObj = providers?.personal_keys || providers?.byok || {};
+    const hasGemKey = Boolean(pkObj?.google_studio?.has_key);
+    const hasSbKey = Boolean(pkObj?.sandbase?.has_key && pkObj?.sandbase?.base_url);
+    const personalOk = personalAllowed && (model.provider === 'gemini' ? hasGemKey : (model.provider === 'sandbase' ? hasSbKey : false));
+    if (personalOk && !isNetworkOffline) {
+        return { available: true, banned: false, disabled: false, route: 'personal_key' };
     }
-    if (serverOk) return { available: true, banned: false, disabled: false, route: 'server', badgeText: 'Server', badgeClass: 'is-server' };
-    if (byokOk) return { available: true, banned: false, disabled: false, route: 'byok', badgeText: 'Your key', badgeClass: 'is-byok' };
+
     return {
         available: false,
         banned: false,
         disabled: false,
         route: 'locked',
-        badgeText: 'Paid',
-        badgeClass: 'is-locked',
-        reason: byokAllowed
-            ? 'Terkunci — membutuhkan paket Paid atau API Key pribadi (BYOK).'
-            : 'Terkunci — membutuhkan langganan Paid ShiroHaru (terhubung otomatis ke server).',
+        reason: isNetworkOffline
+            ? 'Koneksi internet perangkat Anda sedang terputus.'
+            : (personalAllowed
+                ? 'Terkunci — membutuhkan paket Paid atau Personal Key Anda (paket Free).'
+                : 'Terkunci — membutuhkan paket Paid ShiroHaru.'),
     };
 }
 
@@ -9306,22 +9421,27 @@ function openModelLockModal(model, reasonText = '') {
     const titleEl = document.getElementById('sh-lock-modal-title');
     const reasonEl = document.getElementById('sh-lock-modal-reason');
     const subEl = document.getElementById('sh-lock-modal-subscribe-info');
-    const byokBtn = document.getElementById('sh-lock-modal-byok-btn');
+    const personalKeyBtn = document.getElementById('sh-lock-modal-personal-key-btn');
+
+    const role = String(shiroEntitlementsState?.user?.role || 'user').toLowerCase();
+    const plan = role === 'owner' ? 'owner' : String(shiroEntitlementsState?.user?.plan || 'free').toLowerCase();
+    const isPaidOrOwner = plan === 'owner' || plan === 'paid';
+    const personalAllowed = !isPaidOrOwner && Boolean(model && (model.personal_key_allowed ?? model.byok_allowed) && model.provider !== 'shiroharu');
 
     if (titleEl) titleEl.textContent = model ? `${model.label} Terkunci` : 'Model Terkunci';
     if (reasonEl) {
         reasonEl.textContent = reasonText
-            || (model?.byok_allowed
-                ? `Model ${model.label} membutuhkan paket Paid aktif atau API Key pribadi (BYOK).`
-                : `Model ${model?.label || 'ShiroHaru'} hanya tersedia dengan paket Paid ShiroHaru aktif.`);
+            || (personalAllowed
+                ? `Model ${model.label} membutuhkan paket Paid aktif atau Personal Key (paket Free).`
+                : `Model ${model?.label || 'ShiroHaru'} hanya tersedia dengan paket Paid aktif.`);
     }
     if (subEl) {
         subEl.textContent = shiroEntitlementsState?.subscribe_info
             || 'Hubungi admin ShiroHaru melalui Discord untuk aktivasi atau perpanjangan paket Paid.';
     }
-    if (byokBtn) {
-        const showByok = Boolean(model && model.byok_allowed && model.provider !== 'shiroharu' && !window.__shiroIsBanned);
-        byokBtn.classList.toggle('hidden', !showByok);
+    if (personalKeyBtn) {
+        const showPk = Boolean(personalAllowed && !window.__shiroIsBanned);
+        personalKeyBtn.classList.toggle('hidden', !showPk);
     }
     if (modal) modal.classList.remove('hidden');
 }
@@ -9331,7 +9451,7 @@ function closeModelLockModal() {
     if (modal) modal.classList.add('hidden');
 }
 
-function openByokFromLockModal() {
+function openPersonalKeyFromLockModal() {
     closeModelLockModal();
     if (typeof openSettings === 'function') openSettings('model');
     setTimeout(() => {
@@ -9401,8 +9521,8 @@ function handleLlmErrorAction(llmErr) {
         showActionToast(`Update diperlukan: ${msg}`);
         return;
     }
-    if (action === 'byok' || code === 'BYOK_KEY_MISSING' || code === 'BYOK_KEY_INVALID') {
-        showActionToast(msg, 'BYOK Settings', () => { if (typeof openSettings === 'function') openSettings('model'); });
+    if (action === 'personal_key' || action === 'byok' || code === 'PERSONAL_KEY_MISSING' || code === 'PERSONAL_KEY_INVALID' || code === 'BYOK_KEY_MISSING' || code === 'BYOK_KEY_INVALID') {
+        showActionToast(msg, 'Personal Key Settings', () => { if (typeof openSettings === 'function') openSettings('model'); });
         return;
     }
     if (action === 'subscribe' || code === 'MODEL_LOCKED' || code === 'ENTITLEMENT_EXPIRED') {
@@ -9518,10 +9638,124 @@ async function startDiscordOAuthUI(mode = 'link') {
     }
 }
 
+function showContinueTaskBanner(msg = '') {
+    const banner = document.getElementById('sh-continue-task-banner');
+    const msgEl = document.getElementById('sh-continue-task-msg');
+    if (msgEl && msg) msgEl.textContent = msg;
+    if (banner) banner.classList.remove('hidden');
+}
+
+function dismissContinueTaskBanner() {
+    const banner = document.getElementById('sh-continue-task-banner');
+    if (banner) banner.classList.add('hidden');
+}
+
+async function continueInterruptedTask() {
+    if (!activeSessionId || isActiveSessionGenerating()) return;
+    dismissContinueTaskBanner();
+    showTyping(true, 'Melanjutkan tugas sebelumnya...');
+    if (status) status.textContent = 'Melanjutkan tugas...';
+
+    try {
+        const activeProv = shiroProvidersState || {};
+        const modelId = activeProv.active_model_id || 'gemini-flash';
+        const tierId = activeProv.active_tier || activeLyraTier || 'ultra_high';
+        const variantId = (activeProv.model_variants && modelId) ? (activeProv.model_variants[modelId] || null) : null;
+        const res = await fetch('/api/agent/continue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream, application/json' },
+            body: JSON.stringify({
+                session_id: activeSessionId,
+                model_id: modelId,
+                tier: tierId,
+                ...(variantId ? { variant_id: variantId } : {}),
+            }),
+        });
+        if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            throw new Error(errJson.error || 'Gagal melanjutkan tugas.');
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buf = '';
+        let finalReply = '';
+        let finalData = null;
+
+        const handleContLine = (line) => {
+            const trimmed = line.trim();
+            if (!trimmed || !trimmed.startsWith('data:')) return;
+            const raw = trimmed.slice(5).trim();
+            if (!raw) return;
+            try {
+                const ev = JSON.parse(raw);
+                if (ev.type === 'agent_plan') {
+                    createOrUpdateAgentWorkspaceCard(ev.task_id, ev.plan, null, null);
+                } else if (ev.type === 'agent_step') {
+                    createOrUpdateAgentWorkspaceCard(ev.task_id, ev.plan, ev, null);
+                    updateTypingStatus(`Langkah ${ev.step_index || ''}: ${ev.tool || ''} (${ev.status || 'done'})`);
+                } else if (ev.type === 'agent_trace_step' && ev.step?.title) {
+                    updateTypingStatus(ev.step.title);
+                } else if (ev.type === 'approval_required') {
+                    createOrUpdateAgentWorkspaceCard(ev.task_id, ev.plan, null, ev.pending_action);
+                } else if (ev.type === 'task_interrupted' && ev.can_continue) {
+                    showContinueTaskBanner(ev.reason || 'Tugas kembali terhenti. Klik Continue Task.');
+                } else if (ev.type === 'token') {
+                    finalReply += ev.token || '';
+                } else if (ev.type === 'error') {
+                    showToast('Error: ' + (ev.error || 'Unknown'));
+                } else if (ev.type === 'done') {
+                    finalData = ev;
+                    if (ev.reply) finalReply = ev.reply;
+                }
+            } catch (_) {}
+        };
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop();
+            for (const l of lines) handleContLine(l);
+        }
+        if (buf.trim()) {
+            for (const l of buf.split('\n')) handleContLine(l);
+        }
+        showTyping(false);
+        if (finalReply) {
+            addMessage('assistant', finalReply, null, null, null, null, null, null, finalData?.assistant_message_id || null, false);
+        }
+        await loadSessions();
+        if (status) status.textContent = t('status_ready');
+    } catch (e) {
+        showTyping(false);
+        showContinueTaskBanner(e.message || 'Gagal melanjutkan tugas.');
+        showToast('Gagal melanjutkan tugas: ' + e.message);
+        if (status) status.textContent = t('status_ready');
+    }
+}
+
+function getEffectiveTierList(entState) {
+    const cat = window.__shiroModelsCatalog;
+    if (cat && Array.isArray(cat.tiers) && cat.tiers.length) return cat.tiers;
+    if (entState && entState.tiers && typeof entState.tiers === 'object') {
+        return Array.isArray(entState.tiers) ? entState.tiers : Object.values(entState.tiers);
+    }
+    return SHIRO_DEFAULT_TIERS;
+}
+
+function getEffectiveModelsList(entState) {
+    const cat = window.__shiroModelsCatalog;
+    if (cat && Array.isArray(cat.models) && cat.models.length) return cat.models;
+    if (entState && Array.isArray(entState.models) && entState.models.length) return entState.models;
+    return SHIRO_DEFAULT_MODELS;
+}
+
 function renderCommercialModelUI() {
-    const providers = shiroProvidersState || { active_model_id: null, route_pref: { gemini: 'auto', sandbase: 'auto', shiroharu: 'server' }, byok: { google_studio: {}, sandbase: {} }, connectors: { gemini_mcp: { enabled: false } } };
+    const providers = shiroProvidersState || { active_model_id: 'gemini-flash', active_tier: 'ultra_high', model_variants: {}, personal_keys: { google_studio: {}, sandbase: {} }, connectors: { gemini_mcp: { enabled: false } } };
     const entState = shiroEntitlementsState || { user: null, entitlements: {}, models: SHIRO_DEFAULT_MODELS, subscribe_info: '', offline: false, banned: false, ban_reason: '' };
-    const models = (Array.isArray(entState.models) && entState.models.length) ? entState.models : SHIRO_DEFAULT_MODELS;
+    const models = getEffectiveModelsList(entState);
+    const tiers = getEffectiveTierList(entState);
 
     renderDiscordLinkCardUI(entState);
 
@@ -9532,6 +9766,12 @@ function renderCommercialModelUI() {
 
     const role = String(entState.user?.role || 'user').toLowerCase();
     const plan = isBanned ? 'banned' : (role === 'owner' ? 'owner' : String(entState.user?.plan || 'free').toLowerCase());
+    const isPaidOrOwner = plan === 'owner' || plan === 'paid';
+
+    const pkSection = document.getElementById('personal-key-section');
+    if (pkSection) {
+        pkSection.classList.toggle('hidden', isPaidOrOwner || isBanned);
+    }
 
     const badgeEl = document.getElementById('sh-plan-badge');
     if (badgeEl) {
@@ -9549,7 +9789,7 @@ function renderCommercialModelUI() {
                 ? `${loc.name ? loc.name + ' • ' : ''}${loc.email} (Perlu Masuk Ulang untuk sinkronisasi akses)`
                 : `${loc.name ? loc.name + ' • ' : ''}${loc.email} (Menunggu sinkronisasi akses...)`;
         } else {
-            emailEl.textContent = 'Belum login akun Google (hanya BYOK lokal yang aktif)';
+            emailEl.textContent = 'Belum login akun Google (Personal Key Free plan)';
         }
     }
     const syncLbl = document.getElementById('sh-last-synced-label');
@@ -9586,45 +9826,47 @@ function renderCommercialModelUI() {
         openTosBanModal(banReason);
     }
 
-    const accessList = document.getElementById('sh-model-access-list');
-    if (accessList) {
-        accessList.innerHTML = models.map(m => {
-            const accessInfo = computeModelUiAccess(m, providers, entState);
-            let statusHtml = '';
-            if (isBanned) {
-                statusHtml = '<span class="sh-status-locked">Terkunci — Akun Diblokir</span>';
-            } else if (accessInfo.disabled) {
-                statusHtml = '<span class="sh-status-locked">Dinonaktifkan sementara oleh server</span>';
-            } else if (m.access === 'server') {
-                const cd = formatExpiryCountdown(m.expires_at, role === 'owner');
-                statusHtml = `<span class="${cd.warn ? 'sh-status-warn' : 'sh-status-active'}">${escapeHtml(cd.text)}</span>`;
-            } else if (accessInfo.route === 'byok') {
-                statusHtml = '<span class="sh-status-active">Active via Your key (BYOK)</span>';
-            } else {
-                statusHtml = '<span class="sh-status-locked">Locked - needs Paid plan</span>';
-            }
-            const routeChip = `<span class="sh-route-badge ${accessInfo.badgeClass}">${escapeHtml(accessInfo.badgeText)}</span>`;
-            return `<div class="sh-model-access-row" data-testid="settings-model-row-${escapeHtml(m.id)}">
-                <div class="sh-model-access-name"><span>${escapeHtml(m.label)}</span>${routeChip}</div>
-                <div class="sh-model-access-meta">${statusHtml}</div>
-            </div>`;
-        }).join('');
-    }
+    const activeTier = providers.active_tier || activeLyraTier || 'ultra_high';
+    const tierOptHtml = tiers.map(tItem => `<option value="${escapeHtml(tItem.id)}" ${tItem.id === activeTier ? 'selected' : ''}>${escapeHtml(tItem.label || tItem.id)}</option>`).join('');
+    ['ag-tier-select', 'settings-tier-select'].forEach(selId => {
+        const el = document.getElementById(selId);
+        if (el) {
+            el.innerHTML = tierOptHtml;
+            el.value = activeTier;
+        }
+    });
+
+    const filteredModels = models.filter(m => !Array.isArray(m.context_tiers) || m.context_tiers.length === 0 || m.context_tiers.includes(activeTier));
+    const displayModels = filteredModels.length ? filteredModels : models;
 
     const activeSel = document.getElementById('active-model-select');
+    const curActive = providers.active_model_id || displayModels[0]?.id || '';
     if (activeSel) {
-        const curActive = providers.active_model_id || '';
-        activeSel.innerHTML = '<option value="">-- Pilih Model --</option>' + models.map(m => {
-            const acc = computeModelUiAccess(m, providers, entState);
-            const suffix = acc.banned ? ' [Terkunci]' : (acc.disabled ? ' (Nonaktif)' : (acc.available ? ` (${acc.badgeText})` : ' (Locked)'));
-            return `<option value="${escapeHtml(m.id)}" ${curActive === m.id ? 'selected' : ''}>${escapeHtml(m.label + suffix)}</option>`;
-        }).join('');
+        activeSel.innerHTML = displayModels.map(m => (
+            `<option value="${escapeHtml(m.id)}" ${curActive === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`
+        )).join('');
+    }
+
+    const activeModelObj = models.find(m => m.id === curActive) || displayModels[0] || null;
+    const varSel = document.getElementById('settings-variant-select');
+    const varRow = document.getElementById('settings-variant-row');
+    const modelVariants = Array.isArray(activeModelObj?.variants) ? activeModelObj.variants : [];
+    const curVariant = (providers.model_variants && activeModelObj)
+        ? (providers.model_variants[activeModelObj.id] || modelVariants[0]?.id || '')
+        : (modelVariants[0]?.id || '');
+    if (varSel) {
+        if (modelVariants.length > 0) {
+            varSel.innerHTML = modelVariants.map(v => `<option value="${escapeHtml(v.id)}" ${v.id === curVariant ? 'selected' : ''}>${escapeHtml(v.label || v.id)}</option>`).join('');
+            if (varRow) varRow.classList.remove('hidden');
+        } else {
+            varSel.innerHTML = '<option value="">Default</option>';
+            if (varRow) varRow.classList.add('hidden');
+        }
     }
 
     const menuItemsWrap = document.getElementById('ag-model-menu-items');
     if (menuItemsWrap) {
-        const curActive = providers.active_model_id || '';
-        menuItemsWrap.innerHTML = models.map(m => {
+        menuItemsWrap.innerHTML = displayModels.map(m => {
             const acc = computeModelUiAccess(m, providers, entState);
             const selected = curActive === m.id;
             const lockIcon = acc.banned
@@ -9632,18 +9874,25 @@ function renderCommercialModelUI() {
                 : (acc.disabled
                     ? '<i class="ph ph-power" style="color:#94a3b8;"></i>'
                     : (!acc.available ? '<i class="ph ph-lock-simple" style="color:#fbbf24;"></i>' : ''));
+            const mVars = Array.isArray(m.variants) ? m.variants : [];
+            const selVar = (providers.model_variants && providers.model_variants[m.id]) || mVars[0]?.id || '';
+            const variantSelectHtml = (selected && mVars.length > 1)
+                ? `<div style="padding:2px 10px 6px 26px;" onclick="event.stopPropagation()">
+                    <select class="form-select" style="width:100%;font-size:11.5px;padding:3px 6px;" onchange="onComposerVariantChange('${escapeHtml(m.id)}', this.value)" aria-label="Pilih Varian ${escapeHtml(m.label)}">
+                        ${mVars.map(v => `<option value="${escapeHtml(v.id)}" ${v.id === selVar ? 'selected' : ''}>${escapeHtml(v.label || v.id)}</option>`).join('')}
+                    </select>
+                </div>`
+                : '';
             return `<button type="button" class="ag-mm-item ${selected ? 'is-selected' : ''} ${!acc.available ? 'is-locked-model' : ''}" data-model-id="${escapeHtml(m.id)}" data-testid="model-item-${escapeHtml(m.id)}" onclick="selectComposerModel('${escapeHtml(m.id)}')">
-                <span class="ag-mm-name">${lockIcon} ${escapeHtml(m.label)} <span class="sh-route-badge ${acc.badgeClass}">${escapeHtml(acc.badgeText)}</span></span>
+                <span class="ag-mm-name">${lockIcon} ${escapeHtml(m.label)}</span>
                 <i class="ph ph-check ag-mm-check"></i>
-            </button>`;
+            </button>${variantSelectHtml}`;
         }).join('');
     }
 
-    const activeModelObj = models.find(m => m.id === providers.active_model_id) || null;
-    const activeAccess = activeModelObj ? computeModelUiAccess(activeModelObj, providers, entState) : { available: false, banned: isBanned, badgeText: isBanned ? 'Terkunci' : 'Locked' };
+    const activeAccess = activeModelObj ? computeModelUiAccess(activeModelObj, providers, entState) : { available: false, banned: isBanned };
     window.__shiroSelectedModelLocked = Boolean(isBanned || !activeModelObj || !activeAccess.available);
 
-    // Auto-select first unlocked Server model (prefer ShiroHaru) if user has no active model yet
     if (!isBanned && !providers.active_model_id && !shiroAutoSelectingModel) {
         const firstServer = models.find(m => {
             const a = computeModelUiAccess(m, providers, entState);
@@ -9664,12 +9913,12 @@ function renderCommercialModelUI() {
         }
     }
 
-    const pill = document.querySelector('.model-pill');
     const pickerLabel = document.getElementById('ag-model-picker-label');
+    const tierLabelObj = tiers.find(t => t.id === activeTier);
+    const tierShort = tierLabelObj ? (tierLabelObj.label || activeTier) : activeTier;
     const displayTxt = isBanned
-        ? 'Terkunci — Akun Diblokir'
-        : (activeModelObj ? `${activeModelObj.label} (${activeAccess.badgeText})` : 'Pilih Model');
-    if (pill) pill.textContent = displayTxt;
+        ? 'Terkunci'
+        : (activeModelObj ? `${activeModelObj.label} · ${tierShort}` : 'Pilih Model');
     if (pickerLabel) pickerLabel.textContent = displayTxt;
 
     const mmPlan = document.getElementById('ag-mm-plan-label');
@@ -9678,12 +9927,75 @@ function renderCommercialModelUI() {
     if (upPlan) upPlan.textContent = isBanned ? 'ShiroHaru (Terkunci)' : `ShiroHaru ${plan.toUpperCase()}`;
 
     const sendButton = document.getElementById('send-btn');
-    if (sendButton) {
-        sendButton.disabled = window.__shiroSelectedModelLocked;
+    if (sendButton && !isActiveSessionGenerating()) {
+        sendButton.disabled = false;
         sendButton.title = isBanned
             ? 'Akun diblokir (Terms of Service ShiroHaru)'
-            : (activeAccess.disabled ? activeAccess.reason : (window.__shiroSelectedModelLocked ? 'Pilih model yang aktif (Server / BYOK) untuk mengirim pesan' : 'Kirim pesan'));
+            : (activeAccess.disabled ? activeAccess.reason : 'Kirim pesan');
     }
+}
+
+async function selectContextTierFromMenu(tierId) {
+    if (!tierId) return;
+    activeLyraTier = tierId;
+    if (shiroProvidersState) shiroProvidersState.active_tier = tierId;
+    try { localStorage.setItem('shiro_lyra_tier', tierId); } catch (_) {}
+
+    const entState = shiroEntitlementsState || { models: SHIRO_DEFAULT_MODELS };
+    const models = getEffectiveModelsList(entState);
+    const curModelId = shiroProvidersState?.active_model_id;
+    const curModelObj = models.find(m => m.id === curModelId);
+    const tiers = getEffectiveTierList(entState);
+    const tierObj = tiers.find(t => t.id === tierId);
+    let nextModelId = curModelId;
+    if (curModelObj && Array.isArray(curModelObj.context_tiers) && !curModelObj.context_tiers.includes(tierId)) {
+        nextModelId = tierObj?.default_model_id || models.find(m => m.context_tiers?.includes(tierId))?.id || curModelId;
+    }
+
+    renderCommercialModelUI();
+    try {
+        const res = await fetch('/api/models/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                active_tier: tierId,
+                ...(nextModelId && nextModelId !== curModelId ? { active_model_id: nextModelId } : {}),
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && shiroProvidersState) {
+            shiroProvidersState.active_tier = data.active_tier || tierId;
+            if (data.active_model_id) shiroProvidersState.active_model_id = data.active_model_id;
+            renderCommercialModelUI();
+        }
+        showToast(`Tier: ${tierObj?.label || tierId}`);
+    } catch (_) {}
+}
+
+async function onSettingsTierChange(tierId) {
+    await selectContextTierFromMenu(tierId);
+}
+
+async function onSettingsVariantChange(variantId) {
+    const modelId = shiroProvidersState?.active_model_id;
+    if (!modelId || !variantId) return;
+    await onComposerVariantChange(modelId, variantId);
+}
+
+async function onComposerVariantChange(modelId, variantId) {
+    if (!modelId || !variantId) return;
+    if (shiroProvidersState) {
+        if (!shiroProvidersState.model_variants) shiroProvidersState.model_variants = {};
+        shiroProvidersState.model_variants[modelId] = variantId;
+        renderCommercialModelUI();
+    }
+    try {
+        await fetch('/api/models/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model_variants: { [modelId]: variantId } }),
+        });
+    } catch (_) {}
 }
 
 async function loadProviderSettings() {
@@ -9696,36 +10008,39 @@ async function loadProviderSettings() {
             shiroEntitlementsState = data.entitlements_state;
         }
 
-        const byok = data.byok || {};
-        if (byok.sandbase) {
+        const pKeys = data.personal_keys || data.byok || {};
+        if (pKeys.sandbase) {
             const k = document.getElementById('prov-sandbase-key');
             const u = document.getElementById('prov-sandbase-url');
             const m = document.getElementById('prov-sandbase-model');
-            if (k) k.value = byok.sandbase.api_key_masked || '';
-            if (u) u.value = byok.sandbase.base_url || '';
-            if (m) m.value = byok.sandbase.model || '';
+            const rmBtn = document.getElementById('remove-sandbase-personal-key-btn');
+            const stEl = document.getElementById('personal-key-sandbase-status');
+            if (k) k.value = pKeys.sandbase.api_key_masked || '';
+            if (u) u.value = pKeys.sandbase.base_url || '';
+            if (m) m.value = pKeys.sandbase.model || '';
+            if (rmBtn) rmBtn.classList.toggle('hidden', !pKeys.sandbase.has_key);
+            if (stEl) stEl.textContent = pKeys.sandbase.has_key ? 'Personal Key tersimpan terenkripsi.' : '';
         }
-        if (byok.google_studio) {
+        if (pKeys.google_studio) {
             const k = document.getElementById('prov-google-key');
             const m = document.getElementById('prov-google-model');
             const cm = document.getElementById('prov-google-custom-model');
-            if (k) k.value = byok.google_studio.api_key_masked || '';
-            if (m && byok.google_studio.model) {
-                if (!Array.from(m.options).some(o => o.value === byok.google_studio.model)) {
+            const rmBtn = document.getElementById('remove-google-personal-key-btn');
+            const stEl = document.getElementById('personal-key-google-status');
+            if (k) k.value = pKeys.google_studio.api_key_masked || '';
+            if (m && pKeys.google_studio.model) {
+                if (!Array.from(m.options).some(o => o.value === pKeys.google_studio.model)) {
                     const opt = document.createElement('option');
-                    opt.value = byok.google_studio.model;
-                    opt.textContent = byok.google_studio.model;
+                    opt.value = pKeys.google_studio.model;
+                    opt.textContent = pKeys.google_studio.model;
                     m.appendChild(opt);
                 }
-                m.value = byok.google_studio.model;
+                m.value = pKeys.google_studio.model;
             }
-            if (cm) cm.value = byok.google_studio.custom_model_id || '';
+            if (cm) cm.value = pKeys.google_studio.custom_model_id || '';
+            if (rmBtn) rmBtn.classList.toggle('hidden', !pKeys.google_studio.has_key);
+            if (stEl) stEl.textContent = pKeys.google_studio.has_key ? 'Personal Key tersimpan terenkripsi.' : '';
         }
-
-        const rpGem = document.getElementById('route-pref-gemini');
-        const rpSb = document.getElementById('route-pref-sandbase');
-        if (rpGem && data.route_pref?.gemini) rpGem.value = data.route_pref.gemini;
-        if (rpSb && data.route_pref?.sandbase) rpSb.value = data.route_pref.sandbase;
 
         const mcpToggle = document.getElementById('connector-gemini-mcp-toggle');
         if (mcpToggle) mcpToggle.checked = Boolean(data.connectors?.gemini_mcp?.enabled);
@@ -9811,42 +10126,65 @@ function updateModelPillFromProvider(data) {
     renderCommercialModelUI();
 }
 
-async function saveProviderSettings() {
-    const payload = {
-        active_model_id: document.getElementById('active-model-select')?.value || shiroProvidersState?.active_model_id || null,
-        route_pref: {
-            gemini: document.getElementById('route-pref-gemini')?.value || 'auto',
-            sandbase: document.getElementById('route-pref-sandbase')?.value || 'auto',
-            shiroharu: 'server',
-        },
-        byok: {
-            google_studio: {
-                api_key: document.getElementById('prov-google-key')?.value.trim() || '',
-                model: document.getElementById('prov-google-model')?.value || 'gemini-2.5-flash',
-                custom_model_id: document.getElementById('prov-google-custom-model')?.value.trim() || '',
-            },
-            sandbase: {
-                api_key: document.getElementById('prov-sandbase-key')?.value.trim() || '',
-                base_url: document.getElementById('prov-sandbase-url')?.value.trim() || '',
-                model: document.getElementById('prov-sandbase-model')?.value.trim() || '',
-            },
-        },
-    };
+async function savePersonalKey(providerId, btnEl = null) {
+    const oldTxt = btnEl ? btnEl.textContent : '';
+    const statusId = providerId === 'sandbase' ? 'personal-key-sandbase-status' : 'personal-key-google-status';
+    const statusEl = document.getElementById(statusId);
+    const body = { provider: providerId };
+    if (providerId === 'sandbase') {
+        body.api_key = document.getElementById('prov-sandbase-key')?.value.trim() || '';
+        body.base_url = document.getElementById('prov-sandbase-url')?.value.trim() || '';
+        body.model = document.getElementById('prov-sandbase-model')?.value.trim() || '';
+    } else {
+        body.api_key = document.getElementById('prov-google-key')?.value.trim() || '';
+        body.model = document.getElementById('prov-google-model')?.value || 'gemini-2.5-flash';
+        body.custom_model_id = document.getElementById('prov-google-custom-model')?.value.trim() || '';
+    }
+    if (!body.api_key || body.api_key.includes('...')) {
+        showToast('Masukkan API key baru terlebih dahulu.');
+        return;
+    }
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Validating...'; }
+    if (statusEl) statusEl.textContent = 'Memvalidasi key...';
     try {
-        const res = await fetch('/api/providers', {
+        const res = await fetch('/api/providers/personal-key', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(body),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            const errMsg = data.error || 'Personal Key tidak valid dan tidak disimpan.';
+            if (statusEl) statusEl.textContent = errMsg;
+            showToast(errMsg);
+            return;
+        }
+        if (statusEl) statusEl.textContent = data.detail || 'Personal Key valid dan tersimpan.';
+        showToast('Personal Key valid & berhasil disimpan.');
+        await loadProviderSettings();
+    } catch (e) {
+        if (statusEl) statusEl.textContent = e.message;
+        showToast('Gagal menyimpan Personal Key: ' + e.message);
+    } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldTxt || 'Save Key'; }
+    }
+}
+
+async function removePersonalKey(providerId, btnEl = null) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+        const res = await fetch(`/api/providers/personal-key/${encodeURIComponent(providerId)}`, { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
         if (res.ok && data.success) {
-            updateModelPillFromProvider(data);
-            showToast('Konfigurasi BYOK & Route Preference berhasil disimpan');
+            showToast('Personal Key dihapus.');
+            await loadProviderSettings();
         } else {
-            showToast(data.error || 'Gagal menyimpan konfigurasi provider');
+            showToast(data.error || 'Gagal menghapus Personal Key.');
         }
     } catch (e) {
-        showToast('Error menyimpan provider: ' + e.message);
+        showToast('Gagal menghapus Personal Key: ' + e.message);
+    } finally {
+        if (btnEl) btnEl.disabled = false;
     }
 }
 
@@ -10360,23 +10698,26 @@ document.addEventListener('keydown', (e) => {
 });
 
 async function selectComposerModel(modelId) {
-    closeAgModelMenu();
     if (window.__shiroIsBanned) {
+        closeAgModelMenu();
         openTosBanModal();
         return;
     }
-    const models = (shiroEntitlementsState?.models?.length ? shiroEntitlementsState.models : SHIRO_DEFAULT_MODELS);
+    const models = getEffectiveModelsList(shiroEntitlementsState);
     const m = models.find(x => x.id === modelId);
     if (!m) {
+        closeAgModelMenu();
         showToast('Model tidak dikenal.');
         return;
     }
     const acc = computeModelUiAccess(m, shiroProvidersState, shiroEntitlementsState);
     if (acc.disabled) {
+        closeAgModelMenu();
         showToast(acc.reason || `Model ${m.label} sedang dinonaktifkan sementara oleh server.`);
         return;
     }
     if (!acc.available) {
+        closeAgModelMenu();
         openModelLockModal(m, acc.reason);
         return;
     }
@@ -10388,10 +10729,17 @@ async function selectComposerModel(modelId) {
         });
         const data = await res.json();
         if (res.ok && data.success) {
-            updateModelPillFromProvider(data);
-            showToast(`Model aktif: ${m.label} (${acc.badgeText})`);
+            if (shiroProvidersState) {
+                shiroProvidersState.active_model_id = data.active_model_id || m.id;
+            }
+            renderCommercialModelUI();
+            if (!Array.isArray(m.variants) || m.variants.length <= 1) {
+                closeAgModelMenu();
+            }
+            showToast(`Model dipilih: ${m.label}`);
         }
     } catch (e) {
+        closeAgModelMenu();
         showToast('Gagal mengganti model: ' + e.message);
     }
 }
@@ -13710,10 +14058,9 @@ async function openSystemDiagnosticsModal() {
             fetch('/api/diagnostics').then(r => r.ok ? r.json() : {}).catch(() => ({})),
         ]);
         const rows = [
-            ['Application', `ShiroHaru Desktop v${ipcDiag.version || '1.5.0'}`],
+            ['Application', `ShiroHaru Desktop v${ipcDiag.version || '1.7.5'}`],
             ['Platform', ipcDiag.platform || 'win32 (x64)'],
             ['Runtime Engine', `Core ${ipcDiag.electronVersion || '-'} / Node ${ipcDiag.nodeVersion || '-'}`],
-            ['Active Model', srvRes.active_provider || ipcDiag.activeModelId || 'none'],
             ['Active Workspace', srvRes.active_workspace || ipcDiag.activeWorkspace || '-'],
             ['OS Privilege', (srvRes.os_admin ?? ipcDiag.isAdmin) ? 'Administrator (Elevated)' : 'Standard User'],
             ['Memory RSS', `${srvRes.memory_mb ?? ipcDiag.memoryMB ?? '-'} MB`],
