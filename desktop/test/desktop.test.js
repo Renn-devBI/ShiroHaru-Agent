@@ -13,6 +13,7 @@ const { createGatewayDiscovery, extractFirestoreGatewayUrl } = require('../serve
 const { compareSemver, parseReleasePayload, createAutoUpdater } = require('../server/autoUpdater');
 const { createAgentBackend } = require('../server/agentBackend');
 const { createContextManager } = require('../server/contextManager');
+const { executeLocalToolAsync } = require('../server/pcTools');
 
 function mkUrl(proto, host) {
     return [proto + ':', '', host].join('/');
@@ -31,7 +32,7 @@ function makeModels({ sh = 'locked', gh = 'locked', gf = 'locked', sb = 'locked'
     return {
         user: { plan, role },
         models: [
-            { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', personal_key_allowed: false, access: sh },
+            { id: 'shiroharu', label: 'ShiroHaru-Lyra', provider: 'shiroharu', tier: 'shiroharu', personal_key_allowed: false, access: sh },
             { id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', personal_key_allowed: true, access: gh },
             { id: 'gemini-flash', label: 'Gemini Flash', provider: 'gemini', tier: 'gemini_standard', personal_key_allowed: true, access: gf },
             { id: 'sandbase', label: 'Sandbase AI', provider: 'sandbase', tier: 'sandbase', personal_key_allowed: true, access: sb },
@@ -1193,6 +1194,162 @@ async function runDesktopTests() {
             backend.entitlementStore.stopPolling();
             backend.gatewayDiscovery.stopPolling();
             await gw.gracefulShutdown(gwSrv, 1000);
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('Theme persistence survives restarts across different ports + HTML pre-injection prevents default flash', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-theme-'));
+        try {
+            const be1 = createAgentBackend({
+                templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+                staticDir: path.resolve(__dirname, '..', '..', 'static'),
+                profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+                userDataDir: tmpDir,
+                safeStorage: createMockSafeStorage(),
+            });
+            const s1 = await be1.start(0);
+            try {
+                const rSave = await fetch(`http://127.0.0.1:${s1.port}/api/agent/prefs`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ theme: { preset: 'midnight', custom: { bg: '#10151d', fg: '#e4e8ef', accent: '#6f9cc4' } } }),
+                });
+                assert.strictEqual(rSave.status, 200);
+                const saved = await rSave.json();
+                assert.strictEqual(saved.theme.preset, 'midnight');
+            } finally {
+                await new Promise(r => s1.server.close(r));
+                be1.entitlementStore.stopPolling();
+                be1.gatewayDiscovery.stopPolling();
+            }
+
+            // Second boot on a NEW random port must keep saved theme and inject into / HTML
+            const be2 = createAgentBackend({
+                templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+                staticDir: path.resolve(__dirname, '..', '..', 'static'),
+                profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+                userDataDir: tmpDir,
+                safeStorage: createMockSafeStorage(),
+            });
+            const s2 = await be2.start(0);
+            try {
+                const htmlRes = await fetch(`http://127.0.0.1:${s2.port}/`);
+                assert.strictEqual(htmlRes.status, 200);
+                const html = await htmlRes.text();
+                assert.ok(html.includes('window.__SHIRO_SAVED_THEME__={"preset":"midnight"'), 'Index HTML must pre-inject saved disk theme');
+                const prefsRes = await (await fetch(`http://127.0.0.1:${s2.port}/api/agent/prefs`)).json();
+                assert.strictEqual(prefsRes.theme.preset, 'midnight');
+            } finally {
+                await new Promise(r => s2.server.close(r));
+                be2.entitlementStore.stopPolling();
+                be2.gatewayDiscovery.stopPolling();
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('Anti-RE & multi-source failover: zero plaintext infra strings, encrypted gateway_config, and healthy /shiroharu-gw probe', async () => {
+        const gdSrc = fs.readFileSync(path.resolve(__dirname, '..', 'server', 'gatewayDiscovery.js'), 'utf8');
+        const amSrc = fs.readFileSync(path.resolve(__dirname, '..', 'server', 'authManager.js'), 'utf8');
+        for (const forbidden of ['shiromanga.my.id', 'medium.lynzz.id', 'shiromanga-docs.vercel.app', 'shiroharu_gateway_endpoint']) {
+            assert.ok(!gdSrc.includes(forbidden), `gatewayDiscovery.js must not contain plaintext "${forbidden}"`);
+            assert.ok(!amSrc.includes(forbidden), `authManager.js must not contain plaintext "${forbidden}"`);
+        }
+
+        // Mock: primary discovery doc offline, fallback vercel/domain /api/server points to api.shiromanga.my.id -> probes /shiroharu-gw/healthz -> healthy!
+        const probedUrls = [];
+        const mockFailoverFetch = async (url) => {
+            probedUrls.push(String(url));
+            if (url.includes('firestore.googleapis.com')) {
+                return new Response('{}', { status: 503 });
+            }
+            if (url.endsWith('/api/server')) {
+                return new Response(JSON.stringify({
+                    success: true,
+                    status: 'online',
+                    vps: {
+                        host: 'api.shiromanga.my.id',
+                        port: 443,
+                        http_url: 'https://api.shiromanga.my.id/v1',
+                    },
+                }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            if (url === 'https://api.shiromanga.my.id/shiroharu-gw/healthz') {
+                return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return new Response('', { status: 404 });
+        };
+
+        const disc = createGatewayDiscovery({ fetchImpl: mockFailoverFetch, minRefreshGapMs: 0 });
+        const chosen = await disc.resolveUrl({ forceRefresh: true });
+        assert.strictEqual(chosen, 'https://api.shiromanga.my.id/shiroharu-gw');
+        assert.ok(probedUrls.includes('https://shiromanga-docs.vercel.app/api/server'));
+        assert.ok(probedUrls.includes('https://api.shiromanga.my.id/shiroharu-gw/healthz'));
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-noleak-'));
+        const be = createAgentBackend({
+            templatesDir: path.resolve(__dirname, '..', '..', 'templates'),
+            staticDir: path.resolve(__dirname, '..', '..', 'static'),
+            profileDir: path.resolve(__dirname, '..', '..', 'profile'),
+            userDataDir: tmpDir,
+            safeStorage: createMockSafeStorage(),
+            gatewayUrl: 'http://secret-vps-host.local:8790',
+        });
+        const s = await be.start(0);
+        try {
+            be.authManager.setGatewayUrl('http://secret-vps-host.local:8790');
+            const diskRaw = fs.readFileSync(path.join(tmpDir, 'gateway_config.json'));
+            assert.strictEqual(diskRaw.subarray(0, 6).toString('utf8'), 'DPAPI:', 'gateway_config.json must be encrypted on disk');
+            assert.ok(!diskRaw.toString('utf8').includes('8790'), 'Encrypted gateway_config.json must not expose port');
+
+            const sessRes = await (await fetch(`http://127.0.0.1:${s.port}/api/auth/session`)).json();
+            assert.strictEqual(sessRes.gateway_connected, true);
+            assert.strictEqual(sessRes.gateway_url, undefined, '/api/auth/session must not leak gateway_url');
+        } finally {
+            await new Promise(r => s.server.close(r));
+            be.entitlementStore.stopPolling();
+            be.gatewayDiscovery.stopPolling();
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    await test('New Agent tools: git_status_diff & undo_last_edit restore snapshots and clean new files', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-desk-tools-'));
+        const wsDir = path.join(tmpDir, 'ws');
+        const backupDir = path.join(tmpDir, 'snaps');
+        fs.mkdirSync(wsDir, { recursive: true });
+        const { execFileSync } = require('child_process');
+        execFileSync('git', ['init'], { cwd: wsDir, stdio: 'ignore' });
+        const f1 = path.join(wsDir, 'sample.txt');
+        fs.writeFileSync(f1, 'v1-line\n', 'utf8');
+        execFileSync('git', ['add', 'sample.txt'], { cwd: wsDir, stdio: 'ignore' });
+        execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@local', 'commit', '-m', 'init'], { cwd: wsDir, stdio: 'ignore' });
+
+        try {
+            const ed = await executeLocalToolAsync('edit_file', { path: 'sample.txt', target: 'v1-line', replacement: 'v2-edited' }, wsDir, { autoSnapshots: true, backupDir });
+            assert.strictEqual(ed.ok, true);
+
+            const diffRes = await executeLocalToolAsync('git_status_diff', {}, wsDir, {});
+            assert.strictEqual(diffRes.ok, true);
+            assert.ok(diffRes.output.includes('sample.txt') && diffRes.output.includes('v2-edited'));
+
+            // Write a brand-new file too
+            const nw = await executeLocalToolAsync('write_file', { path: 'temp_new.txt', content: 'hello new\n' }, wsDir, { autoSnapshots: true, backupDir });
+            assert.strictEqual(nw.ok, true);
+            assert.strictEqual(fs.existsSync(path.join(wsDir, 'temp_new.txt')), true);
+
+            // Undo temp_new.txt creation -> file removed cleanly
+            const uNew = await executeLocalToolAsync('undo_last_edit', { path: 'temp_new.txt' }, wsDir, { backupDir });
+            assert.strictEqual(uNew.ok, true);
+            assert.strictEqual(fs.existsSync(path.join(wsDir, 'temp_new.txt')), false);
+
+            // Undo edit on sample.txt -> restored to v1-line
+            const uOld = await executeLocalToolAsync('undo_last_edit', {}, wsDir, { backupDir });
+            assert.strictEqual(uOld.ok, true);
+            assert.strictEqual(fs.readFileSync(f1, 'utf8'), 'v1-line\n');
+        } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });

@@ -9301,7 +9301,7 @@ const SHIRO_DEFAULT_TIERS = [
 ];
 
 const SHIRO_DEFAULT_MODELS = [
-    { id: 'shiroharu', label: 'ShiroHaru', provider: 'shiroharu', tier: 'shiroharu', context_tiers: ['low', 'medium', 'high', 'extra_high', 'ultra_high'], personal_key_allowed: false, access: 'locked', expires_at: null, variants: [{ id: 'ShiroHaru-Lyra-Agent', label: 'ShiroHaru Lyra Agent' }] },
+    { id: 'shiroharu', label: 'ShiroHaru-Lyra', provider: 'shiroharu', tier: 'shiroharu', context_tiers: ['low', 'medium', 'high', 'extra_high', 'ultra_high'], personal_key_allowed: false, access: 'locked', expires_at: null, variants: [{ id: 'ShiroHaru-Lyra-Agent', label: 'ShiroHaru-Lyra Agent' }, { id: 'ShiroHaru-Lyra-Fast', label: 'ShiroHaru-Lyra Fast' }, { id: 'ShiroHaru-Lyra-Deep', label: 'ShiroHaru-Lyra Deep' }] },
     {
         id: 'gemini-high', label: 'Gemini High', provider: 'gemini', tier: 'gemini_high', context_tiers: ['high', 'extra_high', 'ultra_high'], personal_key_allowed: true, access: 'locked', expires_at: null,
         variants: [
@@ -9444,7 +9444,7 @@ function openModelLockModal(model, reasonText = '') {
         reasonEl.textContent = reasonText
             || (personalAllowed
                 ? `Model ${model.label} membutuhkan paket Paid aktif atau Personal Key (paket Free).`
-                : `Model ${model?.label || 'ShiroHaru'} hanya tersedia dengan paket Paid aktif.`);
+                : `Model ${model?.label || 'ShiroHaru-Lyra'} hanya tersedia dengan paket Paid aktif.`);
     }
     if (subEl) {
         subEl.textContent = shiroEntitlementsState?.subscribe_info
@@ -10499,6 +10499,13 @@ async function loadAuthSession() {
         if (sideOut) sideOut.classList.toggle('hidden', !acc);
         if (typeof loadGeminiBridgeStatus === 'function') loadGeminiBridgeStatus(false);
         if (data.quota) renderUsageQuotaUI(data.quota);
+        const routeBadge = document.getElementById('gateway-route-badge');
+        if (routeBadge) {
+            const connected = Boolean(data.gateway_connected || data.gateway_authenticated);
+            routeBadge.textContent = connected
+                ? (currentLang === 'id' ? 'Auto-Failover Aktif' : 'Auto-Failover Active')
+                : (currentLang === 'id' ? 'Menunggu Koneksi' : 'Connecting');
+        }
     } catch (e) {
         console.warn('Auth session check error:', e);
     }
@@ -10571,6 +10578,24 @@ async function startGoogleLogin(switchAccount = false) {
         showToast('Failed to start sign-in: ' + e.message);
     } finally {
         isGoogleLoginInFlight = false;
+    }
+}
+
+async function resyncServerRouteUI(btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/auth/reconnect-gateway', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (data && data.entitlements_state) {
+            shiroEntitlementsState = data.entitlements_state;
+            renderCommercialModelUI();
+        }
+        await loadAuthSession();
+        showToast(data?.gateway_connected ? 'Rute layanan berhasil disinkronkan' : 'Mencari rute layanan aktif...');
+    } catch (_) {
+        showToast('Gagal memperbarui rute layanan');
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 

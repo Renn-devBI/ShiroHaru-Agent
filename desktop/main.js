@@ -9,6 +9,8 @@ if (app.isPackaged) {
     try {
         delete process.env.NODE_OPTIONS;
         delete process.env.ELECTRON_RUN_AS_NODE;
+        delete process.env.SSLKEYLOGFILE;
+        delete process.env.NODE_DEBUG;
     } catch (_) {}
     const inspectRx = /^--(inspect|inspect-brk|inspect-port|remote-debugging-port|remote-debugging-pipe|js-flags|debug)(?:=|$)/i;
     const allArgs = [...(process.argv || []), ...(process.execArgv || [])];
@@ -354,9 +356,52 @@ async function bootApp() {
         return true;
     });
 
+    const windowStatePath = path.join(app.getPath('userData'), 'window_state.json');
+    function loadWindowState() {
+        try {
+            if (fs.existsSync(windowStatePath)) {
+                const parsed = JSON.parse(fs.readFileSync(windowStatePath, 'utf8'));
+                if (parsed && typeof parsed === 'object') {
+                    const width = Math.max(960, Math.min(3840, parseInt(parsed.width, 10) || 1360));
+                    const height = Math.max(640, Math.min(2160, parseInt(parsed.height, 10) || 880));
+                    const x = Number.isFinite(Number(parsed.x)) ? Number(parsed.x) : undefined;
+                    const y = Number.isFinite(Number(parsed.y)) ? Number(parsed.y) : undefined;
+                    return { width, height, x, y, isMaximized: Boolean(parsed.isMaximized) };
+                }
+            }
+        } catch (_) {}
+        return { width: 1360, height: 880, x: undefined, y: undefined, isMaximized: false };
+    }
+    let saveWinTimer = null;
+    function saveWindowStateImmediate() {
+        try {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            const isMax = mainWindow.isMaximized();
+            const bounds = isMax && typeof mainWindow.getNormalBounds === 'function'
+                ? mainWindow.getNormalBounds()
+                : mainWindow.getBounds();
+            const prev = loadWindowState();
+            const payload = {
+                width: Math.max(960, bounds.width || prev.width),
+                height: Math.max(640, bounds.height || prev.height),
+                x: Number.isFinite(bounds.x) ? bounds.x : prev.x,
+                y: Number.isFinite(bounds.y) ? bounds.y : prev.y,
+                isMaximized: isMax,
+            };
+            fs.mkdirSync(path.dirname(windowStatePath), { recursive: true });
+            fs.writeFileSync(windowStatePath, JSON.stringify(payload, null, 2), 'utf8');
+        } catch (_) {}
+    }
+    function scheduleSaveWindowState() {
+        if (saveWinTimer) clearTimeout(saveWinTimer);
+        saveWinTimer = setTimeout(saveWindowStateImmediate, 250);
+    }
+
+    const initialWinState = loadWindowState();
     mainWindow = new BrowserWindow({
-        width: 1360,
-        height: 880,
+        width: initialWinState.width,
+        height: initialWinState.height,
+        ...(initialWinState.x !== undefined && initialWinState.y !== undefined ? { x: initialWinState.x, y: initialWinState.y } : {}),
         minWidth: 960,
         minHeight: 640,
         frame: false,
@@ -372,6 +417,12 @@ async function bootApp() {
             devTools: false,
         },
     });
+    if (initialWinState.isMaximized) {
+        mainWindow.maximize();
+    }
+    mainWindow.on('resize', scheduleSaveWindowState);
+    mainWindow.on('move', scheduleSaveWindowState);
+    mainWindow.on('close', saveWindowStateImmediate);
 
     mainWindow.webContents.on('before-input-event', (event, input) => {
         if (input.type !== 'keyDown') return;

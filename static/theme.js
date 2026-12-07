@@ -73,14 +73,42 @@
     function defaults() { var p = PRESETS[0]; return { preset: 'default', custom: { bg: p.bg, fg: p.fg, accent: p.accent } }; }
     function validCustom(c) { return c && HEX.test(c.bg) && HEX.test(c.fg) && HEX.test(c.accent); }
 
+    function normalizeThemeObj(s) {
+        if (!s || typeof s !== 'object') return null;
+        var custom = validCustom(s.custom) ? { bg: s.custom.bg, fg: s.custom.fg, accent: s.custom.accent } : defaults().custom;
+        if (s.preset === 'custom' && validCustom(s.custom)) return { preset: 'custom', custom: custom };
+        if (PRESETS.some(function (p) { return p.id === s.preset; })) return { preset: s.preset, custom: custom };
+        return null;
+    }
+
+    function persistToDisk(theme) {
+        try {
+            window.__SHIRO_SAVED_THEME__ = theme;
+            if (typeof fetch === 'function') {
+                fetch('/api/agent/prefs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ theme: theme })
+                }).catch(function () {});
+            }
+        } catch (e) {}
+    }
+
+    // Seed from server-injected saved disk theme (prevents reset across random localhost port changes)
+    try {
+        var bootedTheme = normalizeThemeObj(window.__SHIRO_SAVED_THEME__);
+        if (bootedTheme) {
+            localStorage.setItem(KEY, JSON.stringify(bootedTheme));
+        }
+    } catch (e) {}
+
     function get() {
         try {
+            var fromBoot = normalizeThemeObj(window.__SHIRO_SAVED_THEME__);
             var s = JSON.parse(localStorage.getItem(KEY));
-            if (s) {
-                var custom = validCustom(s.custom) ? s.custom : defaults().custom;
-                if (s.preset === 'custom' && validCustom(s.custom)) return { preset: 'custom', custom: custom };
-                if (PRESETS.some(function (p) { return p.id === s.preset; })) return { preset: s.preset, custom: custom };
-            }
+            var fromLs = normalizeThemeObj(s);
+            if (fromLs) return fromLs;
+            if (fromBoot) return fromBoot;
         } catch (e) {}
         return defaults();
     }
@@ -121,9 +149,13 @@
         syncThemeIcons(light);
     }
 
-    function set(theme) {
-        try { localStorage.setItem(KEY, JSON.stringify(theme)); } catch (e) {}
-        apply(theme);
+    function set(theme, opts) {
+        var clean = normalizeThemeObj(theme) || defaults();
+        try { localStorage.setItem(KEY, JSON.stringify(clean)); } catch (e) {}
+        apply(clean);
+        if (!opts || opts.persist !== false) {
+            persistToDisk(clean);
+        }
     }
 
     function isLightActive() {
@@ -146,5 +178,17 @@
     };
 
     apply(get());
-    document.addEventListener('DOMContentLoaded', function () { apply(get()); });
+    document.addEventListener('DOMContentLoaded', function () {
+        apply(get());
+        if (typeof fetch === 'function') {
+            fetch('/api/agent/prefs').then(function (r) {
+                return r.ok ? r.json() : null;
+            }).then(function (d) {
+                var diskTheme = normalizeThemeObj(d && d.theme);
+                if (diskTheme && JSON.stringify(diskTheme) !== JSON.stringify(get())) {
+                    set(diskTheme, { persist: false });
+                }
+            }).catch(function () {});
+        }
+    });
 })();

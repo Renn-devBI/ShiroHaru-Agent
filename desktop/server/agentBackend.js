@@ -574,6 +574,27 @@ const AGENT_TOOLS = [
         description: 'Inspect managed storage usage by category (temp, brain, attachments, trash), quota percentage, and free disk space.',
         parameters: { type: 'object', properties: {} },
     },
+    {
+        name: 'git_status_diff',
+        description: 'Inspect concise Git branch status and unified diff of current workspace changes without spawning an interactive shell.',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Optional relative path filter' },
+                staged: { type: 'boolean', description: 'Show staged diff (--cached)' },
+            },
+        },
+    },
+    {
+        name: 'undo_last_edit',
+        description: 'Revert the most recent file edit/write/delete snapshot recorded by ShiroHaru (optionally filtered by file path).',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Optional relative or absolute path to revert; omit for the latest snapshot' },
+            },
+        },
+    },
 ];
 
 function initSse(res) {
@@ -1679,6 +1700,19 @@ function createAgentBackend({
         if (!fs.existsSync(indexPath)) {
             return res.status(404).send('templates/index.html tidak ditemukan');
         }
+        try {
+            const rawHtml = fs.readFileSync(indexPath, 'utf8');
+            const savedTheme = typeof store.getThemePref === 'function' ? store.getThemePref() : null;
+            if (savedTheme) {
+                const bootScript = `<script id="shiro-boot-theme">window.__SHIRO_SAVED_THEME__=${JSON.stringify(savedTheme).replace(/</g, '\\u003c')};</script>`;
+                const idx = rawHtml.indexOf('<script src="/static/theme.js');
+                if (idx !== -1) {
+                    const injected = rawHtml.slice(0, idx) + bootScript + '\n    ' + rawHtml.slice(idx);
+                    res.setHeader('Cache-Control', 'no-store');
+                    return res.type('html').send(injected);
+                }
+            }
+        } catch (_) {}
         res.sendFile(indexPath);
     });
 
@@ -2352,8 +2386,8 @@ function createAgentBackend({
             ...sess,
             authenticated: Boolean(gwStatus.authenticated || sess.authenticated),
             gateway_authenticated: Boolean(gwStatus.authenticated && !gwStatus.needs_relogin),
+            gateway_connected: Boolean(authManager.getGatewayUrl()),
             needs_relogin: Boolean(gwStatus.needs_relogin),
-            gateway_url: gwStatus.gateway_url,
             session_id: gwStatus.session_id,
             entitlements_state: entState,
             quota: store.getUsageQuota(entState),
@@ -2379,7 +2413,7 @@ function createAgentBackend({
                 success: true,
                 synced: Boolean(st.user && !st.sync_error),
                 needs_relogin: Boolean(gwStatus.needs_relogin || st.needs_relogin),
-                gateway_url: authManager.getGatewayUrl(),
+                gateway_connected: Boolean(authManager.getGatewayUrl()),
                 authenticated: authManager.isAuthenticated(),
                 ...st,
                 providers: store.getPublicProviders(),
@@ -2390,8 +2424,22 @@ function createAgentBackend({
     });
 
     app.post('/api/auth/gateway-config', (req, res) => {
-        const url = authManager.setGatewayUrl(req.body?.gateway_url || '');
-        res.json({ success: true, gateway_url: url });
+        authManager.setGatewayUrl(req.body?.gateway_url || '');
+        res.json({ success: true, gateway_connected: Boolean(authManager.getGatewayUrl()) });
+    });
+
+    app.post('/api/auth/reconnect-gateway', async (req, res) => {
+        try {
+            await authManager.reportGatewayFailure();
+            const st = await entitlementStore.sync({ reason: 'manual_reconnect' }).catch(() => entitlementStore.getState());
+            res.json({
+                success: true,
+                gateway_connected: Boolean(authManager.getGatewayUrl()),
+                entitlements_state: st,
+            });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err?.message || 'Reconnect failed' });
+        }
     });
 
     app.get('/auth/google', (req, res) => {
@@ -2738,7 +2786,7 @@ function createAgentBackend({
     app.get('/api/providers', (req, res) => {
         res.json({
             ...store.getPublicProviders(),
-            gateway_url: authManager.getGatewayUrl(),
+            gateway_connected: Boolean(authManager.getGatewayUrl()),
             authenticated: authManager.isAuthenticated(),
             entitlements_state: entitlementStore.getState(),
         });
@@ -2752,7 +2800,7 @@ function createAgentBackend({
         res.json({
             success: true,
             ...store.saveProviders(body),
-            gateway_url: authManager.getGatewayUrl(),
+            gateway_connected: Boolean(authManager.getGatewayUrl()),
             entitlements_state: entitlementStore.getState(),
         });
     });

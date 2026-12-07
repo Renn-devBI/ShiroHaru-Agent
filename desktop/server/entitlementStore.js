@@ -14,7 +14,7 @@ const DEFAULT_TIERS = Object.freeze({
 const DEFAULT_FALLBACK_MODELS = Object.freeze([
     {
         id: 'shiroharu',
-        label: 'ShiroHaru',
+        label: 'ShiroHaru-Lyra',
         provider: 'shiroharu',
         tier: 'shiroharu',
         context_tiers: ['low', 'medium', 'high', 'extra_high', 'ultra_high'],
@@ -22,7 +22,11 @@ const DEFAULT_FALLBACK_MODELS = Object.freeze([
         max_output_tokens: 32768,
         context_window: 500000,
         supports: { tools: true, vision: false },
-        variants: [{ id: 'ShiroHaru-Lyra-Agent', label: 'ShiroHaru Lyra Agent' }],
+        variants: [
+            { id: 'ShiroHaru-Lyra-Agent', label: 'ShiroHaru-Lyra Agent' },
+            { id: 'ShiroHaru-Lyra-Fast', label: 'ShiroHaru-Lyra Fast' },
+            { id: 'ShiroHaru-Lyra-Deep', label: 'ShiroHaru-Lyra Deep' },
+        ],
         access: 'locked',
         expires_at: null,
     },

@@ -9,17 +9,43 @@ const REPO_ROOT = path.resolve(DESKTOP_DIR, '..');
 const STAGE_DIR = path.join(DESKTOP_DIR, '.hardened-stage');
 const DIST_DIR = path.join(DESKTOP_DIR, 'dist');
 
-const OBF_OPTIONS = {
+const OBF_SERVER_OPTIONS = {
+    compact: true,
+    controlFlowFlattening: true,
+    controlFlowFlatteningThreshold: 0.4,
+    deadCodeInjection: true,
+    deadCodeInjectionThreshold: 0.15,
+    debugProtection: false,
+    identifierNamesGenerator: 'hexadecimal',
+    numbersToExpressions: true,
+    renameGlobals: false,
+    selfDefending: false,
+    simplify: true,
+    splitStrings: true,
+    splitStringsChunkLength: 6,
+    stringArray: true,
+    stringArrayCallsTransform: true,
+    stringArrayEncoding: ['rc4'],
+    stringArrayIndexShift: true,
+    stringArrayRotate: true,
+    stringArrayShuffle: true,
+    stringArrayThreshold: 0.9,
+    transformObjectKeys: true,
+    unicodeEscapeSequence: false,
+};
+
+const OBF_UI_OPTIONS = {
     compact: true,
     controlFlowFlattening: false,
     deadCodeInjection: false,
     debugProtection: false,
     identifierNamesGenerator: 'hexadecimal',
+    numbersToExpressions: true,
     renameGlobals: false,
     selfDefending: false,
     simplify: true,
     splitStrings: true,
-    splitStringsChunkLength: 8,
+    splitStringsChunkLength: 6,
     stringArray: true,
     stringArrayCallsTransform: true,
     stringArrayEncoding: ['rc4'],
@@ -45,10 +71,10 @@ function copyDirRecursive(src, dst) {
     }
 }
 
-function obfuscateJsFile(filePath, targetLabel) {
+function obfuscateJsFile(filePath, targetLabel, opts = OBF_SERVER_OPTIONS) {
     const raw = fs.readFileSync(filePath, 'utf8');
     const result = JavaScriptObfuscator.obfuscate(raw, {
-        ...OBF_OPTIONS,
+        ...opts,
         target: targetLabel,
     });
     const code = result.getObfuscatedCode();
@@ -129,7 +155,11 @@ function main() {
 
         const stagedScript = path.join(STAGE_DIR, '_resources', 'static', 'script.js');
         if (fs.existsSync(stagedScript)) {
-            obfuscateJsFile(stagedScript, 'browser');
+            obfuscateJsFile(stagedScript, 'browser', OBF_UI_OPTIONS);
+        }
+        const stagedTheme = path.join(STAGE_DIR, '_resources', 'static', 'theme.js');
+        if (fs.existsSync(stagedTheme)) {
+            obfuscateJsFile(stagedTheme, 'browser', OBF_UI_OPTIONS);
         }
 
         console.log('[buildHardened] Running electron-builder --win nsis...');

@@ -1231,9 +1231,41 @@ function createStore({ userDataDir, safeStorage }) {
         return cur;
     }
 
+    const uiPrefsFile = path.join(baseDir, 'ui_prefs.json');
+    const DEFAULT_THEME_PREF = Object.freeze({
+        preset: 'default',
+        custom: { bg: '#101114', fg: '#ececef', accent: '#7a66f2' },
+    });
+    const VALID_THEME_PRESETS = new Set(['default', 'shiro', 'midnight', 'forest', 'dusk', 'sakura', 'custom']);
+    const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+    function sanitizeThemePref(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const preset = String(raw.preset || '').trim().toLowerCase();
+        if (!VALID_THEME_PRESETS.has(preset)) return null;
+        const c = raw.custom && typeof raw.custom === 'object' ? raw.custom : {};
+        const bg = HEX_COLOR_RE.test(String(c.bg || '')) ? String(c.bg) : DEFAULT_THEME_PREF.custom.bg;
+        const fg = HEX_COLOR_RE.test(String(c.fg || '')) ? String(c.fg) : DEFAULT_THEME_PREF.custom.fg;
+        const accent = HEX_COLOR_RE.test(String(c.accent || '')) ? String(c.accent) : DEFAULT_THEME_PREF.custom.accent;
+        return { preset, custom: { bg, fg, accent } };
+    }
+
+    function getThemePref() {
+        const accPrefs = readJsonSafe(path.join(getAccountDir(), 'agent_prefs.json'), null);
+        const fromAcc = sanitizeThemePref(accPrefs?.theme);
+        if (fromAcc) return fromAcc;
+        const globalUi = readJsonSafe(uiPrefsFile, null);
+        const fromGlobal = sanitizeThemePref(globalUi?.theme);
+        if (fromGlobal) return fromGlobal;
+        return {
+            preset: DEFAULT_THEME_PREF.preset,
+            custom: { ...DEFAULT_THEME_PREF.custom },
+        };
+    }
+
     function getAgentPrefs() {
         const file = path.join(getAccountDir(), 'agent_prefs.json');
-        return readJsonSafe(file, {
+        const cur = readJsonSafe(file, {
             auto_verify_self_heal: true,
             auto_file_snapshots: true,
             auto_compact_context: true,
@@ -1244,6 +1276,8 @@ function createStore({ userDataDir, safeStorage }) {
             terminal_timeout_sec: 120,
             command_denylist: [],
         });
+        cur.theme = sanitizeThemePref(cur.theme) || getThemePref();
+        return cur;
     }
 
     function saveAgentPrefs(patch) {
@@ -1265,6 +1299,14 @@ function createStore({ userDataDir, safeStorage }) {
         }
         if (Array.isArray(patch.command_denylist)) {
             cur.command_denylist = patch.command_denylist.map(x => String(x).trim()).filter(Boolean);
+        }
+        if (patch.theme !== undefined) {
+            const cleanTheme = sanitizeThemePref(patch.theme);
+            if (cleanTheme) {
+                cur.theme = cleanTheme;
+                const prevUi = readJsonSafe(uiPrefsFile, {});
+                writeJsonSafe(uiPrefsFile, { ...prevUi, theme: cleanTheme, updated_at: new Date().toISOString() });
+            }
         }
         writeJsonSafe(path.join(getAccountDir(), 'agent_prefs.json'), cur);
         return cur;
@@ -1521,6 +1563,8 @@ function createStore({ userDataDir, safeStorage }) {
         saveAgentSettings,
         getAgentPrefs,
         saveAgentPrefs,
+        getThemePref,
+        sanitizeThemePref,
         loadAutomations,
         saveAutomation,
         deleteAutomation,

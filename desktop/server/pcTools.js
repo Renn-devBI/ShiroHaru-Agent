@@ -589,7 +589,7 @@ function classifyToolRisk(tool, args = {}) {
     if (tool === 'run_admin_command') return { risk: 'admin', reason: 'Elevated Administrator PowerShell (UAC)' };
     if (tool === 'run_command') return { risk: 'exec', reason: `Run command: ${String(args.command || '').slice(0, 100)}` };
     if (tool === 'open_app') return { risk: 'exec', reason: `Open target: ${String(args.target || '').slice(0, 100)}` };
-    if (tool === 'write_file' || tool === 'edit_file' || tool === 'restore_file_backup') return { risk: 'write', reason: `Modify file: ${args.path || args.backup_id || ''}` };
+    if (tool === 'write_file' || tool === 'edit_file' || tool === 'restore_file_backup' || tool === 'undo_last_edit') return { risk: 'write', reason: `Modify file: ${args.path || args.backup_id || ''}` };
     if (tool === 'delete_file') return { risk: 'delete', reason: `Delete file: ${args.path || ''}` };
     if (tool === 'web_search') return { risk: 'read', reason: `Web search: ${String(args.query || '').slice(0, 80)}` };
     if (tool.startsWith('browser_')) return { risk: 'read', reason: `Browser ${tool.replace('browser_', '')}: ${String(args.url || args.target || args.text || args.direction || '').slice(0, 80)}` };
@@ -602,14 +602,19 @@ function classifyToolRisk(tool, args = {}) {
     return { risk: 'read', reason: `Inspect: ${args.path || args.pattern || 'workspace'}` };
 }
 
-function createBackupSnapshot(filePath, backupDir) {
-    if (!backupDir || !fs.existsSync(filePath)) return null;
+function createBackupSnapshot(filePath, backupDir, recordMissing = false) {
+    const existed = fs.existsSync(filePath);
+    if (!backupDir || (!existed && !recordMissing)) return null;
     try {
         fs.mkdirSync(backupDir, { recursive: true });
         const id = `${Date.now()}_${Math.random().toString(16).slice(2, 7)}_${path.basename(filePath)}`;
         const snapPath = path.join(backupDir, id);
-        fs.copyFileSync(filePath, snapPath);
-        fs.writeFileSync(snapPath + '.meta.json', JSON.stringify({ originalPath: filePath, createdAt: Date.now() }), 'utf8');
+        if (existed) {
+            fs.copyFileSync(filePath, snapPath);
+        } else {
+            fs.writeFileSync(snapPath, '', 'utf8');
+        }
+        fs.writeFileSync(snapPath + '.meta.json', JSON.stringify({ originalPath: filePath, existed, createdAt: Date.now() }), 'utf8');
         return id;
     } catch (_) {
         return null;
@@ -853,7 +858,7 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             const oldContent = existed ? fs.readFileSync(target, 'utf8') : '';
             const newContent = String(args.content ?? '');
             const diffStats = computeLineDiffStats(oldContent, newContent);
-            const backupId = createBackupSnapshot(target, backupDir);
+            const backupId = createBackupSnapshot(target, backupDir, true);
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.writeFileSync(target, newContent, 'utf8');
             if (options.storageManager && options.storageManager.isInsideManagedRoots(target)) {
@@ -884,7 +889,7 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             if (!findStr || !oldTxt.includes(findStr)) {
                 return { ok: false, output: `Exact target snippet not found in ${target}` };
             }
-            const backupId = createBackupSnapshot(target, backupDir);
+            const backupId = createBackupSnapshot(target, backupDir, true);
             const nextTxt = oldTxt.replace(findStr, String(args.replacement ?? ''));
             const diffStats = computeLineDiffStats(oldTxt, nextTxt);
             fs.writeFileSync(target, nextTxt, 'utf8');
@@ -908,7 +913,7 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
         if (tool === 'delete_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
             if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
-            const backupId = createBackupSnapshot(target, backupDir);
+            const backupId = createBackupSnapshot(target, backupDir, true);
             fs.unlinkSync(target);
             walkCache.clear();
             return { ok: true, backup_id: backupId, output: `Successfully deleted file: ${target}` };
@@ -921,9 +926,89 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
                 return { ok: false, output: `Snapshot not found: ${args.backup_id}` };
             }
             const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+            if (meta.existed === false) {
+                if (fs.existsSync(meta.originalPath)) fs.unlinkSync(meta.originalPath);
+                walkCache.clear();
+                return { ok: true, output: `Removed newly created file ${meta.originalPath} (backup ${args.backup_id})` };
+            }
             fs.mkdirSync(path.dirname(meta.originalPath), { recursive: true });
             fs.copyFileSync(snapPath, meta.originalPath);
+            walkCache.clear();
             return { ok: true, output: `Restored file ${meta.originalPath} from backup ${args.backup_id}` };
+        }
+        if (tool === 'undo_last_edit') {
+            if (!options.backupDir || !fs.existsSync(options.backupDir)) {
+                return { ok: false, output: 'No edit snapshots recorded yet.' };
+            }
+            const targetFilter = args.path ? path.resolve(resolveWorkspacePath(workspaceRoot, args.path, projects)) : '';
+            const metaFiles = fs.readdirSync(options.backupDir)
+                .filter(f => f.endsWith('.meta.json'))
+                .map(f => {
+                    const mp = path.join(options.backupDir, f);
+                    try {
+                        const meta = JSON.parse(fs.readFileSync(mp, 'utf8'));
+                        return { metaFile: f, metaPath: mp, snapPath: mp.slice(0, -'.meta.json'.length), meta };
+                    } catch (_) {
+                        return null;
+                    }
+                })
+                .filter(Boolean)
+                .sort((a, b) => (Number(b.meta.createdAt) || 0) - (Number(a.meta.createdAt) || 0));
+
+            const chosen = targetFilter
+                ? metaFiles.find(x => path.resolve(String(x.meta.originalPath || '')) === targetFilter)
+                : metaFiles[0];
+            if (!chosen || !fs.existsSync(chosen.snapPath)) {
+                return { ok: false, output: targetFilter ? `No snapshot found for ${targetFilter}` : 'No snapshot available to undo.' };
+            }
+            const orig = chosen.meta.originalPath;
+            if (chosen.meta.existed === false) {
+                if (fs.existsSync(orig)) fs.unlinkSync(orig);
+            } else {
+                fs.mkdirSync(path.dirname(orig), { recursive: true });
+                fs.copyFileSync(chosen.snapPath, orig);
+            }
+            try { fs.unlinkSync(chosen.metaPath); } catch (_) {}
+            try { fs.unlinkSync(chosen.snapPath); } catch (_) {}
+            walkCache.clear();
+            return {
+                ok: true,
+                output: chosen.meta.existed === false
+                    ? `Undid creation and removed ${orig}`
+                    : `Undid last edit and restored ${orig}`,
+            };
+        }
+        if (tool === 'git_status_diff') {
+            const wsDir = workspaceRoot && fs.existsSync(workspaceRoot) ? path.resolve(workspaceRoot) : process.cwd();
+            const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+            const gitOpts = { cwd: wsDir, encoding: 'utf8', windowsHide: true, timeout: 10000, env: gitEnv, maxBuffer: 1024 * 1024 };
+            const relArg = args.path ? String(args.path).trim() : '';
+            const statusArgs = ['status', '--short', '--branch'];
+            if (relArg) statusArgs.push('--', relArg);
+            let statusOut = '';
+            try {
+                statusOut = execFileSync('git', statusArgs, gitOpts).trim();
+            } catch (gitErr) {
+                const errMsg = String(gitErr?.stderr || gitErr?.message || gitErr);
+                return { ok: false, output: `Git error: ${errMsg.slice(0, 600)}` };
+            }
+            const diffArgs = ['diff'];
+            if (args.staged) diffArgs.push('--cached');
+            diffArgs.push('--stat');
+            if (relArg) diffArgs.push('--', relArg);
+            let statOut = '';
+            try { statOut = execFileSync('git', diffArgs, gitOpts).trim(); } catch (_) {}
+            const patchArgs = ['diff'];
+            if (args.staged) patchArgs.push('--cached');
+            if (relArg) patchArgs.push('--', relArg);
+            let patchOut = '';
+            try { patchOut = execFileSync('git', patchArgs, gitOpts).trim(); } catch (_) {}
+            const sections = [
+                `[Git Status]\n${statusOut || '(clean)'}`,
+                statOut ? `[Diff Stat]\n${statOut}` : '',
+                patchOut ? `[Unified Diff]\n${patchOut.slice(0, 12000)}` : '',
+            ].filter(Boolean);
+            return { ok: true, output: sections.join('\n\n').slice(0, 16000) };
         }
         if (tool === 'open_app') {
             const rawTarget = String(args.target || '').trim();

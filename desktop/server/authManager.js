@@ -59,26 +59,45 @@ function createAuthManager({
         return id;
     }
 
-    const DEAD_HOST = Buffer.from('YXBpLnNoaXJvbWFuZ2EubXkuaWQ=', 'base64').toString('utf8');
-    const FIREBASE_AUTH_BASE = Buffer.from('aHR0cHM6Ly9zaGlyb2FuaW1hbmdhLmZpcmViYXNlYXBwLmNvbQ==', 'base64').toString('utf8');
+    const _XK = [0x5A, 0xA3, 0x37, 0x91, 0x4E, 0xC2, 0x19, 0x6F];
+    const _dx = (arr) => Buffer.from(arr.map((b, i) => b ^ _XK[i % _XK.length])).toString('utf8');
+    const DEAD_HOST = _dx([59, 211, 94, 191, 61, 170, 112, 29, 53, 206, 86, 255, 41, 163, 55, 2, 35, 141, 94, 245]);
+    const GW_SFX = _dx([117, 208, 95, 248, 60, 173, 113, 14, 40, 214, 26, 246, 57]);
+    const FIREBASE_AUTH_BASE = _dx([50, 215, 67, 225, 61, 248, 54, 64, 41, 203, 94, 227, 33, 163, 119, 6, 55, 194, 89, 246, 47, 236, 127, 6, 40, 198, 85, 240, 61, 167, 120, 31, 42, 141, 84, 254, 35]);
+    const isBlockedBareHost = (raw) => {
+        const s = String(raw || '').toLowerCase();
+        if (!s) return true;
+        return s.includes(DEAD_HOST) && !s.includes(GW_SFX);
+    };
     const normGw = (raw) => String(raw || '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+    function readEncryptedGatewayConfig() {
+        try {
+            if (!fs.existsSync(gatewayCfgPath)) return '';
+            const rawBuf = fs.readFileSync(gatewayCfgPath);
+            const dec = decryptVault(rawBuf);
+            if (dec && dec.gateway_url && !isBlockedBareHost(dec.gateway_url)) {
+                return normGw(dec.gateway_url);
+            }
+            const parsed = JSON.parse(rawBuf.toString('utf8'));
+            if (parsed && parsed.gateway_url && !isBlockedBareHost(parsed.gateway_url)) {
+                const clean = normGw(parsed.gateway_url);
+                try { fs.writeFileSync(gatewayCfgPath, encryptVault({ gateway_url: clean, updated_at: new Date().toISOString() })); } catch (_) {}
+                return clean;
+            }
+        } catch (_) {}
+        return '';
+    }
     function getGatewayUrl() {
         if (gatewayUrl && String(gatewayUrl).trim()) {
             return normGw(gatewayUrl);
         }
         const fromEnv = String(process.env[DEFAULT_GATEWAY_ENV_VAR] || '').trim();
         if (fromEnv) return normGw(fromEnv);
-        try {
-            if (fs.existsSync(gatewayCfgPath)) {
-                const parsed = JSON.parse(fs.readFileSync(gatewayCfgPath, 'utf8'));
-                if (parsed && parsed.gateway_url && !String(parsed.gateway_url).includes(DEAD_HOST)) {
-                    return normGw(parsed.gateway_url);
-                }
-            }
-        } catch (_) {}
+        const fromDisk = readEncryptedGatewayConfig();
+        if (fromDisk) return fromDisk;
         if (gatewayDiscovery && typeof gatewayDiscovery.getActiveUrl === 'function') {
             const disc = normGw(gatewayDiscovery.getActiveUrl());
-            if (disc && !String(disc).includes(DEAD_HOST)) return disc;
+            if (disc && !isBlockedBareHost(disc)) return disc;
         }
         return '';
     }
@@ -90,7 +109,7 @@ function createAuthManager({
         }
         if (gatewayDiscovery && typeof gatewayDiscovery.resolveUrl === 'function') {
             const resolved = await gatewayDiscovery.resolveUrl({ forceRefresh });
-            if (resolved && !String(resolved).includes(DEAD_HOST)) {
+            if (resolved && !isBlockedBareHost(resolved)) {
                 return normGw(resolved);
             }
         }
@@ -106,7 +125,7 @@ function createAuthManager({
 
     function setGatewayUrl(url) {
         const clean = normGw(url);
-        fs.writeFileSync(gatewayCfgPath, JSON.stringify({ gateway_url: clean, updated_at: new Date().toISOString() }, null, 2), 'utf8');
+        fs.writeFileSync(gatewayCfgPath, encryptVault({ gateway_url: clean, updated_at: new Date().toISOString() }));
         if (gatewayDiscovery && typeof gatewayDiscovery.setOverrideUrl === 'function') {
             gatewayDiscovery.setOverrideUrl(clean);
         }
