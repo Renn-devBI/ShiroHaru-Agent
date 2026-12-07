@@ -3,8 +3,13 @@ const path = require('path');
 const os = require('os');
 const zlib = require('zlib');
 const { exec, spawn, execFileSync } = require('child_process');
-const { isCriticalAction } = require('./guardrails');
+const crypto = require('crypto');
+const { isCriticalAction, resolveSafePath } = require('./guardrails');
 const { isBrowserLaunchCommand } = require('./browserManager');
+const { getFileOutline, grepSearch, hasNulBytes, invalidateOutlineCache } = require('./codeIndex');
+const { applyMultiHunkEdits } = require('./editMatcher');
+const { verifyEditedFile, runTargetedTest } = require('./verify');
+const { extractDocument, isDocumentExt, isTabularExt, extractDocx } = require('./extractors');
 
 const activeProcessTrees = new Map();
 const managedServers = new Map();
@@ -162,58 +167,9 @@ function computeLineDiffStats(oldText, newText) {
 }
 
 function extractDocxPlainText(filePath) {
-    try {
-        const buf = fs.readFileSync(filePath);
-        // Locate End of Central Directory (PK\x05\x06)
-        let eocd = -1;
-        for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
-            if (buf.readUInt32LE(i) === 0x06054b50) {
-                eocd = i;
-                break;
-            }
-        }
-        if (eocd === -1) return '[Unable to read DOCX archive structure]';
-        const cdOffset = buf.readUInt32LE(eocd + 16);
-        const cdSize = buf.readUInt32LE(eocd + 12);
-        let pos = cdOffset;
-        const cdEnd = cdOffset + cdSize;
-        while (pos + 46 <= cdEnd && pos + 46 <= buf.length) {
-            if (buf.readUInt32LE(pos) !== 0x02014b50) break;
-            const method = buf.readUInt16LE(pos + 10);
-            const compSize = buf.readUInt32LE(pos + 20);
-            const nameLen = buf.readUInt16LE(pos + 28);
-            const extraLen = buf.readUInt16LE(pos + 30);
-            const commentLen = buf.readUInt16LE(pos + 32);
-            const localHdrOffset = buf.readUInt32LE(pos + 42);
-            const entryName = buf.toString('utf8', pos + 46, pos + 46 + nameLen);
-            if (entryName === 'word/document.xml') {
-                if (buf.readUInt32LE(localHdrOffset) !== 0x04034b50) break;
-                const lNameLen = buf.readUInt16LE(localHdrOffset + 26);
-                const lExtraLen = buf.readUInt16LE(localHdrOffset + 28);
-                const dataStart = localHdrOffset + 30 + lNameLen + lExtraLen;
-                const compressed = buf.subarray(dataStart, dataStart + compSize);
-                const xmlBuf = method === 8 ? zlib.inflateRawSync(compressed) : (method === 0 ? compressed : null);
-                if (!xmlBuf) return '[Unsupported DOCX compression method]';
-                const xml = xmlBuf.toString('utf8');
-                return xml
-                    .replace(/<\/w:p>/g, '\n')
-                    .replace(/<w:br[^>]*\/>/g, '\n')
-                    .replace(/<w:tab[^>]*\/>/g, '\t')
-                    .replace(/<[^>]+>/g, '')
-                    .replace(/&amp;/g, '&')
-                    .replace(/&lt;/g, '<')
-                    .replace(/&gt;/g, '>')
-                    .replace(/&quot;/g, '"')
-                    .replace(/&apos;/g, "'")
-                    .replace(/\n{3,}/g, '\n\n')
-                    .trim();
-            }
-            pos += 46 + nameLen + extraLen + commentLen;
-        }
-        return '[word/document.xml not found in DOCX]';
-    } catch (err) {
-        return `[Error extracting DOCX: ${err.message}]`;
-    }
+    const res = extractDocx(filePath);
+    if (res && res.ok) return res.text;
+    return `[Error extracting DOCX: ${res?.message || 'unknown error'}]`;
 }
 
 // --- Cached Universal Project Indexer (@ mentions) & Explorer Tree ---
@@ -389,10 +345,12 @@ function readWorkspaceFilePreview(workspaceRoot, filePath, registeredProjects = 
         return { ...baseMeta, kind: 'audio', binary: true, content: '' };
     }
     if (ext === '.pdf') {
-        return { ...baseMeta, kind: 'pdf', binary: true, content: '' };
+        const pdfRes = extractDocument(target);
+        return { ...baseMeta, kind: 'pdf', binary: true, content: pdfRes.ok ? pdfRes.text.slice(0, 80000) : '' };
     }
-    if (ext === '.docx') {
-        return { ...baseMeta, kind: 'docx', binary: false, content: extractDocxPlainText(target).slice(0, 80000) };
+    if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
+        const docRes = extractDocument(target);
+        return { ...baseMeta, kind: ext.slice(1), binary: false, content: docRes.ok ? docRes.text.slice(0, 80000) : `[${docRes.message || 'Unable to extract document'}]` };
     }
     if (SKIP_BINARY_EXT.has(ext)) {
         return { ...baseMeta, kind: 'binary', binary: true, content: `[Binary file: ${st.size} bytes]` };
@@ -473,8 +431,10 @@ function resolveAtMentionsContext(workspaceRoot, mentions = [], userMessage = ''
             chunks.push(`### @${tag} (Folder)\n${sub}`);
         } else if (st.isFile()) {
             const ext = path.extname(fallbackLocal).toLowerCase();
-            if (ext === '.docx') {
-                chunks.push(`### @${tag}\n\`\`\`\n${extractDocxPlainText(fallbackLocal).slice(0, 18000)}\n\`\`\``);
+            if (isDocumentExt(ext)) {
+                const docRes = extractDocument(fallbackLocal);
+                const docText = docRes.ok ? docRes.text.slice(0, 18000) : `[${docRes.code || 'DOC_ERROR'}: ${docRes.message || 'Extraction failed'}]`;
+                chunks.push(`### @${tag}\n\`\`\`\n${docText}\n\`\`\``);
             } else if (SKIP_BINARY_EXT.has(ext) || IMAGE_EXT.has(ext) || VIDEO_EXT.has(ext) || AUDIO_EXT.has(ext)) {
                 chunks.push(`### @${tag}\n[Media/Binary file: ${st.size} bytes (${fallbackLocal})]`);
             } else {
@@ -592,6 +552,10 @@ function classifyToolRisk(tool, args = {}) {
     if (tool === 'write_file' || tool === 'edit_file' || tool === 'restore_file_backup' || tool === 'undo_last_edit') return { risk: 'write', reason: `Modify file: ${args.path || args.backup_id || ''}` };
     if (tool === 'delete_file') return { risk: 'delete', reason: `Delete file: ${args.path || ''}` };
     if (tool === 'web_search') return { risk: 'read', reason: `Web search: ${String(args.query || '').slice(0, 80)}` };
+    if (tool === 'web_fetch_clean') return { risk: 'read', reason: `Fetch web page: ${String(args.url || '').slice(0, 90)}` };
+    if (tool === 'get_file_outline') return { risk: 'read', reason: `File outline: ${args.path || ''}` };
+    if (tool === 'grep_search') return { risk: 'read', reason: `Code grep: ${String(args.pattern || '').slice(0, 80)}` };
+    if (tool === 'run_targeted_test') return { risk: 'exec', reason: `Run tests: ${String(args.file || args.command || 'default').slice(0, 90)}` };
     if (tool.startsWith('browser_')) return { risk: 'read', reason: `Browser ${tool.replace('browser_', '')}: ${String(args.url || args.target || args.text || args.direction || '').slice(0, 80)}` };
     if (tool === 'present_plan') return { risk: 'read', reason: `Present plan: ${String(args.title || '').slice(0, 80)}` };
     if (tool === 'brain_note' || tool === 'brain_scratch') return { risk: 'read', reason: `Save /brain staging file: ${String(args.filename || '')}` };
@@ -841,35 +805,190 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
             const items = walkProject(target, 2000, 5).filter(it => !pattern || it.path.toLowerCase().includes(pattern));
             return { ok: true, output: items.slice(0, 150).map(i => i.path).join('\n') || 'No matching files found.' };
         }
+        const v2Flags = (options.agentV2 && typeof options.agentV2 === 'object') ? options.agentV2 : {};
+        const checkSandbox = (rawTarget) => {
+            if (options.allowFullFilesystem === false && workspaceRoot) {
+                const safe = resolveSafePath(rawTarget, { workspaceRoot, allowFullFilesystem: false, sandboxDir: workspaceRoot });
+                if (!safe.ok) {
+                    return { ok: false, code: 'OUT_OF_WORKSPACE', message: safe.error, hint: 'Keep paths within the active workspace directory.', output: safe.error };
+                }
+            }
+            return null;
+        };
+
+        if (tool === 'get_file_outline') {
+            const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
+            const sbErr = checkSandbox(target);
+            if (sbErr) return sbErr;
+            const res = getFileOutline(target, { maxSymbols: args.max_symbols || 400, workspaceRoot });
+            if (!res.ok) return { ...res, output: `[${res.code || 'ERROR'}] ${res.message}${res.hint ? ' Hint: ' + res.hint : ''}` };
+            return { ok: true, lines: res.lines, sha256: res.sha256, output: res.output };
+        }
+        if (tool === 'grep_search') {
+            const target = resolveWorkspacePath(workspaceRoot, args.path || '.', projects);
+            const sbErr = checkSandbox(target);
+            if (sbErr) return sbErr;
+            const res = await grepSearch(target, args || {});
+            if (!res.ok) return { ...res, output: `[${res.code || 'ERROR'}] ${res.message}${res.hint ? ' Hint: ' + res.hint : ''}` };
+            return { ok: true, totalMatches: res.totalMatches, fileCount: res.fileCount, truncated: res.truncated, output: res.output.slice(0, 18000) };
+        }
+        if (tool === 'run_targeted_test') {
+            const res = await runTargetedTest({ workspaceRoot, file: args.file || '', command: args.command || '' });
+            if (!res.ok) return { ...res, output: res.output || `[${res.code || 'ERROR'}] ${res.message}${res.hint ? ' Hint: ' + res.hint : ''}` };
+            return res;
+        }
         if (tool === 'read_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
-            if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
+            const sbErr = checkSandbox(target);
+            if (sbErr) return sbErr;
+            if (!fs.existsSync(target)) {
+                return { ok: false, code: 'NO_MATCH', message: `File not found: ${target}`, hint: 'Use search_files or list_dir to check the path.', output: `File not found: ${target}` };
+            }
+            const st = fs.statSync(target);
+            if (!st.isFile()) {
+                return { ok: false, code: 'NO_MATCH', message: `Path is a directory, not a file: ${target}`, hint: 'Use list_dir on directories.', output: `Path is a directory: ${target}` };
+            }
             const ext = path.extname(target).toLowerCase();
-            const content = ext === '.docx' ? extractDocxPlainText(target) : fs.readFileSync(target, 'utf8');
-            const lines = content.split(/\r?\n/);
+            const useDocExt = v2Flags.docExtractors !== false;
+            const explicitRange = Boolean(args.start_line || args.end_line || (Array.isArray(args.ranges) && args.ranges.length > 0));
+
+            // 1. Document extractors (.pdf, .docx, .xlsx, .pptx) BEFORE any utf8 read
+            if (useDocExt && isDocumentExt(ext)) {
+                const docRes = extractDocument(target, { sheet: args.sheet || '', range: args.range || '', pages: args.pages || '' });
+                if (!docRes.ok) {
+                    const msg = `[${docRes.code || 'BINARY_FILE'}] ${docRes.message}${docRes.hint ? ' Hint: ' + docRes.hint : ''}`;
+                    return { ok: false, code: docRes.code || 'BINARY_FILE', message: docRes.message, hint: docRes.hint || '', output: msg };
+                }
+                const docLines = String(docRes.text || '').split(/\r?\n/);
+                const start = Math.max(1, parseInt(args.start_line || 1, 10));
+                const end = Math.min(docLines.length, parseInt(args.end_line || Math.min(docLines.length, start + 349), 10));
+                const slice = docLines.slice(start - 1, end).map((ln, idx) => `${String(start + idx).padStart(4)}| ${ln}`).join('\n');
+                return { ok: true, lineCount: docLines.length, output: `File: ${target}\n${slice}\n[lines ${start}-${end} of ${docLines.length}]`.slice(0, 20000) };
+            }
+
+            // 2. Large tabular/JSON smart preview when no explicit range requested
+            if (useDocExt && isTabularExt(ext) && !explicitRange && args.mode !== 'full') {
+                const tabRes = extractDocument(target);
+                if (tabRes && tabRes.ok && tabRes.isPreview) {
+                    return { ok: true, output: `File: ${target}\n${tabRes.text}`.slice(0, 20000) };
+                }
+            }
+
+            // 3. Reject unknown binary files (NUL byte sniff)
+            if (SKIP_BINARY_EXT.has(ext) || hasNulBytes(target)) {
+                const msg = `[BINARY_FILE] Cannot read binary file as text: ${path.basename(target)} (${st.size} bytes).`;
+                return { ok: false, code: 'BINARY_FILE', message: msg, hint: 'Only text files and .pdf/.docx/.xlsx/.pptx documents are readable.', output: msg };
+            }
+
+            const rawBuf = fs.readFileSync(target);
+            const sha8 = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 8);
+            const content = rawBuf.toString('utf8');
+            const lines = content.replace(/\r\n/g, '\n').split('\n');
+            const totalLines = lines.length;
+            const mode = String(args.mode || 'auto').toLowerCase();
+
+            // Outline-only mode
+            if (mode === 'outline') {
+                const ol = getFileOutline(target, { workspaceRoot });
+                return ol.ok ? { ok: true, lineCount: totalLines, sha256: ol.sha256, output: ol.output } : { ...ol, output: ol.message };
+            }
+
+            // Multi-range reading: max 6 ranges, merge overlapping/adjacent (gap <= 3), cap 600 lines
+            if (Array.isArray(args.ranges) && args.ranges.length > 0) {
+                const parsed = args.ranges
+                    .slice(0, 6)
+                    .map(r => (Array.isArray(r) ? [parseInt(r[0], 10), parseInt(r[1], 10)] : null))
+                    .filter(r => r && Number.isFinite(r[0]) && Number.isFinite(r[1]))
+                    .map(([a, b]) => [Math.max(1, Math.min(a, b)), Math.min(totalLines, Math.max(a, b))])
+                    .sort((a, b) => a[0] - b[0]);
+
+                const merged = [];
+                for (const rng of parsed) {
+                    if (merged.length > 0 && rng[0] <= merged[merged.length - 1][1] + 3) {
+                        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], rng[1]);
+                    } else {
+                        merged.push([...rng]);
+                    }
+                }
+                let budget = 600;
+                const blocks = [];
+                const renderedRanges = [];
+                for (const [s, e] of merged) {
+                    if (budget <= 0) break;
+                    const effEnd = Math.min(e, s + budget - 1);
+                    const chunk = lines.slice(s - 1, effEnd).map((ln, idx) => `${String(s + idx).padStart(4)}| ${ln}`).join('\n');
+                    blocks.push(`--- lines ${s}-${effEnd} ---\n${chunk}`);
+                    renderedRanges.push(`${s}-${effEnd}`);
+                    budget -= (effEnd - s + 1);
+                }
+                return {
+                    ok: true,
+                    lineCount: totalLines,
+                    output: `File: ${target}\n${blocks.join('\n\n')}\n[lines ${renderedRanges.join(', ')} of ${totalLines}, sha=${sha8}]`.slice(0, 24000),
+                };
+            }
+
+            // Auto-mode for large files (> 600 lines) with no explicit range: first 120 lines + outline
+            if (mode === 'auto' && !explicitRange && totalLines > 600 && v2Flags.outline !== false) {
+                const headEnd = Math.min(totalLines, 120);
+                const headSlice = lines.slice(0, headEnd).map((ln, idx) => `${String(idx + 1).padStart(4)}| ${ln}`).join('\n');
+                const ol = getFileOutline(target, { maxSymbols: 200, workspaceRoot });
+                const outlineBlock = ol && ol.ok ? `\n\n--- File Outline (remaining ${totalLines - headEnd} lines) ---\n${ol.output}` : '';
+                return {
+                    ok: true,
+                    lineCount: totalLines,
+                    autoOutlined: true,
+                    output: `File: ${target}\n${headSlice}${outlineBlock}\n[lines 1-${headEnd} of ${totalLines}, sha=${sha8} | use ranges: [[start,end]] to read specific sections]`.slice(0, 18000),
+                };
+            }
+
+            // Standard range / default 350-line window
             const start = Math.max(1, parseInt(args.start_line || 1, 10));
-            const end = Math.min(lines.length, parseInt(args.end_line || Math.min(lines.length, start + 349), 10));
-            const slice = lines.slice(start - 1, end).map((ln, idx) => `${start + idx}: ${ln}`).join('\n');
-            return { ok: true, output: `File: ${target} (lines ${start}-${end} of ${lines.length})\n${slice}`.slice(0, 18000) };
+            const defaultSpan = mode === 'full' ? Math.min(totalLines, start + 599) : Math.min(totalLines, start + 349);
+            const end = Math.min(totalLines, parseInt(args.end_line || defaultSpan, 10));
+            const slice = lines.slice(start - 1, end).map((ln, idx) => `${String(start + idx).padStart(4)}| ${ln}`).join('\n');
+            return {
+                ok: true,
+                lineCount: totalLines,
+                output: `File: ${target}\n${slice}\n[lines ${start}-${end} of ${totalLines}, sha=${sha8}]`.slice(0, 20000),
+            };
         }
         if (tool === 'write_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
+            const sbErr = checkSandbox(target);
+            if (sbErr) return sbErr;
             const existed = fs.existsSync(target);
             const oldContent = existed ? fs.readFileSync(target, 'utf8') : '';
             const newContent = String(args.content ?? '');
             const diffStats = computeLineDiffStats(oldContent, newContent);
             const backupId = createBackupSnapshot(target, backupDir, true);
             fs.mkdirSync(path.dirname(target), { recursive: true });
-            fs.writeFileSync(target, newContent, 'utf8');
+            const tmpPath = `${target}.tmp-${crypto.randomBytes(4).toString('hex')}`;
+            const fd = fs.openSync(tmpPath, 'w');
+            try {
+                fs.writeFileSync(fd, newContent, 'utf8');
+                fs.fsyncSync(fd);
+            } finally {
+                fs.closeSync(fd);
+            }
+            fs.renameSync(tmpPath, target);
             if (options.storageManager && options.storageManager.isInsideManagedRoots(target)) {
                 options.storageManager.registerExisting(target, 'ephemeral', options.sessionId || 'default', options.taskId || '');
             }
             walkCache.clear();
+            invalidateOutlineCache(target);
             const relPath = path.relative(path.resolve(workspaceRoot || os.homedir()), target).replace(/\\/g, '/');
+            const newSha = crypto.createHash('sha256').update(newContent, 'utf8').digest('hex');
+            let verifySuffix = '';
+            if (v2Flags.autoVerify !== false) {
+                const vRes = await verifyEditedFile(target, { workspaceRoot });
+                if (vRes && vRes.summary) verifySuffix = `\n${vRes.summary}`;
+            }
             return {
                 ok: true,
                 backup_id: backupId,
-                output: `Successfully wrote file: ${target} (+${diffStats.added} -${diffStats.removed})`,
+                newSha256: newSha,
+                output: `Successfully wrote file: ${target} (+${diffStats.added} -${diffStats.removed}) [sha=${newSha.slice(0, 8)}]${verifySuffix}`,
                 changed_file: {
                     path: target,
                     relPath,
@@ -883,22 +1002,65 @@ async function executeLocalToolAsync(tool, args = {}, workspaceRoot, options = {
         }
         if (tool === 'edit_file') {
             const target = resolveWorkspacePath(workspaceRoot, args.path, projects);
-            if (!fs.existsSync(target)) return { ok: false, output: `File not found: ${target}` };
-            const oldTxt = fs.readFileSync(target, 'utf8');
-            const findStr = String(args.target || '');
-            if (!findStr || !oldTxt.includes(findStr)) {
-                return { ok: false, output: `Exact target snippet not found in ${target}` };
+            const sbErr = checkSandbox(target);
+            if (sbErr) return sbErr;
+            if (!fs.existsSync(target)) {
+                return { ok: false, code: 'NO_MATCH', message: `File not found: ${target}`, hint: 'Use search_files or write_file to create a new file.', output: `File not found: ${target}` };
             }
-            const backupId = createBackupSnapshot(target, backupDir, true);
-            const nextTxt = oldTxt.replace(findStr, String(args.replacement ?? ''));
-            const diffStats = computeLineDiffStats(oldTxt, nextTxt);
-            fs.writeFileSync(target, nextTxt, 'utf8');
-            walkCache.clear();
+            const oldTxt = fs.readFileSync(target, 'utf8');
             const relPath = path.relative(path.resolve(workspaceRoot || os.homedir()), target).replace(/\\/g, '/');
+            const rawEdits = Array.isArray(args.edits) && args.edits.length > 0
+                ? args.edits
+                : [{ target: args.target ?? args.find ?? '', replacement: args.replacement ?? args.replace ?? '', occurrence: args.occurrence, replace_all: args.replace_all }];
+
+            let nextTxt = '';
+            let compactDiff = '';
+            let diffStats = { added: 0, removed: 0 };
+
+            if (v2Flags.tolerantEdit !== false) {
+                const applied = applyMultiHunkEdits(oldTxt, rawEdits, relPath || path.basename(target));
+                if (!applied.ok) {
+                    const outMsg = `[${applied.code || 'NO_MATCH'}] ${applied.message}${applied.hint ? '\nHint: ' + applied.hint : ''}`;
+                    return { ok: false, code: applied.code || 'NO_MATCH', message: applied.message, hint: applied.hint || '', output: outMsg };
+                }
+                nextTxt = applied.newContent;
+                compactDiff = applied.diff;
+                diffStats = computeLineDiffStats(oldTxt, nextTxt);
+            } else {
+                const findStr = String(rawEdits[0]?.target || '');
+                if (!findStr || !oldTxt.includes(findStr)) {
+                    return { ok: false, code: 'NO_MATCH', message: `Exact target snippet not found in ${target}`, output: `Exact target snippet not found in ${target}` };
+                }
+                nextTxt = oldTxt.replace(findStr, String(rawEdits[0]?.replacement ?? ''));
+                diffStats = computeLineDiffStats(oldTxt, nextTxt);
+            }
+
+            const backupId = createBackupSnapshot(target, backupDir, true);
+            const tmpPath = `${target}.tmp-${crypto.randomBytes(4).toString('hex')}`;
+            const fd = fs.openSync(tmpPath, 'w');
+            try {
+                fs.writeFileSync(fd, nextTxt, 'utf8');
+                fs.fsyncSync(fd);
+            } finally {
+                fs.closeSync(fd);
+            }
+            fs.renameSync(tmpPath, target);
+            walkCache.clear();
+            invalidateOutlineCache(target);
+            const newSha = crypto.createHash('sha256').update(nextTxt, 'utf8').digest('hex');
+
+            let verifySuffix = '';
+            if (v2Flags.autoVerify !== false) {
+                const vRes = await verifyEditedFile(target, { workspaceRoot });
+                if (vRes && vRes.summary) verifySuffix = `\n${vRes.summary}`;
+            }
+
+            const diffBlock = compactDiff ? `\n${compactDiff}` : '';
             return {
                 ok: true,
                 backup_id: backupId,
-                output: `Successfully updated file: ${target} (+${diffStats.added} -${diffStats.removed})`,
+                newSha256: newSha,
+                output: `Successfully updated file: ${target} (+${diffStats.added} -${diffStats.removed}) [sha=${newSha.slice(0, 8)}]${diffBlock}${verifySuffix}`.slice(0, 12000),
                 changed_file: {
                     path: target,
                     relPath,

@@ -129,9 +129,11 @@ function main() {
         const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_DIR, 'package.json'), 'utf8'));
         pkg.build = pkg.build || {};
         pkg.build.asar = true;
+        const STAGE_OUT_DIR = path.join(STAGE_DIR, '_out');
+        fs.mkdirSync(STAGE_OUT_DIR, { recursive: true });
         pkg.build.directories = {
             ...(pkg.build.directories || {}),
-            output: DIST_DIR,
+            output: STAGE_OUT_DIR,
             buildResources: 'build',
         };
         pkg.build.extraResources = [
@@ -147,11 +149,25 @@ function main() {
         obfuscateJsFile(path.join(STAGE_DIR, 'preload.js'), 'node');
 
         const serverDir = path.join(STAGE_DIR, 'server');
-        for (const f of fs.readdirSync(serverDir)) {
-            if (f.endsWith('.js')) {
-                obfuscateJsFile(path.join(serverDir, f), 'node');
+        const HEAVY_OBF_FILES = new Set([
+            'authManager.js',
+            'entitlementStore.js',
+            'gatewayDiscovery.js',
+            'gatewayClient.js',
+            'geminiBridge.js',
+        ]);
+        const obfuscateDirRecursive = (dir) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    obfuscateDirRecursive(full);
+                } else if (entry.isFile() && entry.name.endsWith('.js')) {
+                    const opts = HEAVY_OBF_FILES.has(entry.name) ? OBF_SERVER_OPTIONS : OBF_UI_OPTIONS;
+                    obfuscateJsFile(full, 'node', opts);
+                }
             }
-        }
+        };
+        obfuscateDirRecursive(serverDir);
 
         const stagedScript = path.join(STAGE_DIR, '_resources', 'static', 'script.js');
         if (fs.existsSync(stagedScript)) {
@@ -181,9 +197,18 @@ function main() {
         }
 
         const installerName = `ShiroHaru-Setup-${pkg.version}.exe`;
+        const stagedInstallerPath = path.join(STAGE_OUT_DIR, installerName);
+        if (!fs.existsSync(stagedInstallerPath)) {
+            throw new Error(`Expected installer not found at ${stagedInstallerPath}`);
+        }
+        fs.mkdirSync(DIST_DIR, { recursive: true });
         const installerPath = path.join(DIST_DIR, installerName);
-        if (!fs.existsSync(installerPath)) {
-            throw new Error(`Expected installer not found at ${installerPath}`);
+        fs.copyFileSync(stagedInstallerPath, installerPath);
+        for (const extraName of [`${installerName}.blockmap`, 'latest.yml']) {
+            const srcExtra = path.join(STAGE_OUT_DIR, extraName);
+            if (fs.existsSync(srcExtra)) {
+                fs.copyFileSync(srcExtra, path.join(DIST_DIR, extraName));
+            }
         }
         const hash = crypto.createHash('sha256');
         const fd = fs.openSync(installerPath, 'r');

@@ -1,0 +1,12 @@
+{
+  "version": "1.7.5",
+  "measured_at": "2026-12-07T22:02:37.328Z",
+  "layer_b_replay": {
+    "old_tokens_est": 52175,
+    "new_tokens_est": 11490,
+    "reduction_pct": 78,
+    "full_schema_tokens": 7795,
+    "core_schema_tokens": 2683,
+    "schema_ratio_pct": 34.4
+  }
+}

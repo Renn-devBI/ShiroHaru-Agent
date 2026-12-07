@@ -11,7 +11,9 @@
     "pack": "electron-builder --dir",
     "dist": "node scripts/buildHardened.cjs",
     "dist:hardened": "node scripts/buildHardened.cjs",
-    "dist:raw": "electron-builder --win nsis"
+    "dist:raw": "electron-builder --win nsis",
+    "test": "node --test test/agentHarnessV2.test.js && node test/desktop.test.js",
+    "telemetry:summary": "node scripts/telemetrySummary.cjs"
   },
   "dependencies": {
     "express": "^4.19.2",

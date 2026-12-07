@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { webFetchClean, validatePublicUrlForSsrf, isBlockedIpAddress, htmlToCleanMarkdown, wrapUntrustedWebContent } = require('./webFetch');
 
 const pendingCommands = new Map();
 
@@ -94,7 +95,7 @@ function createBrowserBridge() {
             captchaReason: String(result?.captcha_reason || ''),
             elementsCount: Number(result?.elements_count || 0),
             imageData: imageBase64 ? { mimeType: imageMime, data: imageBase64 } : null,
-            output: `${captchaBanner}${titleLine}${urlLine}${vpLine}${body}`.trim(),
+            output: `${captchaBanner}${titleLine}${urlLine}${vpLine}${wrapUntrustedWebContent(body, result?.url || 'browser')}`.trim(),
         });
         return true;
     }
@@ -257,7 +258,7 @@ async function runLightweightWebSearch(query) {
         return {
             ok: true,
             resultsCount: collected.length,
-            output: `Live Web Search Results for "${q}" (${new Date().toISOString()}):\n\n` + formatted.join('\n\n'),
+            output: wrapUntrustedWebContent(`Live Web Search Results for "${q}" (${new Date().toISOString()}):\n\n` + formatted.join('\n\n'), `web_search:${q}`),
         };
     }
 
@@ -271,4 +272,9 @@ async function runLightweightWebSearch(query) {
 module.exports = {
     createBrowserBridge,
     runLightweightWebSearch,
+    webFetchClean,
+    validatePublicUrlForSsrf,
+    isBlockedIpAddress,
+    htmlToCleanMarkdown,
+    wrapUntrustedWebContent,
 };

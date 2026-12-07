@@ -1190,12 +1190,24 @@ function createStore({ userDataDir, safeStorage }) {
         if (!fs.existsSync(file) && fs.existsSync(installerPermFile)) {
             installerDefaults = readJsonSafe(installerPermFile, null);
         }
+        const DEFAULT_AGENT_V2 = {
+            cacheStub: true,
+            schemaProfiles: true,
+            smartCompaction: true,
+            outline: true,
+            grep: true,
+            tolerantEdit: true,
+            autoVerify: true,
+            docExtractors: true,
+            webFetchClean: true,
+        };
         const defaults = {
             enabled: true,
             approval_mode: 'ask',
             allow_admin: Boolean(installerDefaults && installerDefaults.allow_admin),
             workspace_root: getActiveProjectRoot(),
             max_steps: 30,
+            agentV2: { ...DEFAULT_AGENT_V2 },
         };
         const saved = readJsonSafe(file, defaults);
         const modeMap = { default: 'ask', turbo: 'auto_all', ask: 'ask', auto_safe: 'auto_safe', auto_all: 'auto_all' };
@@ -1203,6 +1215,11 @@ function createStore({ userDataDir, safeStorage }) {
         saved.enabled = saved.enabled !== false;
         saved.allow_admin = Boolean(saved.allow_admin);
         saved.max_steps = Math.max(1, Math.min(50, parseInt(saved.max_steps || 30, 10) || 30));
+        const v2Raw = saved.agentV2 && typeof saved.agentV2 === 'object' ? saved.agentV2 : {};
+        saved.agentV2 = {};
+        for (const [k, defVal] of Object.entries(DEFAULT_AGENT_V2)) {
+            saved.agentV2[k] = typeof v2Raw[k] === 'boolean' ? v2Raw[k] : defVal;
+        }
         if (!saved.workspace_root || !fs.existsSync(saved.workspace_root)) {
             saved.workspace_root = getActiveProjectRoot();
         }
@@ -1225,6 +1242,12 @@ function createStore({ userDataDir, safeStorage }) {
         }
         if (patch.max_steps !== undefined) {
             cur.max_steps = Math.max(1, Math.min(50, parseInt(patch.max_steps, 10) || 30));
+        }
+        if (patch.agentV2 && typeof patch.agentV2 === 'object') {
+            cur.agentV2 = cur.agentV2 || {};
+            for (const k of ['cacheStub', 'schemaProfiles', 'smartCompaction', 'outline', 'grep', 'tolerantEdit', 'autoVerify', 'docExtractors', 'webFetchClean']) {
+                if (typeof patch.agentV2[k] === 'boolean') cur.agentV2[k] = patch.agentV2[k];
+            }
         }
         const accDir = getAccountDir();
         writeJsonSafe(path.join(accDir, 'agent_settings.json'), cur);
