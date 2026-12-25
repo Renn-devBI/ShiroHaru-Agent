@@ -1,0 +1,17 @@
+SHIROHARU AI AGENT DESKTOP - END USER LICENSE & SYSTEM PERMISSIONS NOTICE
+
+Copyright (c) 2026 Tim Renn ShiroHaru. All rights reserved.
+
+1. SOFTWARE SCOPE
+ShiroHaru Desktop provides a local AI Agent workspace supporting project codebase analysis, global agent skills (/skills), context tagging (@files), and multi-provider API Key routing (Sandbase AI, Google AI Studio, and ShiroHaru-KEY).
+
+2. SYSTEM PERMISSIONS DISCLOSURE
+To function as an autonomous coding and system assistant on Windows, ShiroHaru requires the following permissions (configurable at any time inside Settings -> General -> Permissions):
+- Workspace File System Access: Read, search, create, and edit source files inside user-selected project directories.
+- PowerShell Execution: Run local build, syntax verification, and diagnostic commands through Windows PowerShell.
+- Optional Administrator Elevation (Windows UAC): Elevated system commands are executed only when explicitly approved or pre-authorized by the user via standard Windows UAC prompts.
+
+3. ACCOUNT & API KEY SECURITY
+Google Account tokens and API Keys are stored locally on your machine using Windows Data Protection API (DPAPI) encryption. No credentials are transmitted to unauthorized third parties.
+
+By proceeding with the installation, you acknowledge and accept these terms and system capability disclosures.

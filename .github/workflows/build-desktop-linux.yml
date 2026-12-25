@@ -1,0 +1,47 @@
+name: Build Desktop Linux (v1.7.5)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag to attach Linux artifacts'
+        required: true
+        default: 'v1.7.5'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build hardened Linux artifacts (AppImage, deb, tar.gz)
+        working-directory: desktop
+        run: npm run dist:linux
+
+      - name: Upload Linux artifacts to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          shopt -s nullglob
+          FILES=(desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.tar.gz desktop/dist/*.sha256)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No Linux artifacts generated"
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "${FILES[@]}" --clobber

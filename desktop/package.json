@@ -1,0 +1,127 @@
+{
+  "name": "shiroharu-agent",
+  "version": "1.8.0",
+  "description": "ShiroHaru Autonomous AI Agent Desktop Application",
+  "homepage": "https://github.com/Renn-devBI/ShiroHaru-Agent",
+  "main": "main.js",
+  "author": "Tim Renn ShiroHaru",
+  "license": "Proprietary",
+  "scripts": {
+    "start": "electron .",
+    "build-icon": "node build/makeIcon.cjs",
+    "pack": "electron-builder --dir",
+    "dist": "node scripts/buildHardened.cjs",
+    "dist:hardened": "node scripts/buildHardened.cjs",
+    "dist:win": "node scripts/buildHardened.cjs --target=win",
+    "dist:linux": "node scripts/buildHardened.cjs --target=linux",
+    "dist:all": "node scripts/buildHardened.cjs --target=all",
+    "dist:raw": "electron-builder --win nsis",
+    "test": "node --test test/agentHarnessV2.test.js && node test/desktop.test.js",
+    "telemetry:summary": "node scripts/telemetrySummary.cjs"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8",
+    "javascript-obfuscator": "^5.11.0"
+  },
+  "build": {
+    "appId": "com.shiroharu.agent",
+    "productName": "ShiroHaru",
+    "copyright": "Copyright (c) 2026 Tim Renn ShiroHaru",
+    "asar": true,
+    "publish": {
+      "provider": "github",
+      "owner": "Renn-devBI",
+      "repo": "ShiroHaru-Agent"
+    },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "server/**/*",
+      "build/icon-light.png",
+      "build/icon-dark.png",
+      "build/icon.ico",
+      "config/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../templates",
+        "to": "templates"
+      },
+      {
+        "from": "../static",
+        "to": "static"
+      },
+      {
+        "from": "../profile",
+        "to": "profile"
+      },
+      {
+        "from": "bin",
+        "to": "bin"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "ShiroHaru",
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "allowElevation": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ShiroHaru",
+      "license": "build/LICENSE.txt",
+      "include": "build/installer.nsh",
+      "artifactName": "ShiroHaru-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "shiroharu",
+      "icon": "build/icon-dark.png",
+      "category": "Development",
+      "maintainer": "Tim Renn ShiroHaru",
+      "artifactName": "ShiroHaru-${version}-linux-${arch}.${ext}"
+    }
+  }
+}

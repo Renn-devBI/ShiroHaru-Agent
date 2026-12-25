@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in with Google — ShiroHaru</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1115;
+      --card: #161920;
+      --border: #2a2f3a;
+      --text: #eef1f6;
+      --muted: #9aa3b2;
+      --btn-bg: #ffffff;
+      --btn-fg: #111318;
+      --btn-hover: #f2f4f8;
+      --err-bg: rgba(239, 68, 68, 0.12);
+      --err-bd: rgba(239, 68, 68, 0.35);
+      --err-fg: #fca5a5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      text-align: center;
+    }
+    .brand {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 22px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .google-btn {
+      width: 100%;
+      height: 44px;
+      border-radius: 10px;
+      border: 1px solid #dadce0;
+      background: var(--btn-bg);
+      color: var(--btn-fg);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      cursor: pointer;
+    }
+    .google-btn:hover:not(:disabled) {
+      background: var(--btn-hover);
+    }
+    .google-btn:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+    .error-box {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--err-bg);
+      border: 1px solid var(--err-bd);
+      color: var(--err-fg);
+      font-size: 12.5px;
+      text-align: left;
+      display: none;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">ShiroHaru</div>
+    <h1>Sign in</h1>
+    <p>Continue with your Google account to authenticate with ShiroHaru.</p>
+    <button id="google-signin-btn" class="google-btn" type="button">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.5-.11 2.77-.99 3.63v3.01h3.95c2.31-2.13 4.06-5.26 4.06-8.88z"/>
+        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.95-3.01c-1.09.73-2.49 1.17-3.98 1.17-3.06 0-5.65-2.07-6.58-4.85H1.26v3.11C3.23 21.31 7.28 24 12 24z"/>
+        <path fill="#FBBC05" d="M5.42 14.4c-.24-.72-.38-1.49-.38-2.28s.14-1.56.38-2.28V6.63H1.26A11.97 11.97 0 0 0 0 12.12c0 1.93.46 3.75 1.26 5.49l4.16-3.21z"/>
+        <path fill="#EA4335" d="M12 4.75c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0 7.28 0 3.23 2.69 1.26 6.63l4.16 3.21c.93-2.78 3.52-4.85 6.58-4.85z"/>
+      </svg>
+      <span>Continue with Google</span>
+    </button>
+    <div id="status" class="status"></div>
+    <div id="error-box" class="error-box"></div>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const stateParam = params.get('state') || '';
+    const redirectParam = params.get('redirect_uri') || 'shiroharu://auth/callback';
+
+    const btn = document.getElementById('google-signin-btn');
+    const statusEl = document.getElementById('status');
+    const errEl = document.getElementById('error-box');
+
+    function showError(msg) {
+      errEl.style.display = 'block';
+      errEl.textContent = String(msg || 'Authentication failed.');
+    }
+
+    function buildCallbackUrl(user, idToken) {
+      const target = new URL(redirectParam);
+      if (stateParam) target.searchParams.set('state', stateParam);
+      if (user?.uid) target.searchParams.set('uid', user.uid);
+      if (user?.email) target.searchParams.set('email', user.email);
+      if (user?.displayName) target.searchParams.set('name', user.displayName);
+      if (idToken) target.searchParams.set('id_token', idToken);
+      return target.toString();
+    }
+
+    async function completeWithUser(user) {
+      if (!user) return;
+      statusEl.textContent = 'Completing sign-in...';
+      const idToken = await user.getIdToken();
+      const cbUrl = buildCallbackUrl(user, idToken);
+      window.location.href = cbUrl;
+    }
+
+    try {
+      const cfgResp = await fetch('/__/firebase/init.json', { cache: 'no-store' });
+      if (!cfgResp.ok) {
+        throw new Error('Firebase config endpoint (/__/firebase/init.json) unavailable on this origin.');
+      }
+      const firebaseConfig = await cfgResp.json();
+      const fbApp = initializeApp(firebaseConfig);
+      const auth = getAuth(fbApp);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+
+      const redirectRes = await getRedirectResult(auth).catch(() => null);
+      if (redirectRes && redirectRes.user) {
+        await completeWithUser(redirectRes.user);
+      } else if (auth.currentUser) {
+        await completeWithUser(auth.currentUser);
+      }
+
+      btn.addEventListener('click', async () => {
+        errEl.style.display = 'none';
+        statusEl.textContent = 'Opening Google sign-in...';
+        btn.disabled = true;
+        try {
+          const result = await signInWithPopup(auth, provider);
+          await completeWithUser(result.user);
+        } catch (popupErr) {
+          const code = String(popupErr?.code || '');
+          if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+            statusEl.textContent = 'Redirecting to Google...';
+            await signInWithRedirect(auth, provider);
+          } else {
+            btn.disabled = false;
+            statusEl.textContent = '';
+            showError(popupErr?.message || code || 'Google sign-in failed.');
+          }
+        }
+      });
+    } catch (initErr) {
+      btn.disabled = true;
+      showError(initErr?.message || 'Failed to initialize Google sign-in.');
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shiro</title>
+    <meta name="theme-color" content="#121315">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2125'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' text-anchor='middle' fill='%23ececef'%3ES%3C/text%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=3.16.0">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+    <script src="/static/theme.js?v=3.2.0"></script>
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Sidebar riwayat -->
+        <aside class="chat-sidebar" id="chat-sidebar" aria-label="Navigasi riwayat percakapan">
+            <div class="sidebar-header">
+                <button id="sidebar-new-chat-btn" class="btn-sidebar-new-chat" type="button">
+                    <i class="ph ph-plus"></i>
+                    <span data-i18n="new_chat">Chat baru</span>
+                </button>
+                <button id="close-sidebar-btn" class="btn-icon btn-sidebar-toggle" title="Tutup sidebar" data-i18n-title="close_sidebar" aria-label="Tutup sidebar" type="button">
+                    <i class="ph ph-sidebar-simple"></i>
+                </button>
+            </div>
+
+            <div class="sidebar-section-head">
+                <span data-i18n="chat_history">Riwayat percakapan</span>
+            </div>
+
+            <div class="sidebar-session-list" id="sidebar-session-list">
+                <!-- Sesi percakapan di-render lewat script.js -->
+            </div>
+
+            <div class="sidebar-footer">
+                <div class="sidebar-footer-stat" title="Jumlah fakta yang diingat Shiro" data-i18n-title="memory_facts_tooltip">
+                    <div class="stat-icon"><i class="ph ph-brain"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-label" data-i18n="memory_base">Basis ingatan</span>
+                        <span class="stat-val" id="sidebar-memory-count">0 fakta</span>
+                    </div>
+                </div>
+                <div class="sidebar-footer-actions">
+                    <button id="sidebar-pipeline-btn" class="btn-sidebar-footer" type="button">
+                        <span class="btn-sidebar-footer-left">
+                            <i class="ph ph-tree-structure"></i>
+                            <span data-i18n="pipeline_title">Alur eksekusi</span>
+                        </span>
+                        <span class="sidebar-item-hint" data-i18n="inspector">Inspektur</span>
+                    </button>
+                    <button id="sidebar-settings-btn" class="btn-sidebar-footer" type="button">
+                        <span class="btn-sidebar-footer-left">
+                            <i class="ph ph-gear"></i>
+                            <span data-i18n="settings">Pengaturan</span>
+                        </span>
+                        <span class="sidebar-item-hint" data-i18n="configuration">Konfigurasi</span>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <div class="sidebar-resizer" id="sidebar-resizer" title="Geser untuk mengatur lebar sidebar (Klik 2x untuk reset)"></div>
+        <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
+
+        <div class="main-content" id="main-content">
+            <header class="navbar">
+                <div class="nav-left">
+                    <button id="open-sidebar-btn" class="btn-icon" title="Buka sidebar" data-i18n-title="open_sidebar" aria-label="Buka sidebar" type="button">
+                        <i class="ph ph-sidebar-simple"></i>
+                    </button>
+                    <div class="brand">
+                        <span class="status-dot" title="Terhubung" data-i18n-title="connected" role="img" aria-label="Terhubung"></span>
+                        <div class="brand-text">
+                            <span class="brand-title">Shiro</span>
+                            <span class="brand-sep" aria-hidden="true"></span>
+                            <button type="button" class="model-pill" onclick="openSettings('model')" title="Klik untuk ganti model aktif" data-i18n-title="active_model_tooltip">Memuat model...</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="nav-actions">
+                    <button id="quick-files-btn" class="nav-quick-files-btn hidden" type="button" onclick="toggleChatFilesDrawer()" title="Unduh cepat file &amp; kode dari AI tanpa scroll" data-i18n-title="quick_files_tooltip" aria-label="Unduh file dari percakapan">
+                        <i class="ph ph-download-simple"></i>
+                        <span class="quick-files-label" data-i18n="quick_files_btn">Unduh File</span>
+                        <span id="quick-files-count" class="quick-files-count">0</span>
+                    </button>
+                    <div class="chat-menu-container">
+                        <button id="chat-actions-btn" class="chat-actions-btn" type="button" title="Opsi percakapan" data-i18n-title="chat_options" aria-label="Opsi percakapan" aria-haspopup="true" aria-expanded="false">
+                            <i class="ph ph-dots-three-vertical"></i>
+                        </button>
+                        <div id="chat-actions-menu" class="chat-actions-dropdown hidden" role="menu">
+                            <button type="button" class="chat-dropdown-item" id="action-share-chat" role="menuitem">
+                                <i class="ph ph-share-network"></i>
+                                <span data-i18n="menu_share_chat">Bagikan percakapan</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-files-chat" role="menuitem">
+                                <i class="ph ph-folder-notch"></i>
+                                <span data-i18n="menu_files_chat">File dalam percakapan ini</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-pin-chat" role="menuitem">
+                                <i class="ph ph-push-pin" id="action-pin-icon"></i>
+                                <span id="action-pin-label" data-i18n="menu_pin_chat">Sematkan</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-rename-chat" role="menuitem">
+                                <i class="ph ph-pencil-simple"></i>
+                                <span data-i18n="menu_rename_chat">Ganti nama</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-pinned-msgs" role="menuitem">
+                                <i class="ph ph-bookmark-simple"></i>
+                                <span id="action-pinned-msgs-label" data-i18n="menu_pinned_msgs">Pesan tersemat</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-export-chat" role="menuitem">
+                                <i class="ph ph-download-simple"></i>
+                                <span data-i18n="menu_export_chat">Ekspor percakapan</span>
+                            </button>
+                            <div class="chat-dropdown-divider"></div>
+                            <button type="button" class="chat-dropdown-item" id="action-settings-chat" role="menuitem">
+                                <i class="ph ph-gear"></i>
+                                <span data-i18n="settings">Pengaturan</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-lang-toggle" role="menuitem">
+                                <i class="ph ph-translate"></i>
+                                <span data-i18n="menu_lang_switch">Ganti Bahasa (ID / EN)</span>
+                            </button>
+                            <button type="button" class="chat-dropdown-item" id="action-pipeline-chat" role="menuitem">
+                                <i class="ph ph-tree-structure"></i>
+                                <span data-i18n="pipeline_title">Alur eksekusi</span>
+                            </button>
+                            <div class="chat-dropdown-divider"></div>
+                            <button type="button" class="chat-dropdown-item item-danger" id="action-delete-chat" role="menuitem">
+                                <i class="ph ph-trash"></i>
+                                <span data-i18n="delete">Hapus</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Hidden alias elements for script.js compatibility -->
+                    <select id="session-select" class="hidden" title="Pilih percakapan"></select>
+                    <button id="delete-chat-btn" class="hidden" type="button"></button>
+                    <button id="reset-btn" class="hidden" type="button"></button>
+                    <button id="pinned-messages-btn" class="hidden" type="button"></button>
+                    <button id="lang-quick-btn" class="hidden" type="button"></button>
+                    <button id="new-chat-btn" class="hidden" type="button"></button>
+                    <button id="pipeline-btn" class="hidden" type="button"></button>
+                    <button id="settings-btn" class="hidden" type="button"></button>
+                    <span id="pinned-count-badge" class="hidden">0</span>
+                    <span id="nav-lang-code" class="hidden">ID</span>
+                    <span id="memory-count" class="hidden">0</span>
+                </div>
+            </header>
+
+            <!-- Laci Pesan Tersemat -->
+            <div id="pinned-drawer" class="pinned-drawer hidden">
+                <div class="pinned-drawer-head">
+                    <span><i class="ph-fill ph-push-pin"></i> <span data-i18n="pinned_messages_title">Pesan Tersemat di Sesi Ini</span></span>
+                    <button type="button" class="btn-icon" onclick="togglePinnedDrawer(false)" title="Tutup">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+                <div id="pinned-drawer-list" class="pinned-drawer-list"></div>
+            </div>
+
+            <main class="chat-viewport" id="chat-viewport">
+                <div id="chat-messages" class="messages-list" role="log" aria-live="polite" aria-label="Percakapan">
+                    <div class="message assistant">
+                        <div class="avatar shiro-avatar">S</div>
+                        <div class="bubble" data-i18n="welcome_greeting">Halo Kakak. Ada yang bisa Shiro bantu hari ini?</div>
+                    </div>
+
+                    <div id="typing-indicator" class="message assistant hidden">
+                        <div class="avatar shiro-avatar">S</div>
+                        <div class="bubble typing" aria-label="Shiro sedang memproses">
+                            <div class="typing-pill">
+                                <div class="typing-dots">
+                                    <span class="dot"></span>
+                                    <span class="dot"></span>
+                                    <span class="dot"></span>
+                                </div>
+                                <span class="typing-status-text" id="typing-status-text" data-i18n="status_thinking">Shiro sedang berpikir...</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <button type="button" id="scroll-bottom-btn" class="scroll-bottom-btn hidden" title="Gulir ke pesan terbaru" data-i18n-title="scroll_bottom_tooltip" aria-label="Gulir ke pesan terbaru">
+                <i class="ph ph-arrow-down"></i>
+                <span data-i18n="latest_messages">Pesan terbaru</span>
+            </button>
+
+            <footer class="input-section">
+                <div id="queued-messages-panel" class="queued-messages-panel hidden" aria-live="polite"></div>
+
+                <div id="document-preview-bar" class="image-preview-bar hidden">
+                    <div class="image-preview-card doc-preview-card">
+                        <div class="doc-icon-badge"><i class="ph ph-file-text"></i></div>
+                        <div class="image-preview-info">
+                            <span class="image-preview-title" id="doc-preview-name">dokumen.pdf</span>
+                            <span class="image-preview-sub" id="doc-preview-sub" data-i18n="doc_ready_sub">Siap dirangkum atau diperiksa</span>
+                        </div>
+                        <button type="button" id="remove-doc-btn" class="btn-remove-thumb" title="Hapus dokumen" data-i18n-title="remove_doc" aria-label="Hapus dokumen">
+                            <i class="ph ph-x"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="image-preview-bar" class="image-preview-bar hidden">
+                    <div class="image-preview-card">
+                        <img id="image-preview-thumb" src="" alt="Gambar terlampir">
+                        <div class="image-preview-info">
+                            <span class="image-preview-title" id="image-preview-name">gambar.jpg</span>
+                            <span class="image-preview-sub" data-i18n="img_ready_sub">Siap dianalisis</span>
+                        </div>
+                        <button type="button" id="remove-image-btn" class="btn-remove-thumb" title="Hapus gambar" data-i18n-title="remove_img" aria-label="Hapus gambar">
+                            <i class="ph ph-x"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="video-preview-bar" class="image-preview-bar multi-attach-strip hidden"></div>
+
+                <div class="input-card" id="composer-input-card">
+                    <textarea
+                        id="user-input"
+                        class="chat-input"
+                        placeholder="Tulis pesan, atau tarik &amp; lepas banyak file / gambar / video di sini..."
+                        data-i18n-placeholder="input_placeholder"
+                        aria-label="Pesan untuk Shiro"
+                        autocomplete="off"
+                        rows="1"
+                    ></textarea>
+                    <div class="composer-bar">
+                        <div class="media-input-buttons">
+                            <button id="upload-doc-btn" class="btn-media btn-media-labeled" title="Lampirkan banyak berkas sekaligus (kode, video, PDF, DOCX, ZIP, dll.)" data-i18n-title="attach_file_tooltip" aria-label="Lampirkan dokumen" type="button">
+                                <i class="ph ph-paperclip"></i>
+                                <span class="media-btn-label" data-i18n="files_btn">Berkas</span>
+                            </button>
+                            <input type="file" id="doc-file-input" multiple class="hidden">
+                            <button id="upload-image-btn" class="btn-media btn-media-labeled" title="Lampirkan banyak gambar sekaligus" data-i18n-title="attach_img_tooltip" aria-label="Lampirkan gambar" type="button">
+                                <i class="ph ph-image"></i>
+                                <span class="media-btn-label" data-i18n="images_btn">Gambar</span>
+                            </button>
+                            <button id="open-camera-btn" class="btn-media btn-media-labeled" title="Ambil foto dengan kamera" data-i18n-title="open_cam_tooltip" aria-label="Buka kamera" type="button">
+                                <i class="ph ph-camera"></i>
+                                <span class="media-btn-label" data-i18n="camera_btn">Kamera</span>
+                            </button>
+                            <input type="file" id="image-file-input" accept="image/*" multiple class="hidden">
+                        </div>
+                        <div class="input-actions">
+                            <div id="lyra-tier-picker" class="lyra-tier-picker hidden">
+                                <button
+                                    type="button"
+                                    id="lyra-tier-btn"
+                                    class="lyra-tier-btn"
+                                    aria-haspopup="listbox"
+                                    aria-expanded="false"
+                                    aria-label="Pilih mode kapasitas konteks ShiroHaru-Lyra"
+                                    title="Pilih mode kapasitas konteks"
+                                >
+                                    <span class="lyra-tier-label" id="lyra-tier-current-label">ShiroHaru-Lyra High</span>
+                                    <i class="ph ph-caret-up lyra-tier-caret" aria-hidden="true"></i>
+                                </button>
+                                <div id="lyra-tier-menu" class="lyra-tier-menu hidden" role="listbox" aria-label="Mode ShiroHaru-Lyra">
+                                    <button type="button" class="lyra-tier-option" data-tier="low" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Low</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option" data-tier="medium" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Medium</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option active" data-tier="high" role="option" aria-selected="true">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra High</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option" data-tier="extra_high" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Extra High</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                    <button type="button" class="lyra-tier-option" data-tier="ultra_high" role="option" aria-selected="false">
+                                        <span class="lyra-opt-label">ShiroHaru-Lyra Ultra High</span>
+                                        <i class="ph ph-check lyra-opt-check" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <button id="send-btn" class="btn-send" title="Kirim pesan (Enter)" data-i18n-title="send_msg_tooltip" aria-label="Kirim pesan" type="button">
+                                <i class="ph ph-arrow-up"></i>
+                            </button>
+                            <button id="stop-btn" class="btn-send btn-stop hidden" title="Hentikan respons" data-i18n-title="stop_resp_tooltip" aria-label="Hentikan respons" type="button">
+                                <i class="ph ph-stop"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div class="footer-meta">
+                    <div class="footer-status-wrap">
+                        <span class="footer-status-dot" aria-hidden="true"></span>
+                        <span id="status" role="status" data-i18n="status_ready">Siap</span>
+                    </div>
+                    <div class="footer-shortcuts" aria-hidden="true">
+                        <span><kbd class="kbd-inline">Enter</kbd> <span data-i18n="shortcut_send">kirim</span></span>
+                        <span><kbd class="kbd-inline">Shift + Enter</kbd> <span data-i18n="shortcut_newline">baris baru</span></span>
+                    </div>
+                </div>
+            </footer>
+
+            <!-- Files in chat Drawer Panel -->
+            <aside id="chat-files-drawer" class="chat-files-drawer hidden" aria-label="File dalam percakapan">
+                <div class="chat-files-header">
+                    <div class="chat-files-title">
+                        <i class="ph ph-folder-notch"></i>
+                        <span data-i18n="files_in_chat_title">Files in chat</span>
+                    </div>
+                    <div class="chat-files-header-actions">
+                        <button type="button" class="btn-icon" id="close-chat-files-btn" title="Tutup" aria-label="Tutup panel file" onclick="closeChatFilesDrawer()">
+                            <i class="ph ph-x"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="chat-files-body">
+                    <div id="chat-files-list" class="chat-files-list"></div>
+                    <div id="chat-files-empty" class="chat-files-empty hidden">
+                        <div class="empty-icon-wrap"><i class="ph ph-folder-dashed"></i></div>
+                        <span class="empty-title" data-i18n="no_files_title">Belum ada file di chat ini</span>
+                        <p class="empty-desc" data-i18n="no_files_desc">File atau gambar yang dikirimkan akan tersimpan dan dapat dilihat atau dilampirkan kembali di sini.</p>
+                        <button type="button" class="btn-secondary btn-sm" id="btn-drawer-upload-doc" onclick="triggerDocUploadFromDrawer()">
+                            <i class="ph ph-paperclip"></i> <span data-i18n="upload_new_file">Unggah Berkas</span>
+                        </button>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+    <!-- Kamera -->
+    <div id="camera-modal" class="modal-backdrop hidden">
+        <div class="modal-dialog camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
+            <div class="modal-header">
+                <div class="camera-header-title">
+                    <i class="ph ph-camera"></i>
+                    <h2 id="camera-title" data-i18n="camera_btn">Kamera</h2>
+                </div>
+                <button id="close-camera-modal" class="btn-icon" type="button" title="Tutup" aria-label="Tutup kamera">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="camera-body">
+                <div class="camera-viewfinder">
+                    <video id="camera-video" autoplay playsinline muted></video>
+                    <div id="camera-placeholder" class="camera-placeholder hidden">
+                        <i class="ph ph-video-camera-slash"></i>
+                        <p data-i18n="camera_inactive">Kamera tidak aktif</p>
+                    </div>
+                </div>
+                <canvas id="camera-canvas" class="hidden"></canvas>
+                <div class="camera-controls">
+                    <button type="button" id="switch-camera-btn" class="btn-secondary" title="Ganti kamera">
+                        <i class="ph ph-arrows-clockwise"></i> <span data-i18n="switch_camera">Ganti kamera</span>
+                    </button>
+                    <button type="button" id="capture-photo-btn" class="btn-primary btn-capture" title="Ambil foto">
+                        <i class="ph ph-camera"></i> <span data-i18n="capture_photo">Ambil foto</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Alur eksekusi -->
+    <div id="pipeline-modal" class="modal-backdrop hidden">
+        <div class="modal-dialog pipeline-dialog" role="dialog" aria-modal="true" aria-labelledby="pipeline-title">
+            <div class="modal-header">
+                <div class="pipeline-header-title">
+                    <h2 id="pipeline-title" data-i18n="pipeline_title">Alur eksekusi</h2>
+                    <span class="pipeline-modal-sub" data-i18n="pipeline_sub">Geser node untuk menata ulang. Hanya mengubah tampilan, eksekusi tetap sama.</span>
+                </div>
+                <div class="pipeline-modal-actions">
+                    <span id="pipeline-total-time" class="badge-time">0 ms</span>
+                    <a href="/pipeline" target="_blank" class="btn-secondary btn-sm" title="Buka di tab baru">
+                        <i class="ph ph-arrow-square-out"></i> <span data-i18n="fullscreen">Layar penuh</span>
+                    </a>
+                    <button id="close-pipeline-modal" class="btn-icon" type="button" title="Tutup" aria-label="Tutup">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+            </div>
+            <iframe id="pipeline-frame" class="pipeline-frame" title="Editor alur eksekusi"></iframe>
+        </div>
+    </div>
+
+    <!-- Pengaturan -->
+    <div id="settings-modal" class="modal-backdrop hidden">
+        <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <div class="settings-modal-top">
+                <div class="modal-header">
+                    <div class="modal-title-group">
+                        <h2 id="settings-title" data-i18n="settings">Pengaturan</h2>
+                        <span class="modal-subtitle" data-i18n="settings_subtitle">Konfigurasi profil, bahasa &amp; privasi, persona Shiro, model LLM, Agent PC, API, dan tema</span>
+                    </div>
+                    <button id="close-settings" class="btn-icon" type="button" title="Tutup (Esc)" aria-label="Tutup pengaturan">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+
+                <div class="modal-tabs" id="settings-modal-tabs" role="tablist" aria-label="Bagian pengaturan">
+                    <button class="tab-btn active" data-tab="user" type="button">
+                        <i class="ph ph-user"></i>
+                        <span data-i18n="tab_user">Anda</span>
+                    </button>
+                    <button class="tab-btn" data-tab="privacy" type="button">
+                        <i class="ph ph-shield-check"></i>
+                        <span data-i18n="tab_privacy">Privasi</span>
+                    </button>
+                    <button class="tab-btn" data-tab="ai" type="button">
+                        <i class="ph ph-robot"></i>
+                        <span>Shiro</span>
+                    </button>
+                    <button class="tab-btn" data-tab="model" type="button">
+                        <i class="ph ph-cpu"></i>
+                        <span data-i18n="tab_model">Model</span>
+                    </button>
+                    <button class="tab-btn" data-tab="agent" type="button">
+                        <i class="ph ph-terminal-window"></i>
+                        <span>Agent PC</span>
+                    </button>
+                    <button class="tab-btn" data-tab="api" type="button">
+                        <i class="ph ph-key"></i>
+                        <span>API</span>
+                    </button>
+                    <button class="tab-btn" data-tab="theme" type="button">
+                        <i class="ph ph-palette"></i>
+                        <span data-i18n="tab_theme">Tema</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="settings-modal-body">
+                <!-- Tab Anda (Profil Pengguna) -->
+                <div id="user-tab" class="tab-content active">
+                    <form id="user-form" enctype="multipart/form-data">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-user-circle"></i> <span data-i18n="tab_user">Profil Anda</span></span>
+                            </div>
+                            <div class="profile-identity-card">
+                                <div class="profile-preview-box">
+                                    <div id="user-preview" class="avatar-preview"><i class="ph ph-user"></i></div>
+                                </div>
+                                <div class="profile-upload-meta">
+                                    <label for="user-image" data-i18n="user_photo_label">Foto profil Anda</label>
+                                    <div class="custom-file-upload">
+                                        <label for="user-image" class="btn-file-select">
+                                            <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
+                                        </label>
+                                        <span class="file-chosen-text" id="user-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+                                    </div>
+                                    <input type="file" id="user-image" accept="image/*" class="hidden">
+                                    <span class="field-help" data-i18n="user_photo_help">Format gambar persegi (JPG, PNG, WEBP) disarankan.</span>
+                                </div>
+                            </div>
+                            <div class="form-field">
+                                <label for="user-name" data-i18n="user_name_label">Nama panggilan</label>
+                                <input type="text" id="user-name" placeholder="Nama Anda" data-i18n-placeholder="user_name_placeholder" value="Kakak">
+                                <span class="field-help" data-i18n="user_name_help">Digunakan Shiro saat menyapa Anda dalam percakapan.</span>
+                            </div>
+                            <div class="form-field">
+                                <label for="user-desc" data-i18n="user_desc_label">Catatan konteks tentang Anda</label>
+                                <textarea id="user-desc" placeholder="Misalnya bidang pekerjaan, bahasa pemrograman favorit, atau gaya penjelasan yang disukai" data-i18n-placeholder="user_desc_placeholder"></textarea>
+                            </div>
+                            <button type="button" onclick="saveProfile('user')" class="btn-primary">
+                                <i class="ph ph-floppy-disk"></i> <span data-i18n="save_user_profile">Simpan profil Anda</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Tab Privasi & Bahasa -->
+                <div id="privacy-tab" class="tab-content">
+                    <div class="model-card">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-translate"></i> <span data-i18n="ui_language_label">Bahasa Antarmuka (UI Language)</span></span>
+                            </div>
+                            <div class="form-field">
+                                <span class="field-help" data-i18n="ui_language_help">Pilih bahasa tampilan aplikasi Web UI. Perubahan diterapkan seketika tanpa memuat ulang halaman.</span>
+                                <div class="lang-selector-group">
+                                    <button type="button" class="lang-option-btn lang-btn-id active" onclick="setUILanguage('id')">
+                                        <i class="ph ph-globe"></i> <span>Bahasa Indonesia (ID)</span>
+                                    </button>
+                                    <button type="button" class="lang-option-btn lang-btn-en" onclick="setUILanguage('en')">
+                                        <i class="ph ph-translate"></i> <span>English (EN)</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-shield-check"></i> <span data-i18n="privacy_training_header">Privasi Memori &amp; Dataset Training</span></span>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-database"></i>
+                                        <span data-i18n="training_toggle_title">Simpan Data untuk Training Model</span>
+                                    </div>
+                                    <div class="settings-toggle-desc" data-i18n="training_toggle_desc">
+                                        Jika dinonaktifkan (OFF), ingatan hanya berlaku selama 1 sesi aktif dan tidak akan direkam ke dataset training model.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="On/Off Simpan Data Training">
+                                    <input type="checkbox" id="training-logging-toggle" checked onchange="toggleTrainingLogging(this.checked)">
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div id="training-mode-banner" class="training-mode-banner mode-on">
+                                <i id="training-mode-icon" class="ph ph-check-circle"></i>
+                                <span id="training-mode-status-text" data-i18n="training_status_on">Status: AKTIF — Percakapan direkam untuk meningkatkan kecerdasan model.</span>
+                            </div>
+                        </div>
+
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-bell"></i> <span data-i18n="notifications_panel_title">Notifikasi Sesi</span></span>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-bell-ringing"></i>
+                                        <span data-i18n="notifications_toggle_title">Aktifkan Notifikasi Selesai</span>
+                                    </div>
+                                    <div class="settings-toggle-desc" data-i18n="notifications_toggle_desc">
+                                        Jika dinonaktifkan (OFF), popup notifikasi pojok kanan bawah saat sesi selesai tidak akan muncul, namun indikator di sidebar tetap aktif.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="On/Off Notifikasi Sesi">
+                                    <input type="checkbox" id="notifications-enabled-toggle" checked onchange="toggleNotificationsEnabled(this.checked)">
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div id="notifications-mode-banner" class="training-mode-banner mode-on">
+                                <i id="notifications-mode-icon" class="ph ph-bell-ringing"></i>
+                                <span id="notifications-mode-status-text" data-i18n="notifications_status_on">Status: AKTIF — Notifikasi muncul saat sesi selesai diproses.</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab Shiro (Persona Asisten) -->
+                <div id="ai-tab" class="tab-content">
+                    <div class="settings-panel">
+                        <div class="settings-panel-head">
+                            <span class="settings-panel-title"><i class="ph ph-masks-theater"></i> <span data-i18n="roleplay_panel_title">Mode Roleplay Karakter</span></span>
+                        </div>
+                        <div class="privacy-toggle-row">
+                            <div class="privacy-info">
+                                <strong data-i18n="roleplay_toggle_title">Aktifkan Roleplay Bawaan (Shiro)</strong>
+                                <span class="field-help" data-i18n="roleplay_toggle_desc">Jika aktif, asisten menggunakan persona adik manja Shiro. Jika nonaktif, asisten bekerja penuh sebagai AI Agent profesional ShiroHaru-Lyra tanpa roleplay atau panggilan Kakak.</span>
+                            </div>
+                            <label class="shiro-switch" title="On/Off Mode Roleplay">
+                                <input type="checkbox" id="roleplay-enabled-toggle" onchange="toggleRoleplayMode(this.checked)">
+                                <span class="shiro-slider"></span>
+                            </label>
+                        </div>
+                        <div id="roleplay-mode-banner" class="training-mode-banner mode-off roleplay-mode-banner">
+                            <i id="roleplay-mode-icon" class="ph ph-terminal-window"></i>
+                            <span id="roleplay-mode-status-text" data-i18n="roleplay_status_off">Mode Roleplay NONAKTIF — Asisten bekerja sebagai AI Agent penuh ShiroHaru-Lyra (tanpa roleplay/panggilan Kakak).</span>
+                        </div>
+                    </div>
+                    <form id="ai-form" enctype="multipart/form-data">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-robot"></i> <span>Identitas &amp; Persona Asisten</span></span>
+                            </div>
+                            <div class="profile-identity-card">
+                                <div class="profile-preview-box">
+                                    <div id="ai-preview" class="avatar-preview ai"><i class="ph ph-robot"></i></div>
+                                </div>
+                                <div class="profile-upload-meta">
+                                    <label for="ai-image" data-i18n="ai_photo_label">Foto avatar asisten</label>
+                                    <div class="custom-file-upload">
+                                        <label for="ai-image" class="btn-file-select">
+                                            <i class="ph ph-upload-simple"></i> <span data-i18n="choose_file">Pilih Berkas</span>
+                                        </label>
+                                        <span class="file-chosen-text" id="ai-image-filename" data-i18n="no_file_chosen">Belum ada berkas dipilih</span>
+                                    </div>
+                                    <input type="file" id="ai-image" accept="image/*" class="hidden">
+                                    <span class="field-help" data-i18n="ai_photo_help">Ditampilkan pada setiap pesan balasan asisten.</span>
+                                </div>
+                            </div>
+                            <div class="form-field">
+                                <label for="ai-name" data-i18n="ai_name_label">Nama asisten</label>
+                                <input type="text" id="ai-name" placeholder="Nama AI" value="Shiro">
+                            </div>
+                            <div class="form-field">
+                                <label for="ai-desc" data-i18n="ai_desc_label">Karakter dan instruksi gaya bicara</label>
+                                <textarea id="ai-desc" placeholder="Tentukan karakter, nada bicara, dan batasan perilaku asisten" data-i18n-placeholder="ai_desc_placeholder"></textarea>
+                                <span class="field-help" data-i18n="ai_desc_help">Kosongkan untuk kembali ke karakter bawaan Shiro. Jika diisi, peran bawaan digantikan sesuai karakter yang Anda tentukan secara dinamis.</span>
+                            </div>
+                            <button type="button" onclick="saveProfile('ai')" class="btn-primary">
+                                <i class="ph ph-floppy-disk"></i> <span data-i18n="save_ai_profile">Simpan profil asisten</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Tab Model -->
+                <div id="model-tab" class="tab-content">
+                    <div class="model-card">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-cpu"></i> <span data-i18n="main_llm_title">Model bahasa utama</span></span>
+                                <span id="current-model-badge" class="badge-active">Memuat...</span>
+                            </div>
+                            <div class="form-field">
+                                <label for="model-select" data-i18n="select_gguf_label">Pilih berkas model (.gguf)</label>
+                                <select id="model-select" class="form-select">
+                                    <option disabled selected>Memuat daftar model...</option>
+                                </select>
+                                <span class="field-help" data-i18n="select_gguf_help">Berkas <code>.gguf</code> di dalam direktori <code>model/</code> dipindai secara otomatis.</span>
+                            </div>
+                            <div id="model-info" class="info-box">
+                                <p id="model-desc-text">Memuat detail model...</p>
+                            </div>
+                            <div class="model-hint-box">
+                                <span class="model-hint-text"><i class="ph ph-info"></i> <span data-i18n="model_folder_hint">Salin berkas .gguf baru ke folder model/ lalu buka kembali jendela ini untuk memuatnya.</span></span>
+                            </div>
+                            <button type="button" onclick="switchModel()" class="btn-primary">
+                                <i class="ph ph-check"></i> <span data-i18n="apply_model_btn">Terapkan model</span>
+                            </button>
+                        </div>
+
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-eye"></i> <span data-i18n="vision_moe_title">Orkestrasi visi (MoE)</span></span>
+                            </div>
+                            <div class="form-field">
+                                <label for="moe-mode-select" data-i18n="vision_strategy_label">Strategi pemrosesan gambar</label>
+                                <select id="moe-mode-select" class="form-select">
+                                    <option value="auto" data-i18n="moe_opt_auto">Otomatis: gunakan model visi jika model utama berbasis teks</option>
+                                    <option value="concurrent" data-i18n="moe_opt_concurrent">Berdampingan: model visi tetap di VRAM (GPU kapasitas besar)</option>
+                                    <option value="swap" data-i18n="moe_opt_swap">Bergantian: muat model secara bergilir (hemat VRAM)</option>
+                                    <option value="off" data-i18n="moe_opt_off">Nonaktif: hanya ekstraksi OCR lokal</option>
+                                </select>
+                                <span class="field-help" id="moe-status-help" data-i18n="vision_moe_help">Memasangkan model visi Qwen2.5-VL dengan model percakapan untuk membaca lampiran visual.</span>
+                            </div>
+                            <div id="moe-info-box" class="info-box">
+                                <p id="moe-desc-text">Status MoE: memuat...</p>
+                            </div>
+                            <button type="button" onclick="saveMoeSettings()" class="btn-secondary btn-block">
+                                <i class="ph ph-sliders-horizontal"></i> <span data-i18n="save_vision_mode">Simpan mode visi</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab Agent PC Lokal -->
+                <div id="agent-tab" class="tab-content">
+                    <div class="model-card">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-terminal-window"></i> <span>AI Agent Otonom PC Lokal</span></span>
+                            </div>
+                            <div id="agent-env-banner" class="agent-env-banner">
+                                <i class="ph ph-desktop"></i>
+                                <span id="agent-env-status-text">Memeriksa lingkungan server (PC Lokal vs Colab)...</span>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-robot"></i>
+                                        <span>Aktifkan Mode Agent PC Lokal</span>
+                                    </div>
+                                    <div class="settings-toggle-desc">
+                                        Otomatis aktif hanya di PC lokal (nonaktif di Google Colab). Shiro menyusun planning terstruktur, mengedit file workspace, dan menjalankan perintah shell/admin.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="Aktifkan/Nonaktifkan Agent PC">
+                                    <input type="checkbox" id="agent-enabled-toggle" checked>
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div class="form-field">
+                                <label for="agent-approval-mode">Kebijakan Persetujuan</label>
+                                <select id="agent-approval-mode" class="form-select">
+                                    <option value="ask">Minta Persetujuan (Konfirmasi sebelum ubah file / jalankan perintah)</option>
+                                    <option value="auto_safe">Otomatis File &amp; Perintah Aman (Tetap konfirmasi Hapus &amp; Admin UAC)</option>
+                                    <option value="auto_all">Otonom Penuh (Jalankan seluruh rencana otomatis tanpa jeda)</option>
+                                </select>
+                            </div>
+                            <div class="settings-toggle-card">
+                                <div class="settings-toggle-info">
+                                    <div class="settings-toggle-title">
+                                        <i class="ph ph-shield-warning"></i>
+                                        <span>Pre-Otorisasi Administrator (Windows UAC / RunAs)</span>
+                                    </div>
+                                    <div class="settings-toggle-desc">
+                                        Jika digabung dengan mode <strong>Otonom Penuh</strong>, perintah Administrator dieksekusi tanpa konfirmasi per langkah. Perintah destruktif katastropik tetap diblokir.
+                                    </div>
+                                </div>
+                                <label class="shiro-switch" title="Pre-Otorisasi Akses Administrator">
+                                    <input type="checkbox" id="agent-allow-admin-toggle">
+                                    <span class="shiro-slider"></span>
+                                </label>
+                            </div>
+                            <div class="form-field">
+                                <label for="agent-workspace-input">Folder Workspace Utama</label>
+                                <input type="text" id="agent-workspace-input" placeholder="Kosongkan untuk folder kerja server saat ini">
+                                <span class="field-help">Membatasi akses baca/tulis berkas di dalam direktori workspace ini.</span>
+                            </div>
+                            <div class="form-field">
+                                <label for="agent-max-steps-input">Maksimal Langkah per Tugas (1 - 25)</label>
+                                <input type="number" id="agent-max-steps-input" min="1" max="25" value="12">
+                            </div>
+                            <button type="button" onclick="saveAgentSettings()" class="btn-primary">
+                                <i class="ph ph-floppy-disk"></i> <span>Simpan Pengaturan Agent</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab API -->
+                <div id="api-tab" class="tab-content">
+                    <div class="model-card">
+                        <div class="settings-panel">
+                            <div class="settings-panel-head">
+                                <span class="settings-panel-title"><i class="ph ph-key"></i> <span data-i18n="api_key_title">Kunci autentikasi (API Key)</span></span>
+                            </div>
+                            <div class="form-field">
+                                <label for="active-api-key-input" data-i18n="active_key_label">Kunci aktif</label>
+                                <div class="key-row">
+                                    <input type="text" id="active-api-key-input" readonly value="Memuat key...">
+                                    <button type="button" class="btn-secondary" onclick="copyApiKey()" title="Salin API key" aria-label="Salin API key">
+                                        <i class="ph ph-copy"></i> <span data-i18n="copy_btn">Salin</span>
+                                    </button>
+                                </div>
+                                <span class="field-help" data-i18n="api_key_help">Sertakan pada header <code>Authorization: Bearer &lt;KEY&gt;</code> atau <code>X-API-Key: &lt;KEY&gt;</code> untuk seluruh endpoint di bawah.</span>
+                            </div>
+
+                            <button type="button" onclick="regenerateApiKey()" class="btn-secondary btn-block" id="btn-regen-key">
+                                <i class="ph ph-arrows-clockwise"></i> <span data-i18n="regen_api_key">Buat ulang API key</span>
+                            </button>
+                        </div>
+
+                        <div class="endpoint-list">
+                            <div class="endpoint-item">
+                                <div class="endpoint-head">
+                                    <div class="endpoint-route-group">
+                                        <span class="endpoint-method-badge">V1</span>
+                                        <span class="endpoint-name" data-i18n="ep_v1_name">Persona Bahasa Indonesia</span>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="copyEndpointUrl('/v1')">
+                                        <i class="ph ph-copy"></i> <span data-i18n="copy_url_btn">Salin URL</span>
+                                    </button>
+                                </div>
+                                <div class="endpoint-url" id="endpoint-v1-url">/v1</div>
+                                <div class="endpoint-desc" data-i18n="ep_v1_desc">Persona Shiro berbahasa Indonesia penuh. Siap dihubungkan ke integrasi WhatsApp, Telegram, atau klien eksternal.</div>
+                            </div>
+                            <div class="endpoint-item">
+                                <div class="endpoint-head">
+                                    <div class="endpoint-route-group">
+                                        <span class="endpoint-method-badge">V2</span>
+                                        <span class="endpoint-name" data-i18n="ep_v2_name">VTuber &amp; VoiceVox</span>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="copyEndpointUrl('/v2')">
+                                        <i class="ph ph-copy"></i> <span data-i18n="copy_url_btn">Salin URL</span>
+                                    </button>
+                                </div>
+                                <div class="endpoint-url" id="endpoint-v2-url">/v2</div>
+                                <div class="endpoint-desc" data-i18n="ep_v2_desc">Keluaran bahasa Jepang terformat [Tag] "..." khusus sintesis suara VoiceVox dan pipeline VTuber.</div>
+                            </div>
+                            <div class="endpoint-item">
+                                <div class="endpoint-head">
+                                    <div class="endpoint-route-group">
+                                        <span class="endpoint-method-badge">V3</span>
+                                        <span class="endpoint-name" data-i18n="ep_v3_name">System Prompt Kustom</span>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-sm" onclick="copyEndpointUrl('/v3')">
+                                        <i class="ph ph-copy"></i> <span data-i18n="copy_url_btn">Salin URL</span>
+                                    </button>
+                                </div>
+                                <div class="endpoint-url" id="endpoint-v3-url">/v3</div>
+                                <div class="endpoint-desc" data-i18n="ep_v3_desc">Mengikuti instruksi sistem dari klien sepenuhnya tanpa batasan persona bawaan. Cocok untuk otomasi kode dan riset.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab Tema -->
+                <div id="theme-tab" class="tab-content">
+                    <div class="theme-section-label" data-i18n="theme_presets_label">Preset skema warna</div>
+                    <div class="theme-grid" id="theme-grid"></div>
+
+                    <div class="theme-custom">
+                        <div class="theme-custom-title" data-i18n="theme_custom_title">Penyesuaian warna kustom</div>
+                        <div class="color-row">
+                            <label for="theme-bg" data-i18n="theme_bg_label">Permukaan latar</label>
+                            <span class="color-hex" id="theme-bg-hex"></span>
+                            <input type="color" id="theme-bg">
+                        </div>
+                        <div class="color-row">
+                            <label for="theme-fg" data-i18n="theme_fg_label">Teks utama</label>
+                            <span class="color-hex" id="theme-fg-hex"></span>
+                            <input type="color" id="theme-fg">
+                        </div>
+                        <div class="color-row">
+                            <label for="theme-accent" data-i18n="theme_accent_label">Aksen fokus &amp; tautan</label>
+                            <span class="color-hex" id="theme-accent-hex"></span>
+                            <input type="color" id="theme-accent">
+                        </div>
+                        <div class="theme-contrast" id="theme-contrast"></div>
+                    </div>
+
+                    <button type="button" id="theme-reset" class="btn-secondary btn-block">
+                        <i class="ph ph-arrow-counter-clockwise"></i> <span data-i18n="theme_reset_btn">Kembalikan ke tema bawaan</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Ganti Nama Percakapan -->
+    <div id="rename-modal" class="modal-backdrop hidden" onclick="handleRenameBackdropClick(event)">
+        <div class="modal-dialog rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-title" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h3 id="rename-title" data-i18n="rename_chat_title">Ganti nama percakapan</h3>
+                    <span class="modal-subtitle" data-i18n="rename_chat_sub">Beri nama yang mudah diingat untuk sesi obrolan ini</span>
+                </div>
+                <button id="close-rename-modal" class="btn-icon" type="button" title="Tutup (Esc)">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="modal-body rename-body">
+                <div class="form-field">
+                    <label for="rename-input" data-i18n="rename_input_label">Judul percakapan baru</label>
+                    <input type="text" id="rename-input" class="form-input" placeholder="Misal: Diskusi Proyek Web, Cerita Shiro..." maxlength="80">
+                </div>
+            </div>
+            <div class="modal-footer rename-footer">
+                <button type="button" id="btn-cancel-rename" class="btn-secondary" data-i18n="cancel">Batal</button>
+                <button type="button" id="btn-save-rename" class="btn-primary">
+                    <i class="ph ph-check"></i> <span data-i18n="save">Simpan</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Bagikan Percakapan -->
+    <div id="share-modal" class="modal-backdrop hidden" onclick="handleShareBackdropClick(event)">
+        <div class="modal-dialog share-dialog" role="dialog" aria-modal="true" aria-labelledby="share-title" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h3 id="share-title" data-i18n="share_modal_title">Bagikan percakapan</h3>
+                    <span class="modal-subtitle" data-i18n="share_modal_sub">Tautan unik untuk mengakses percakapan ini secara langsung</span>
+                </div>
+                <button id="close-share-modal" class="btn-icon" type="button" title="Tutup (Esc)" onclick="closeShareModal()">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="modal-body share-body">
+                <div class="share-info-card">
+                    <div class="share-info-left">
+                        <i class="ph ph-chat-circle-text"></i>
+                        <div class="share-info-meta">
+                            <span id="share-session-title" class="share-meta-title">Obrolan Utama</span>
+                            <span id="share-session-meta" class="share-meta-sub">ID: session-xxx</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-field share-field-wrap">
+                    <label data-i18n="share_link_label">Tautan Sesi Percakapan</label>
+                    <div class="share-box-container">
+                        <div class="share-input-wrapper">
+                            <i class="ph ph-link share-link-icon"></i>
+                            <input type="text" id="share-link-input" class="share-url-input" readonly spellcheck="false" autocomplete="off">
+                        </div>
+                        <button type="button" id="btn-copy-share-link" class="btn-copy-share" onclick="copyShareLink()">
+                            <i class="ph ph-copy" id="share-copy-icon"></i>
+                            <span id="share-copy-text" data-i18n="copy_link_btn">Salin</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Konfirmasi -->
+    <div id="confirm-modal" class="modal-backdrop hidden" onclick="handleConfirmBackdropClick(event)">
+        <div class="modal-dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" onclick="event.stopPropagation()">
+            <div class="confirm-header">
+                <div class="confirm-icon-badge is-danger" id="confirm-modal-badge">
+                    <i id="confirm-modal-icon" class="ph ph-warning"></i>
+                </div>
+                <div class="confirm-header-text">
+                    <h3 id="confirm-modal-title">Konfirmasi Tindakan</h3>
+                    <p id="confirm-modal-subtitle" class="confirm-subtitle">Tindakan ini tidak dapat dibatalkan</p>
+                </div>
+            </div>
+            <div class="confirm-body">
+                <p id="confirm-modal-msg" class="confirm-message">Apakah Anda yakin ingin melanjutkan tindakan ini?</p>
+                <div id="confirm-modal-notes" class="confirm-notes hidden"></div>
+            </div>
+            <div class="confirm-footer">
+                <button type="button" class="btn-secondary" id="confirm-modal-cancel-btn" onclick="resolveConfirmDialog(false)">Batal</button>
+                <button type="button" class="btn-danger-confirm" id="confirm-modal-ok-btn" onclick="resolveConfirmDialog(true)">Lanjutkan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Lightbox gambar -->
+    <div id="image-lightbox-modal" class="image-lightbox-backdrop hidden" onclick="handleLightboxBackdropClick(event)">
+        <div class="lightbox-container" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" onclick="event.stopPropagation()">
+            <div class="lightbox-toolbar">
+                <div class="lightbox-title-wrap">
+                    <i class="ph ph-image"></i>
+                    <span id="lightbox-title" data-i18n="image_preview">Pratinjau gambar</span>
+                </div>
+                <div class="lightbox-actions">
+                    <a id="lightbox-open-newtab" href="#" target="_blank" class="btn-icon" title="Buka di tab baru" aria-label="Buka di tab baru">
+                        <i class="ph ph-arrow-square-out"></i>
+                    </a>
+                    <a id="lightbox-download-btn" href="#" download class="btn-icon" title="Unduh" aria-label="Unduh gambar">
+                        <i class="ph ph-download-simple"></i>
+                    </a>
+                    <button id="close-lightbox-btn" class="btn-icon" type="button" onclick="closeImageLightbox()" title="Tutup (Esc)" aria-label="Tutup">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="lightbox-content-box">
+                <img id="lightbox-img" src="" alt="Pratinjau gambar">
+                <video id="lightbox-video" class="lightbox-video hidden" controls playsinline></video>
+            </div>
+        </div>
+    </div>
+
+    <!-- Viewer dokumen -->
+    <div id="doc-viewer-modal" class="modal-backdrop hidden" onclick="handleDocModalBackdropClick(event)">
+        <div class="modal-dialog doc-dialog" role="dialog" aria-modal="true" aria-labelledby="doc-modal-filename" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <div class="doc-modal-title">
+                    <div class="doc-icon-badge" id="doc-modal-icon-badge">
+                        <i id="doc-modal-icon" class="ph ph-file-text"></i>
+                    </div>
+                    <div class="doc-modal-header-meta">
+                        <h2 id="doc-modal-filename">dokumen.pdf</h2>
+                        <span id="doc-modal-sub" class="pipeline-modal-sub" data-i18n="doc_preview">Pratinjau dokumen</span>
+                    </div>
+                </div>
+                <div class="pipeline-modal-actions">
+                    <button type="button" class="btn-secondary btn-sm" id="doc-modal-copy-btn" onclick="copyDocModalContent()" title="Salin teks dokumen">
+                        <i class="ph ph-copy"></i> <span data-i18n="copy_text_btn">Salin teks</span>
+                    </button>
+                    <a id="doc-modal-download-link" href="#" target="_blank" class="btn-secondary btn-sm" title="Buka berkas asli di tab baru">
+                        <i class="ph ph-arrow-square-out"></i> <span data-i18n="open_original_btn">Buka asli</span>
+                    </a>
+                    <button id="close-doc-modal" class="btn-icon" type="button" onclick="closeDocModal()" title="Tutup (Esc)" aria-label="Tutup">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-tabs" id="doc-modal-tabs">
+                <button class="tab-btn active" id="tab-btn-doc-frame" type="button" onclick="switchDocViewMode('frame')">
+                    <i class="ph ph-file"></i>
+                    <span data-i18n="document_tab">Dokumen</span>
+                </button>
+                <button class="tab-btn" id="tab-btn-doc-text" type="button" onclick="switchDocViewMode('text')">
+                    <i class="ph ph-text-align-left"></i>
+                    <span data-i18n="extracted_text_tab">Teks hasil ekstraksi</span>
+                </button>
+            </div>
+
+            <div class="doc-modal-body">
+                <iframe id="doc-modal-iframe" class="doc-iframe" src="" title="Pratinjau dokumen"></iframe>
+                <div id="doc-modal-text-wrapper" class="doc-text-wrapper hidden">
+                    <pre><code id="doc-modal-text-display">Memuat isi teks dokumen...</code></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Selamat Datang & Informasi Preview ShiroHaru-Lyra (Matte Precision, Zero Glow) -->
+    <div id="preview-welcome-modal" class="preview-welcome-overlay">
+        <div class="preview-welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-modal-title">
+            <div class="preview-welcome-header">
+                <div class="preview-welcome-badge">
+                    <i class="ph ph-info"></i>
+                    <span>Preview Information</span>
+                </div>
+                <div class="preview-welcome-actions-top">
+                    <div class="preview-welcome-lang-toggle">
+                        <button type="button" class="lang-toggle-btn active" id="btn-welcome-en" onclick="setWelcomeModalLanguage('en')">EN</button>
+                        <span class="lang-sep">|</span>
+                        <button type="button" class="lang-toggle-btn" id="btn-welcome-id" onclick="setWelcomeModalLanguage('id')">ID</button>
+                    </div>
+                    <button type="button" class="preview-modal-close-btn" onclick="dismissWelcomeModal()" title="Close / Tutup" aria-label="Tutup">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+            </div>
+            
+            <div class="preview-welcome-content">
+                <h2 id="welcome-modal-title" class="preview-welcome-title">ShiroHaru-Lyra Preview</h2>
+                <div class="preview-welcome-body">
+                    <p id="welcome-text-en" class="welcome-text">
+                        This website is a static preview of <strong>ShiroHaru-Lyra</strong>. You can chat freely, but you cannot upload or download files because the serverless hosting does not support file storage.
+                    </p>
+                    <p id="welcome-text-id" class="welcome-text hidden">
+                        WEB ini adalah preview dari <strong>ShiroHaru-Lyra</strong>, sifat nya statis anda bisa melakukan chat tapi anda tidak bisa mengunduh file/up file karena Hosting tidak support menerima file.
+                    </p>
+                </div>
+            </div>
+
+            <div class="preview-welcome-actions">
+                <button type="button" id="welcome-confirm-btn" class="btn-welcome-confirm" onclick="dismissWelcomeModal()">
+                    <span id="welcome-confirm-label">Understand &amp; Continue</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notifikasi Peringatan di Pojok Kanan Bawah (Matte Precision, Zero Glow, Closable) -->
+    <div id="preview-disclaimer-toast" class="preview-disclaimer-toast" role="alert">
+        <div class="disclaimer-header">
+            <div class="disclaimer-badge">
+                <i class="ph ph-warning"></i>
+                <span class="disclaimer-title-text" id="disclaimer-title">Peringatan / Notice</span>
+            </div>
+            <div class="disclaimer-actions">
+                <button type="button" class="disclaimer-lang-btn active" id="disclaimer-lang-all" onclick="setDisclaimerLanguage('all')" title="Tampilkan Semua / Show All">ALL</button>
+                <button type="button" class="disclaimer-lang-btn" id="disclaimer-lang-en" onclick="setDisclaimerLanguage('en')">EN</button>
+                <button type="button" class="disclaimer-lang-btn" id="disclaimer-lang-id" onclick="setDisclaimerLanguage('id')">ID</button>
+                <button type="button" class="disclaimer-collapse-btn" onclick="toggleDisclaimerToast()" title="Minimize / Perkecil" aria-label="Minimize notification">
+                    <i class="ph ph-caret-down" id="disclaimer-collapse-icon"></i>
+                </button>
+                <button type="button" class="disclaimer-close-btn" onclick="closeDisclaimerToast()" title="Tutup Peringatan (Close)" aria-label="Tutup peringatan">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+        </div>
+        <div class="disclaimer-content" id="disclaimer-content-body">
+            <div class="disclaimer-text-row" id="disclaimer-text-en">
+                <span class="disclaimer-lang-tag">EN</span>
+                <p>Chat cannot be used as training datasets. This is a standard AI chat preview, not the autonomous AI Agent, though the basic API server originates from the AI agent.</p>
+            </div>
+            <div class="disclaimer-text-row" id="disclaimer-text-id">
+                <span class="disclaimer-lang-tag">ID</span>
+                <p>Chat tidak bisa digunakan sebagai data set training, ini AI chat bot biasa bukan AI Agent tapi basic API server merupakan dari AI Agent.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Modal Sambutan & Informasi Preview ShiroHaru-Lyra
+        window.dismissWelcomeModal = function() {
+            var modal = document.getElementById('preview-welcome-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                try { sessionStorage.setItem('shiro_welcome_dismissed', 'true'); } catch (_) {}
+            }
+        };
+
+        window.setWelcomeModalLanguage = function(lang) {
+            var textEn = document.getElementById('welcome-text-en');
+            var textId = document.getElementById('welcome-text-id');
+            var btnEn = document.getElementById('btn-welcome-en');
+            var btnId = document.getElementById('btn-welcome-id');
+            var confirmLabel = document.getElementById('welcome-confirm-label');
+            var title = document.getElementById('welcome-modal-title');
+
+            if (lang === 'id') {
+                if (textEn) textEn.classList.add('hidden');
+                if (textId) textId.classList.remove('hidden');
+                if (btnEn) btnEn.classList.remove('active');
+                if (btnId) btnId.classList.add('active');
+                if (confirmLabel) confirmLabel.textContent = 'Mengerti & Lanjutkan';
+                if (title) title.textContent = 'Informasi Preview ShiroHaru-Lyra';
+            } else {
+                if (textEn) textEn.classList.remove('hidden');
+                if (textId) textId.classList.add('hidden');
+                if (btnEn) btnEn.classList.add('active');
+                if (btnId) btnId.classList.remove('active');
+                if (confirmLabel) confirmLabel.textContent = 'Understand & Continue';
+                if (title) title.textContent = 'ShiroHaru-Lyra Preview';
+            }
+        };
+
+        // Persistent Disclaimer Toast (Pojok Kanan Bawah) - Closable & Minimizable
+        window.toggleDisclaimerToast = function() {
+            var toast = document.getElementById('preview-disclaimer-toast');
+            var icon = document.getElementById('disclaimer-collapse-icon');
+            if (!toast) return;
+            toast.classList.toggle('minimized');
+            if (icon) {
+                icon.className = toast.classList.contains('minimized') ? 'ph ph-caret-up' : 'ph ph-caret-down';
+            }
+        };
+
+        window.closeDisclaimerToast = function() {
+            var toast = document.getElementById('preview-disclaimer-toast');
+            if (toast) {
+                toast.style.display = 'none';
+                try { sessionStorage.setItem('shiro_disclaimer_closed', 'true'); } catch (_) {}
+            }
+        };
+
+        window.setDisclaimerLanguage = function(lang) {
+            var btnAll = document.getElementById('disclaimer-lang-all');
+            var btnEn = document.getElementById('disclaimer-lang-en');
+            var btnId = document.getElementById('disclaimer-lang-id');
+            var rowEn = document.getElementById('disclaimer-text-en');
+            var rowId = document.getElementById('disclaimer-text-id');
+
+            if (btnAll) btnAll.classList.toggle('active', lang === 'all');
+            if (btnEn) btnEn.classList.toggle('active', lang === 'en');
+            if (btnId) btnId.classList.toggle('active', lang === 'id');
+
+            if (rowEn && rowId) {
+                if (lang === 'en') {
+                    rowEn.classList.remove('hidden');
+                    rowId.classList.add('hidden');
+                } else if (lang === 'id') {
+                    rowEn.classList.add('hidden');
+                    rowId.classList.remove('hidden');
+                } else {
+                    rowEn.classList.remove('hidden');
+                    rowId.classList.remove('hidden');
+                }
+            }
+        };
+
+        // Inisialisasi awal saat halaman dibuka
+        (function() {
+            try {
+                if (sessionStorage.getItem('shiro_welcome_dismissed') === 'true') {
+                    var m = document.getElementById('preview-welcome-modal');
+                    if (m) m.classList.add('hidden');
+                }
+                if (sessionStorage.getItem('shiro_disclaimer_closed') === 'true') {
+                    var d = document.getElementById('preview-disclaimer-toast');
+                    if (d) d.style.display = 'none';
+                }
+            } catch (_) {}
+        })();
+    </script>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
+    <script src="/static/script.js?v=3.16.0"></script>
+</body>
+</html>

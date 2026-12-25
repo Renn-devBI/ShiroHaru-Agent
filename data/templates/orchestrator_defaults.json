@@ -1,0 +1,21 @@
+{
+  "enabled": true,
+  "min_ctx": 4096,
+  "default_max_ctx_cap": 262144,
+  "hard_max_ctx": 1000000,
+  "fast_gate_bypass_score": 2,
+  "planner_timeout_ms": 2500,
+  "planner_max_tokens": 180,
+  "max_escalations": 2,
+  "async_summary_threshold_turns": 16,
+  "default_memory_top_k": 5,
+  "allowed_caps": [
+    {"id": "64k", "label": "64K", "tokens": 65536},
+    {"id": "128k", "label": "128K", "tokens": 131072},
+    {"id": "256k", "label": "256K", "tokens": 262144},
+    {"id": "500k", "label": "500K", "tokens": 500000},
+    {"id": "unlimited", "label": "Unlimited", "tokens": 1000000}
+  ],
+  "trace_log_path": "logs/orchestrator_trace.jsonl",
+  "trace_max_memory_items": 100
+}
