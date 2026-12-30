@@ -130,54 +130,36 @@ def configure_adaptive_context(
     vram_gb: Optional[float] = None,
 ) -> dict:
     """
-    Menyesuaikan ukuran context secara otomatis berdasarkan ukuran RAM & VRAM:
-    - RAM & VRAM besar (A100 40GB/80GB, G4, H100 High-RAM): gunakan context bawaan penuh (1.0x).
-    - RAM atau VRAM terbatas (L4 24GB, T4 15GB, RAM < 48GB, atau CPU): gunakan setengah (0.5x)
-      disertai cap aman agar respons AI tetap cepat dan tidak OOM.
+    Menyesuaikan SHIRO_CONTEXT_SIZE di Colab mengikuti ukuran RAM/VRAM:
+    - RAM/VRAM besar (RAM >= 48GB atau VRAM >= 38GB): pakai context bawaan penuh (1.0x).
+    - RAM terbatas (RAM < 48GB dan VRAM < 38GB): pakai setengah (0.5x) agar respons Colab tidak lama.
+    Tidak menyentuh atau memotong extended context 1M pada program utama (shiro/models.py).
     """
     ram = float(ram_gb) if ram_gb is not None else detect_system_ram_gb()
     vram = float(vram_gb) if vram_gb is not None else (detect_gpu_vram_gb() if has_gpu else 0.0)
     base_ctx = max(4096, int(default_ctx))
 
-    is_large_memory = bool(has_gpu and vram >= 38.0 and ram >= 48.0)
+    is_large_ram = bool(ram >= 48.0 or (has_gpu and vram >= 38.0))
 
-    if is_large_memory:
+    if is_large_ram:
         mode = "full"
         scale = 1.0
         context_size = base_ctx
-        context_cap: Optional[int] = None
-        label = f"Penuh / Bawaan ({context_size:,} default, flagship penuh)"
-        os.environ["SHIRO_CONTEXT_SCALE"] = "1.0"
-        os.environ["SHIRO_CONTEXT_SIZE"] = str(context_size)
-        os.environ.pop("SHIRO_CONTEXT_CAP", None)
+        label = f"Bawaan Penuh ({context_size:,} · Flagship Qwen4 35B 1M aktif)"
     else:
         mode = "half"
         scale = 0.5
         context_size = max(4096, base_ctx // 2)
-        if not has_gpu or ram < 24.0:
-            context_cap = 16384
-        elif vram < 20.0:
-            context_cap = 32768
-        elif vram < 38.0:
-            context_cap = 65536
-        else:
-            context_cap = None
+        label = f"Setengah / Hemat RAM ({context_size:,}, 0.5x)"
 
-        if context_cap is not None:
-            label = f"Setengah / Hemat RAM (0.5x, maks {context_cap:,})"
-            os.environ["SHIRO_CONTEXT_CAP"] = str(context_cap)
-        else:
-            label = "Setengah / Hemat RAM (0.5x)"
-            os.environ.pop("SHIRO_CONTEXT_CAP", None)
-
-        os.environ["SHIRO_CONTEXT_SCALE"] = "0.5"
-        os.environ["SHIRO_CONTEXT_SIZE"] = str(context_size)
+    os.environ["SHIRO_CONTEXT_SIZE"] = str(context_size)
+    os.environ.pop("SHIRO_CONTEXT_SCALE", None)
+    os.environ.pop("SHIRO_CONTEXT_CAP", None)
 
     return {
         "mode": mode,
         "scale": scale,
         "context_size": context_size,
-        "context_cap": context_cap,
         "ram_gb": ram,
         "vram_gb": vram,
         "label": label,
