@@ -50,6 +50,40 @@ class TestAdaptiveContext(unittest.TestCase):
         self.assertEqual(info_cpu["mode"], "half")
         self.assertEqual(info_cpu["context_size"], 16384)
 
+    def test_l4_hybrid_partial_gpu_offload_fallback(self):
+        """Jika offload semua layer (-1) gagal di L4 22.5GB VRAM, otomatis fallback ke partial n_gpu_layers + RAM."""
+        import sys
+        import types
+        from unittest.mock import patch
+        import shiro.models as sm
+
+        attempts = []
+
+        class _FakeL4Llama:
+            def __init__(self, **kwargs):
+                ngl = kwargs.get("n_gpu_layers", -1)
+                attempts.append((ngl, kwargs.get("offload_kqv"), kwargs.get("n_ctx")))
+                if ngl == -1 or ngl > 28:
+                    raise ValueError("Failed to load model from file: model/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf")
+                self._ctx = kwargs.get("n_ctx", 32768)
+
+            def n_ctx(self):
+                return self._ctx
+
+        fake_mod = types.SimpleNamespace(Llama=_FakeL4Llama)
+        with patch.dict(sys.modules, {"llama_cpp": fake_mod}), \
+             patch.object(sm, "get_gpu_layers", return_value=-1), \
+             patch.object(sm, "init_vision_handler", return_value=None), \
+             patch.object(sm, "get_optimal_model_tokens", return_value=(32768, 16384)), \
+             patch.object(sm, "check_llama_cpp_gpu_offload", return_value=True), \
+             patch.object(sm, "build_colab_max_gpu_kwargs", return_value={}), \
+             patch.object(sm, "_get_gpu_vram_gb", return_value=22.5):
+            llm, _ = sm.instantiate_llama_model("model/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf")
+
+        self.assertIsNotNone(llm)
+        self.assertEqual(attempts[-1][0], 28)
+        self.assertFalse(attempts[-1][1])
+
 
 if __name__ == "__main__":
     unittest.main()

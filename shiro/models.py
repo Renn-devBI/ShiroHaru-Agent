@@ -1385,6 +1385,41 @@ def instantiate_llama_model(
                     final_kwargs = step_kwargs
                     break
 
+    if load_err is not None and is_gpu:
+        # Hybrid GPU+RAM Partial Offload Fallback (khusus GPU VRAM < ukuran model, mis. L4 22.5GB / T4 15GB + High-RAM)
+        cur_ngl = int(llama_kwargs.get("n_gpu_layers", -1))
+        hybrid_layers = [48, 36, 28, 20, 14, 8, 0]
+        if cur_ngl > 0:
+            hybrid_layers = [n for n in hybrid_layers if n < cur_ngl]
+        for ngl in hybrid_layers:
+            err_msg = str(load_err)
+            load_err = None
+            _release_failed_llama_vram()
+            mode_lbl = f"n_gpu_layers={ngl} + System RAM" if ngl > 0 else "CPU + System RAM (n_gpu_layers=0)"
+            safe_print(
+                f"⚠️ [Hybrid GPU+RAM] VRAM tidak cukup untuk offload semua layer ({err_msg}), "
+                f"mencoba {mode_lbl}..."
+            )
+            hybrid_kwargs = dict(llama_kwargs)
+            hybrid_kwargs["n_gpu_layers"] = ngl
+            hybrid_kwargs["offload_kqv"] = False
+            hybrid_kwargs["use_mmap"] = True
+            hybrid_kwargs["use_mlock"] = False
+            hybrid_kwargs["n_batch"] = min(int(hybrid_kwargs.get("n_batch", 512)), 512)
+            hybrid_kwargs["n_ubatch"] = min(int(hybrid_kwargs.get("n_ubatch", 256)), 256)
+            hybrid_kwargs["n_ctx"] = min(int(hybrid_kwargs.get("n_ctx", chosen_ctx)), 32768)
+            if ngl == 0:
+                hybrid_kwargs["n_ctx"] = min(hybrid_kwargs["n_ctx"], 16384)
+                hybrid_kwargs["n_threads"] = get_optimal_n_threads(0)
+            llm, load_err = _load_with_lora_and_vision_fallback(hybrid_kwargs)
+            if llm is not None:
+                final_kwargs = hybrid_kwargs
+                safe_print(
+                    f"✅ [Hybrid GPU+RAM] Model berhasil dimuat dengan {mode_lbl} "
+                    f"(ctx={hybrid_kwargs['n_ctx']:,})!"
+                )
+                break
+
     if load_err is not None:
         raise load_err
 

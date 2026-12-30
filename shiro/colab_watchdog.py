@@ -56,8 +56,12 @@ def configure_runtime_env() -> Tuple[bool, str]:
     if has_gpu:
         os.environ["SHIRO_GPU_LAYERS"] = "-1"
         os.environ["N_GPU_LAYERS"] = "-1"
-        # Khusus Colab GPU: larang spillover ke System RAM agar seluruh komputasi tetap di VRAM GPU berkecepatan tinggi
-        os.environ.setdefault("GGML_CUDA_ENABLE_UNIFIED_MEMORY", "0")
+        # Pada GPU VRAM besar (>= 38 GB seperti A100/G4/H100), jaga komputasi penuh di VRAM.
+        # Pada GPU VRAM terbatas (L4 22.5GB / T4 15GB), izinkan hybrid offload VRAM + System RAM.
+        if detect_gpu_vram_gb() >= 38.0:
+            os.environ.setdefault("GGML_CUDA_ENABLE_UNIFIED_MEMORY", "0")
+        else:
+            os.environ.pop("GGML_CUDA_ENABLE_UNIFIED_MEMORY", None)
         os.environ.setdefault("CUDA_LAUNCH_BLOCKING", "0")
         os.environ.setdefault("GGML_CUDA_NO_PINNED", "0")
     else:
