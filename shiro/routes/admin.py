@@ -13,7 +13,13 @@ from datetime import datetime
 from flask import Blueprint, request, jsonify
 
 from shiro.config import PROFILE_DIR, MODEL_DIR
-from shiro.auth import get_active_api_key, get_or_create_api_key, verify_api_key
+from shiro.auth import (
+    get_active_api_key,
+    get_or_create_api_key,
+    get_active_antigravity_api_key,
+    get_or_create_antigravity_api_key,
+    verify_api_key,
+)
 from shiro.server_state import state
 from shiro.models import (
     LYRA2_DISPLAY_NAME,
@@ -67,8 +73,9 @@ def health_check():
 
 @admin_bp.route('/api/key', methods=['GET'])
 def get_api_key_info():
-    """Get active API Key and connection info for external bots/clients (v1, v2, v3)"""
+    """Get active API Key and connection info for external bots/clients (v1, v2, v3) and Antigravity"""
     key = get_active_api_key()
+    agy_key = get_active_antigravity_api_key()
     host_url = request.host_url.rstrip('/')
     return jsonify({
         "api_key": key,
@@ -95,6 +102,14 @@ def get_api_key_info():
                 "description": "Kustom base prompt bebas mengikuti instruksi system klien tanpa paksaan bahasa"
             }
         },
+        "antigravity": {
+            "api_key": agy_key,
+            "gateway_url": f"{host_url}/antigravity",
+            "chat_completions": f"{host_url}/antigravity/v1/chat/completions",
+            "models_url": f"{host_url}/antigravity/v1/models",
+            "wire_protocol": "openai",
+            "models": ["qwen-coding", "qwen-reasoning", "qwen-fast"]
+        },
         "documentation": {
             "auth_header": f"Authorization: Bearer {key}",
             "x_api_key": f"X-API-Key: {key}"
@@ -105,6 +120,7 @@ def get_api_key_info():
 def regenerate_api_key_route():
     """Hasilkan API Key baru secara dinamis dan simpan ke riwayat valid"""
     new_key = get_or_create_api_key(force_new=True)
+    agy_key = get_active_antigravity_api_key()
     host_url = request.host_url.rstrip('/')
     return jsonify({
         "success": True,
@@ -128,10 +144,35 @@ def regenerate_api_key_route():
                 "chat_completions": f"{host_url}/v3/chat/completions"
             }
         },
+        "antigravity": {
+            "api_key": agy_key,
+            "gateway_url": f"{host_url}/antigravity",
+            "chat_completions": f"{host_url}/antigravity/v1/chat/completions",
+            "models_url": f"{host_url}/antigravity/v1/models",
+            "wire_protocol": "openai",
+            "models": ["qwen-coding", "qwen-reasoning", "qwen-fast"]
+        },
         "documentation": {
             "auth_header": f"Authorization: Bearer {new_key}",
             "x_api_key": f"X-API-Key: {new_key}"
         }
+    })
+
+
+@admin_bp.route('/api/key/antigravity/regenerate', methods=['POST'])
+def regenerate_antigravity_api_key_route():
+    """Hasilkan API Key khusus Antigravity baru tanpa memengaruhi kunci umum shiro-sk-."""
+    new_agy_key = get_or_create_antigravity_api_key(force_new=True)
+    host_url = request.host_url.rstrip('/')
+    return jsonify({
+        "success": True,
+        "antigravity_api_key": new_agy_key,
+        "gateway_url": f"{host_url}/antigravity",
+        "chat_completions": f"{host_url}/antigravity/v1/chat/completions",
+        "models_url": f"{host_url}/antigravity/v1/models",
+        "wire_protocol": "openai",
+        "models": ["qwen-coding", "qwen-reasoning", "qwen-fast"],
+        "message": "Antigravity API Key baru berhasil di-generate!"
     })
 
 

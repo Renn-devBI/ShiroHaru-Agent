@@ -14,9 +14,10 @@ import base64
 import secrets
 import threading
 from datetime import datetime
+import requests
 from flask import Blueprint, request, jsonify, Response
 
-from shiro.auth import verify_api_key
+from shiro.auth import verify_api_key, verify_antigravity_api_key
 from shiro.server_state import state
 from shiro.models import (
     load_model_config,
@@ -1707,4 +1708,271 @@ def openai_models():
         "object": "list",
         "data": data,
         "current_model": active_model
+    })
+
+
+# =====================================================================
+# Dedicated Antigravity Unified Gateway (/antigravity)
+# =====================================================================
+
+ANTIGRAVITY_MODELS = {
+    "qwen-coding": {
+        "display_name": "Qwen4 35B - Coding",
+        "max_tokens": 131072,
+        "supports_thinking": True,
+        "default_temperature": 0.2,
+        "default_reasoning_effort": "medium",
+        "upstream_env": "SHIRO_ANTIGRAVITY_CODING_URL",
+    },
+    "qwen-reasoning": {
+        "display_name": "Qwen4 35B - Reasoning",
+        "max_tokens": 131072,
+        "supports_thinking": True,
+        "default_temperature": 0.4,
+        "default_reasoning_effort": "high",
+        "upstream_env": "SHIRO_ANTIGRAVITY_REASONING_URL",
+    },
+    "qwen-fast": {
+        "display_name": "Qwen4 35B - Fast",
+        "max_tokens": 65536,
+        "supports_thinking": False,
+        "default_temperature": 0.2,
+        "default_reasoning_effort": "none",
+        "upstream_env": "SHIRO_ANTIGRAVITY_FAST_URL",
+    },
+}
+
+
+def _normalize_antigravity_upstream_url(raw_url: str) -> str:
+    url = str(raw_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.endswith("/chat/completions"):
+        return url
+    if url.endswith("/v1") or url.endswith("/v2") or url.endswith("/v3"):
+        return f"{url}/chat/completions"
+    return f"{url}/v3/chat/completions"
+
+
+def _proxy_antigravity_upstream(target_url: str, payload: dict, stream_mode: bool):
+    """Teruskan request Antigravity ke backend /v3 khusus role (dengan SSE streaming tanpa buffer)."""
+    url = _normalize_antigravity_upstream_url(target_url)
+    upstream_key = os.environ.get("SHIRO_ANTIGRAVITY_UPSTREAM_KEY", "").strip()
+    headers = {"Content-Type": "application/json"}
+    if upstream_key:
+        headers["Authorization"] = f"Bearer {upstream_key}"
+    else:
+        incoming_auth = request.headers.get("Authorization", "").strip()
+        if incoming_auth:
+            headers["Authorization"] = incoming_auth
+        else:
+            x_key = request.headers.get("X-API-Key", "").strip()
+            if x_key:
+                headers["Authorization"] = f"Bearer {x_key}"
+
+    timeout_sec = float(os.environ.get("SHIRO_ANTIGRAVITY_PROXY_TIMEOUT", "300"))
+    try:
+        upstream_res = requests.post(
+            url,
+            json=payload,
+            headers=headers,
+            stream=bool(stream_mode),
+            timeout=timeout_sec,
+        )
+    except requests.RequestException as exc:
+        return jsonify({
+            "error": {
+                "message": f"Antigravity upstream gateway error: {exc}",
+                "type": "upstream_error",
+                "code": "bad_gateway",
+            }
+        }), 502
+
+    if stream_mode:
+        if upstream_res.status_code >= 400:
+            try:
+                err_body = upstream_res.json()
+            except Exception:
+                err_body = {
+                    "error": {
+                        "message": upstream_res.text or "Upstream error",
+                        "type": "upstream_error",
+                    }
+                }
+            upstream_res.close()
+            return jsonify(err_body), upstream_res.status_code
+
+        def _gen():
+            try:
+                for chunk in upstream_res.iter_content(chunk_size=None):
+                    if chunk:
+                        yield chunk
+            finally:
+                upstream_res.close()
+
+        return Response(
+            _gen(),
+            status=upstream_res.status_code,
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    try:
+        return jsonify(upstream_res.json()), upstream_res.status_code
+    except Exception:
+        return Response(
+            upstream_res.text,
+            status=upstream_res.status_code,
+            mimetype=upstream_res.headers.get("Content-Type", "application/json"),
+        )
+
+
+def handle_antigravity_chat_completions():
+    """
+    Gateway khusus Antigravity (wireProtocol: "openai").
+    - Autentikasi terisolasi via verify_antigravity_api_key (agy-sk-...).
+    - Mendukung routing ke 3 upstream role (/v3) via env SHIRO_ANTIGRAVITY_*_URL.
+    - Jika env upstream tidak disetel, langsung memakai model lokal mode direct v3.
+    """
+    if not verify_antigravity_api_key(allow_web_ui=False):
+        return jsonify({
+            "error": {
+                "message": (
+                    "Invalid or missing Antigravity API Key. "
+                    "Provide 'Authorization: Bearer <ANTIGRAVITY_API_KEY>' or 'X-API-Key: <ANTIGRAVITY_API_KEY>'."
+                ),
+                "type": "invalid_request_error",
+                "code": "unauthorized",
+            }
+        }), 401
+
+    try:
+        data = request.json or {}
+        messages = data.get("messages", [])
+        if not messages:
+            return jsonify({
+                "error": {
+                    "message": "No messages provided in request",
+                    "type": "invalid_request_error",
+                }
+            }), 400
+
+        model_name = str(data.get("model") or "qwen-coding").strip()
+        profile_key = model_name.lower()
+        profile = ANTIGRAVITY_MODELS.get(profile_key)
+        stream_mode = bool(data.get("stream", False))
+
+        req_data = dict(data)
+        if profile is not None:
+            if req_data.get("temperature") is None:
+                req_data["temperature"] = profile["default_temperature"]
+            if req_data.get("reasoning_effort") is None and req_data.get("thinking_budget") is None:
+                req_data["reasoning_effort"] = profile["default_reasoning_effort"]
+            if profile["supports_thinking"] and profile_key == "qwen-reasoning":
+                req_data.setdefault("include_reasoning", True)
+            elif not profile["supports_thinking"] and req_data.get("include_reasoning") is None:
+                req_data["include_reasoning"] = False
+
+            upstream_url = os.environ.get(profile["upstream_env"], "").strip()
+            if upstream_url:
+                return _proxy_antigravity_upstream(upstream_url, req_data, stream_mode=stream_mode)
+
+        tools = req_data.get("tools")
+        tool_choice = req_data.get("tool_choice")
+        client_max_tokens = req_data.get("max_tokens") or req_data.get("max_completion_tokens")
+
+        if stream_mode:
+            return _stream_direct_model_completion(
+                messages=messages,
+                model_name=model_name,
+                effective_version="v3",
+                tools=tools,
+                tool_choice=tool_choice,
+                client_max_tokens=client_max_tokens,
+                data=req_data,
+            )
+        return _run_direct_model_completion(
+            messages=messages,
+            model_name=model_name,
+            effective_version="v3",
+            tools=tools,
+            tool_choice=tool_choice,
+            client_max_tokens=client_max_tokens,
+            data=req_data,
+        )
+    except Exception as e:
+        print(f"Error in /antigravity/v1/chat/completions: {e}")
+        return jsonify({
+            "error": {
+                "message": str(e),
+                "type": "server_error",
+            }
+        }), 500
+
+
+@openai_bp.route('/antigravity/v1/chat/completions', methods=['POST'])
+@openai_bp.route('/antigravity/chat/completions', methods=['POST'])
+def antigravity_chat_completions():
+    return handle_antigravity_chat_completions()
+
+
+@openai_bp.route('/antigravity/v1/models', methods=['GET'])
+@openai_bp.route('/antigravity/models', methods=['GET'])
+def antigravity_models():
+    """Daftar model khusus gateway Antigravity (autentikasi terisolasi)."""
+    if not verify_antigravity_api_key(allow_web_ui=False):
+        return jsonify({
+            "error": {
+                "message": (
+                    "Invalid or missing Antigravity API Key. "
+                    "Provide 'Authorization: Bearer <ANTIGRAVITY_API_KEY>' or 'X-API-Key: <ANTIGRAVITY_API_KEY>'."
+                ),
+                "type": "invalid_request_error",
+                "code": "unauthorized",
+            }
+        }), 401
+
+    now_ts = int(time.time())
+    data = []
+    seen = set()
+    for mid, meta in ANTIGRAVITY_MODELS.items():
+        seen.add(mid)
+        data.append({
+            "id": mid,
+            "name": meta["display_name"],
+            "display_name": meta["display_name"],
+            "object": "model",
+            "created": now_ts,
+            "owned_by": "shiro-antigravity",
+            "context_window": meta["max_tokens"],
+            "max_tokens": meta["max_tokens"],
+            "supports_thinking": meta["supports_thinking"],
+        })
+
+    config = load_model_config()
+    current = config.get("current_model", "")
+    current_name = get_model_display_name(current) if current else ""
+    if current_name and current_name not in seen:
+        ctx_win = (
+            get_active_model_ctx(state.llm)
+            if state.llm is not None
+            else get_optimal_model_tokens(current)[0]
+        )
+        data.append({
+            "id": current_name,
+            "name": current_name,
+            "display_name": current_name,
+            "object": "model",
+            "created": now_ts,
+            "owned_by": "shiro-antigravity",
+            "context_window": ctx_win,
+            "max_tokens": ctx_win,
+            "supports_thinking": True,
+            "is_current": True,
+        })
+
+    return jsonify({
+        "object": "list",
+        "data": data,
+        "default_model": "qwen-coding",
     })

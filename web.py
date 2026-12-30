@@ -55,7 +55,11 @@ from shiro.auth import (
     get_active_api_key,
     get_all_valid_api_keys,
     get_or_create_api_key,
-    verify_api_key
+    verify_api_key,
+    get_active_antigravity_api_key,
+    get_all_valid_antigravity_api_keys,
+    get_or_create_antigravity_api_key,
+    verify_antigravity_api_key,
 )
 from shiro.pipeline.inference import get_shiro_reply
 from shiro.pipeline.trace import global_pipeline_manager
@@ -220,6 +224,7 @@ if __name__ == '__main__':
 
     try:
         active_api_key = get_or_create_api_key(force_new=True)
+        active_antigravity_key = get_or_create_antigravity_api_key(force_new=False)
         print("\n" + "=" * 60)
         print("SERVER SHIRO LLMA AKTIF")
         print("Web UI: http://127.0.0.1:7474")
@@ -232,6 +237,11 @@ if __name__ == '__main__':
         print("👉 Chat Endpoint (v1)       : http://127.0.0.1:7474/v1/chat/completions")
         print("👉 Chat Endpoint (v2 VTuber): http://127.0.0.1:7474/v2/chat/completions")
         print("👉 Chat Endpoint (v3 Custom): http://127.0.0.1:7474/v3/chat/completions")
+        print("-" * 60)
+        print("ANTIGRAVITY AI GATEWAY (Qwen4 35B - wireProtocol: openai):")
+        print(f"ANTIGRAVITY GATEWAY URL : http://127.0.0.1:7474/antigravity")
+        print(f"ANTIGRAVITY API KEY     : {active_antigravity_key}")
+        print("Models                  : qwen-coding, qwen-reasoning, qwen-fast")
         print("=" * 60)
         print("Press Ctrl+C to stop\n")
 
