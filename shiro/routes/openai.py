@@ -1952,7 +1952,9 @@ def antigravity_models():
             "created": now_ts,
             "owned_by": "shiro-antigravity",
             "context_window": meta["max_tokens"],
+            "context_length": meta["max_tokens"],
             "max_tokens": meta["max_tokens"],
+            "max_output_tokens": 16384 if meta["supports_thinking"] else 8192,
             "supports_thinking": meta["supports_thinking"],
         })
 
