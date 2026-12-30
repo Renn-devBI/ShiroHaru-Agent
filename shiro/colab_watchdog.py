@@ -145,7 +145,7 @@ def configure_adaptive_context(
         mode = "full"
         scale = 1.0
         context_size = base_ctx
-        label = f"Bawaan Penuh ({context_size:,} · Flagship Qwen4 35B 1M aktif)"
+        label = f"Bawaan Penuh ({context_size:,} · Flagship ShiroHaru-Orion 1M aktif)"
     else:
         mode = "half"
         scale = 0.5

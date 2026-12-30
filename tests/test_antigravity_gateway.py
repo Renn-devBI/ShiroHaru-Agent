@@ -127,7 +127,7 @@ class TestAntigravityGateway(unittest.TestCase):
         r_bot_on_agy_chat = self.client.post(
             "/antigravity/v1/chat/completions",
             headers={"Authorization": f"Bearer {bot_key_2}"},
-            json={"model": "qwen-coding", "messages": [{"role": "user", "content": "hi"}]},
+            json={"model": "shiroharu-orion-coding", "messages": [{"role": "user", "content": "hi"}]},
         )
         self.assertEqual(r_bot_on_agy_chat.status_code, 401)
 
@@ -155,9 +155,9 @@ class TestAntigravityGateway(unittest.TestCase):
         self.assertEqual(body.get("object"), "list")
         by_id = {m["id"]: m for m in body.get("data", [])}
         for mid, ctx, think in [
-            ("qwen-coding", 131072, True),
-            ("qwen-reasoning", 131072, True),
-            ("qwen-fast", 65536, False),
+            ("shiroharu-orion-coding", 131072, True),
+            ("shiroharu-orion-reasoning", 131072, True),
+            ("shiroharu-orion-fast", 65536, False),
         ]:
             self.assertIn(mid, by_id)
             self.assertEqual(by_id[mid]["context_window"], ctx)
@@ -166,9 +166,9 @@ class TestAntigravityGateway(unittest.TestCase):
     def test_chat_completions_non_streaming_and_role_defaults(self):
         agy_key = web.get_or_create_antigravity_api_key(force_new=True)
         expected_temps = {
-            "qwen-coding": 0.2,
-            "qwen-reasoning": 0.4,
-            "qwen-fast": 0.2,
+            "shiroharu-orion-coding": 0.2,
+            "shiroharu-orion-reasoning": 0.4,
+            "shiroharu-orion-fast": 0.2,
         }
         for model_id, expected_temp in expected_temps.items():
             self.fake_llm.calls.clear()
@@ -196,7 +196,7 @@ class TestAntigravityGateway(unittest.TestCase):
             "/antigravity/v1/chat/completions",
             headers={"Authorization": f"Bearer {agy_key}"},
             json={
-                "model": "qwen-coding",
+                "model": "shiroharu-orion-coding",
                 "messages": [{"role": "user", "content": "Reply with AGY_OK only."}],
                 "stream": True,
             },
@@ -212,7 +212,7 @@ class TestAntigravityGateway(unittest.TestCase):
         )
         self.assertEqual(content, "AGY_OK")
         model_ids = {ev.get("model") for ev in events if isinstance(ev, dict)}
-        self.assertEqual(model_ids, {"qwen-coding"})
+        self.assertEqual(model_ids, {"shiroharu-orion-coding"})
 
     def test_admin_key_endpoints(self):
         resp_get = self.client.get("/api/key")
@@ -222,7 +222,7 @@ class TestAntigravityGateway(unittest.TestCase):
         agy = data["antigravity"]
         self.assertTrue(agy["api_key"].startswith("agy-sk-"))
         self.assertTrue(agy["gateway_url"].endswith("/antigravity"))
-        self.assertEqual(agy["models"], ["qwen-coding", "qwen-reasoning", "qwen-fast"])
+        self.assertEqual(agy["models"], ["shiroharu-orion-coding", "shiroharu-orion-reasoning", "shiroharu-orion-fast"])
         orig_bot_key = data["api_key"]
         orig_agy_key = agy["api_key"]
 

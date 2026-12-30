@@ -1716,30 +1716,37 @@ def openai_models():
 # =====================================================================
 
 ANTIGRAVITY_MODELS = {
-    "qwen-coding": {
-        "display_name": "Qwen4 35B - Coding",
+    "shiroharu-orion-coding": {
+        "display_name": "ShiroHaru-Orion - Coding",
         "max_tokens": 131072,
         "supports_thinking": True,
         "default_temperature": 0.2,
         "default_reasoning_effort": "medium",
         "upstream_env": "SHIRO_ANTIGRAVITY_CODING_URL",
     },
-    "qwen-reasoning": {
-        "display_name": "Qwen4 35B - Reasoning",
+    "shiroharu-orion-reasoning": {
+        "display_name": "ShiroHaru-Orion - Reasoning",
         "max_tokens": 131072,
         "supports_thinking": True,
         "default_temperature": 0.4,
         "default_reasoning_effort": "high",
         "upstream_env": "SHIRO_ANTIGRAVITY_REASONING_URL",
     },
-    "qwen-fast": {
-        "display_name": "Qwen4 35B - Fast",
+    "shiroharu-orion-fast": {
+        "display_name": "ShiroHaru-Orion - Fast",
         "max_tokens": 65536,
         "supports_thinking": False,
         "default_temperature": 0.2,
         "default_reasoning_effort": "none",
         "upstream_env": "SHIRO_ANTIGRAVITY_FAST_URL",
     },
+}
+
+_ANTIGRAVITY_LEGACY_ALIASES = {
+    "shiroharu-orion": "shiroharu-orion-coding",
+    "qwen-coding": "shiroharu-orion-coding",
+    "qwen-reasoning": "shiroharu-orion-reasoning",
+    "qwen-fast": "shiroharu-orion-fast",
 }
 
 
@@ -1857,8 +1864,8 @@ def handle_antigravity_chat_completions():
                 }
             }), 400
 
-        model_name = str(data.get("model") or "qwen-coding").strip()
-        profile_key = model_name.lower()
+        model_name = str(data.get("model") or "shiroharu-orion-coding").strip()
+        profile_key = _ANTIGRAVITY_LEGACY_ALIASES.get(model_name.lower(), model_name.lower())
         profile = ANTIGRAVITY_MODELS.get(profile_key)
         stream_mode = bool(data.get("stream", False))
 
@@ -1868,7 +1875,7 @@ def handle_antigravity_chat_completions():
                 req_data["temperature"] = profile["default_temperature"]
             if req_data.get("reasoning_effort") is None and req_data.get("thinking_budget") is None:
                 req_data["reasoning_effort"] = profile["default_reasoning_effort"]
-            if profile["supports_thinking"] and profile_key == "qwen-reasoning":
+            if profile["supports_thinking"] and profile_key == "shiroharu-orion-reasoning":
                 req_data.setdefault("include_reasoning", True)
             elif not profile["supports_thinking"] and req_data.get("include_reasoning") is None:
                 req_data["include_reasoning"] = False
@@ -1974,5 +1981,5 @@ def antigravity_models():
     return jsonify({
         "object": "list",
         "data": data,
-        "default_model": "qwen-coding",
+        "default_model": "shiroharu-orion-coding",
     })

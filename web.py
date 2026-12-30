@@ -238,10 +238,10 @@ if __name__ == '__main__':
         print("👉 Chat Endpoint (v2 VTuber): http://127.0.0.1:7474/v2/chat/completions")
         print("👉 Chat Endpoint (v3 Custom): http://127.0.0.1:7474/v3/chat/completions")
         print("-" * 60)
-        print("ANTIGRAVITY AI GATEWAY (Qwen4 35B - wireProtocol: openai):")
+        print("ANTIGRAVITY AI GATEWAY (ShiroHaru-Orion - wireProtocol: openai):")
         print(f"ANTIGRAVITY GATEWAY URL : http://127.0.0.1:7474/antigravity")
         print(f"ANTIGRAVITY API KEY     : {active_antigravity_key}")
-        print("Models                  : qwen-coding, qwen-reasoning, qwen-fast")
+        print("Models                  : shiroharu-orion-coding, shiroharu-orion-reasoning, shiroharu-orion-fast")
         print("=" * 60)
         print("Press Ctrl+C to stop\n")
 

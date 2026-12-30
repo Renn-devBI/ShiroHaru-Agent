@@ -108,7 +108,7 @@ def get_api_key_info():
             "chat_completions": f"{host_url}/antigravity/v1/chat/completions",
             "models_url": f"{host_url}/antigravity/v1/models",
             "wire_protocol": "openai",
-            "models": ["qwen-coding", "qwen-reasoning", "qwen-fast"]
+            "models": ["shiroharu-orion-coding", "shiroharu-orion-reasoning", "shiroharu-orion-fast"]
         },
         "documentation": {
             "auth_header": f"Authorization: Bearer {key}",
@@ -150,7 +150,7 @@ def regenerate_api_key_route():
             "chat_completions": f"{host_url}/antigravity/v1/chat/completions",
             "models_url": f"{host_url}/antigravity/v1/models",
             "wire_protocol": "openai",
-            "models": ["qwen-coding", "qwen-reasoning", "qwen-fast"]
+            "models": ["shiroharu-orion-coding", "shiroharu-orion-reasoning", "shiroharu-orion-fast"]
         },
         "documentation": {
             "auth_header": f"Authorization: Bearer {new_key}",
@@ -171,7 +171,7 @@ def regenerate_antigravity_api_key_route():
         "chat_completions": f"{host_url}/antigravity/v1/chat/completions",
         "models_url": f"{host_url}/antigravity/v1/models",
         "wire_protocol": "openai",
-        "models": ["qwen-coding", "qwen-reasoning", "qwen-fast"],
+        "models": ["shiroharu-orion-coding", "shiroharu-orion-reasoning", "shiroharu-orion-fast"],
         "message": "Antigravity API Key baru berhasil di-generate!"
     })
 
