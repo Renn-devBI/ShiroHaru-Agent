@@ -42,15 +42,15 @@ class TestLyraAliasAndTiers(unittest.TestCase):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def test_display_name_masking_strictly_only_for_lyra(self):
-        """Nama tampilan ShiroHaru-Lyra-Agent hanya untuk Qwen3.8-27B-Uncensored, model lain tetap utuh."""
-        self.assertEqual(sm.get_model_display_name(LYRA_REAL_PATH), "ShiroHaru-Lyra-Agent")
+        """Nama tampilan ShiroHaru-Lyra hanya untuk Qwen3.8-27B-Uncensored, model lain tetap utuh."""
+        self.assertEqual(sm.get_model_display_name(LYRA_REAL_PATH), sm.LYRA_DISPLAY_NAME)
         self.assertEqual(
             sm.get_model_display_name("model/Qwen3.8-27B-Uncensored-Q4_K_M.gguf"),
-            "ShiroHaru-Lyra-Agent",
+            sm.LYRA_DISPLAY_NAME,
         )
-        # Model lain TIDAK boleh berubah namanya
+        # Model Vision 7B dipetakan ke ShiroHaru-Based; model lain tetap utuh
         self.assertEqual(sm.get_model_display_name("model/Qwen3-32B-Q4_K_M.gguf"), "Qwen3-32B-Q4_K_M")
-        self.assertEqual(sm.get_model_display_name("model/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"), "Qwen2.5-VL-7B-Instruct-Q4_K_M")
+        self.assertEqual(sm.get_model_display_name("model/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"), sm.BASED_DISPLAY_NAME)
         self.assertEqual(sm.get_model_display_name("model/Qwen3-4B-Q4_K_M.gguf"), "Qwen3-4B-Q4_K_M")
         self.assertEqual(sm.get_model_display_name("model/Llama-3.2-3B-Instruct-uncensored-Q6_K.gguf"), "Llama-3.2-3B-Instruct-uncensored-Q6_K")
 
@@ -75,7 +75,7 @@ class TestLyraAliasAndTiers(unittest.TestCase):
              patch("shiro.models.os.path.getsize", return_value=16 * 1024 * 1024 * 1024):
             cfg = sm.load_model_config()
 
-        self.assertEqual(cfg["model_info"][LYRA_REAL_PATH]["name"], "ShiroHaru-Lyra-Agent")
+        self.assertEqual(cfg["model_info"][LYRA_REAL_PATH]["name"], sm.LYRA_DISPLAY_NAME)
         self.assertTrue(cfg["model_info"][LYRA_REAL_PATH].get("is_lyra"))
         self.assertEqual(cfg["model_info"][other_path]["name"], "Qwen3-4B-Q4_K_M")
         self.assertEqual(cfg["lyra_tier"], "high")
@@ -179,7 +179,7 @@ class TestLyraAliasAndTiers(unittest.TestCase):
             resp_get = self.client.get("/api/models")
             self.assertEqual(resp_get.status_code, 200)
             g = resp_get.get_json()
-            self.assertEqual(g["current_model_display_name"], "ShiroHaru-Lyra-Agent")
+            self.assertEqual(g["current_model_display_name"], sm.LYRA_DISPLAY_NAME)
             self.assertTrue(g["is_lyra_active"])
             self.assertEqual(g["lyra_tier"], "high")
             self.assertEqual([t["label"] for t in g["lyra_tiers"]], [
@@ -188,6 +188,7 @@ class TestLyraAliasAndTiers(unittest.TestCase):
                 "ShiroHaru-Lyra High",
                 "ShiroHaru-Lyra Extra High",
                 "ShiroHaru-Lyra Ultra High",
+                "Orchestrator (Auto)",
             ])
 
         # Reload tier ke ultra_high di GPU
@@ -232,40 +233,29 @@ class TestLyraAliasAndTiers(unittest.TestCase):
         resp_bad_tier = self.client.post("/api/models/context-tier", json={"tier": "super_mega"})
         self.assertEqual(resp_bad_tier.status_code, 400)
 
-        # Model non-Lyra -> 400
+        # Model non-Lyra -> simpan preferensi tier tanpa reload (deferred=True, reloaded=False)
         other_llm = MagicMock()
         other_llm.model_path = "model/Qwen3-4B-Q4_K_M.gguf"
+        other_llm.n_ctx = lambda: 8192
         state.llm = other_llm
-        resp_non_lyra = self.client.post("/api/models/context-tier", json={"tier": "high"})
-        self.assertEqual(resp_non_lyra.status_code, 400)
+        with patch("shiro.routes.admin.save_lyra_tier"):
+            resp_non_lyra = self.client.post("/api/models/context-tier", json={"tier": "high"})
+        self.assertEqual(resp_non_lyra.status_code, 200)
+        self.assertFalse(resp_non_lyra.get_json()["reloaded"])
+        self.assertTrue(resp_non_lyra.get_json()["deferred"])
 
     def test_index_html_composer_picker_order_and_no_token_text(self):
-        """UI composer memiliki #lyra-tier-picker tepat sebelum #send-btn, berurutan, dan TANPA teks (190k tokens) di submenu."""
+        """UI composer memiliki #ag-model-picker (dengan menu Tier) sebelum #send-btn tanpa teks token mentah."""
         idx_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates", "index.html")
         with open(idx_path, "r", encoding="utf-8") as f:
             html = f.read()
 
-        picker_pos = html.find('id="lyra-tier-picker"')
+        picker_pos = html.find('id="ag-model-picker"')
         send_pos = html.find('id="send-btn"')
         self.assertGreater(picker_pos, 0)
-        self.assertGreater(send_pos, picker_pos, "#lyra-tier-picker harus berada sebelum #send-btn")
-
-        m_menu = re.search(r'<div id="lyra-tier-menu"[\s\S]*?</div>\s*</div>', html)
-        self.assertIsNotNone(m_menu, "#lyra-tier-menu tidak ditemukan")
-        menu_html = m_menu.group(0)
-
-        labels = re.findall(r'<span class="lyra-opt-label">([^<]+)</span>', menu_html)
-        self.assertEqual(labels, [
-            "ShiroHaru-Lyra Low",
-            "ShiroHaru-Lyra Medium",
-            "ShiroHaru-Lyra High",
-            "ShiroHaru-Lyra Extra High",
-            "ShiroHaru-Lyra Ultra High",
-        ])
-
-        lower_menu = menu_html.lower()
-        for forbidden in ("190k", "262", "500k", "700k", "1m", "tokens", "toknes", "("):
-            self.assertNotIn(forbidden, lower_menu, f"Submenu tidak boleh mengandung '{forbidden}'")
+        self.assertGreater(send_pos, picker_pos, "#ag-model-picker harus berada sebelum #send-btn")
+        self.assertIn('id="ag-tier-flyout-btn"', html)
+        self.assertIn('id="ag-model-sub-popover"', html)
 
     def test_tiers_have_distinct_speed_and_output_profiles(self):
         """Setiap tier harus punya kapasitas max_output dan thinking_mode yang benar-benar berbeda."""

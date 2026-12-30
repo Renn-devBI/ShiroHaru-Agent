@@ -967,10 +967,11 @@ class AdvancedMemoryManager:
         if not self.short_term_history:
             return {}
         
+        now_iso = datetime.now().isoformat()
         session = {
             "session_id": session_id or self._generate_session_id(),
-            "start_time": self.short_term_history[0]["timestamp"],
-            "end_time": self.short_term_history[-1]["timestamp"],
+            "start_time": self.short_term_history[0].get("timestamp") or now_iso,
+            "end_time": self.short_term_history[-1].get("timestamp") or now_iso,
             "turn_count": len(self.short_term_history),
             "summary": self._generate_summary(),
             "key_moments": self._extract_key_moments(),

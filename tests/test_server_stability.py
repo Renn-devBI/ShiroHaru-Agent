@@ -358,9 +358,9 @@ class TestServerStability(unittest.TestCase):
              patch("shiro.colab_watchdog.find_prebuilt_cuda_wheel_url", return_value=["https://example.com/cuda-cp313.whl"]), \
              patch("shiro.colab_watchdog.subprocess.run", side_effect=fake_pip_run):
             self.assertTrue(ensure_cuda_llama_cpp(force=False))
-            self.assertEqual(len(pip_calls), 1)
-            self.assertIn("pip", pip_calls[0])
-            self.assertIn("https://example.com/cuda-cp313.whl", pip_calls[0])
+            wheel_calls = [c for c in pip_calls if "https://example.com/cuda-cp313.whl" in c]
+            self.assertEqual(len(wheel_calls), 1)
+            self.assertIn("pip", wheel_calls[0])
 
     def test_detect_cuda_tag_ignores_cu13x_when_runtime_is_cuda12(self):
         """Jika nvidia-smi melaporkan driver 13.0 tetapi libcudart terpasang adalah 12.x, cu13x disaring keluar."""

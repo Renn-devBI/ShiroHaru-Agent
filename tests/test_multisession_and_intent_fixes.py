@@ -110,7 +110,7 @@ class TestMultiSessionAndIntentFixes(unittest.TestCase):
         self.assertIn("typeof targetSessionId === 'string'", js)
 
         # 2. renderAgentThoughtHTML tidak merender kotak kosong saat tidak ada steps & thoughtText
-        m_rth = re.search(r"function renderAgentThoughtHTML\(meta\)\s*\{([\s\S]*?)const isOpen", js)
+        m_rth = re.search(r"function renderAgentThoughtHTML\(meta\)\s*\{([\s\S]*?)const iconHtml", js)
         self.assertIsNotNone(m_rth)
         self.assertIn("if (!steps.length && !thoughtText) return '';", m_rth.group(1))
         self.assertNotIn("!steps.length && !thoughtText && !isRunning", m_rth.group(1))

@@ -1913,6 +1913,7 @@ def _prepare_inference_payload(
         "disable_thinking": disable_thinking,
         "is_heavy_task": is_heavy_task,
         "roleplay_enabled": roleplay_enabled,
+        "is_user_english_query": is_user_english_query,
         "max_agent_rounds": max_agent_rounds,
         "raw_user_typed": raw_user_typed,
         "msgs": msgs,
@@ -2100,8 +2101,18 @@ def _finalize_inference_output(
     if raw_reply:
         raw_reply = re.sub(r'</?think>', '', raw_reply, flags=re.IGNORECASE).strip()
 
+    is_user_english_query = bool(prep.get("is_user_english_query", False))
+
     if not raw_reply and reasoning_content:
-        raw_reply = "Maaf, respons sebelumnya terpotong saat penalaran internal. Silakan ulangi atau lanjutkan." if not is_user_english_query else "Sorry, the previous response was truncated during internal reasoning. Please retry or continue."
+        # Jika model menulis kode atau jawaban langsung di dalam <think> tanpa teks luar, pertahankan agar tidak hilang
+        if re.search(r"(?:```|\b(?:def|class|function|const|let|var|import|from|return)\b)", reasoning_content):
+            raw_reply = reasoning_content
+        else:
+            raw_reply = (
+                "Maaf, respons sebelumnya terpotong saat penalaran internal. Silakan ulangi atau lanjutkan."
+                if not is_user_english_query
+                else "Sorry, the previous response was truncated during internal reasoning. Please retry or continue."
+            )
 
     if thought_content_override and str(thought_content_override).strip():
         reasoning_content = str(thought_content_override).strip()
