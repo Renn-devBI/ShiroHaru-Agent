@@ -1157,6 +1157,25 @@ def instantiate_llama_model(
     else:
         chosen_ctx = optimal_ctx
 
+    # Hormati skala & batas adaptif berbasis RAM/VRAM (SHIRO_CONTEXT_SCALE / SHIRO_CONTEXT_CAP)
+    if target_ctx_override is None:
+        raw_scale = os.environ.get("SHIRO_CONTEXT_SCALE", "").strip()
+        if raw_scale:
+            try:
+                ctx_scale = float(raw_scale)
+                if 0.1 <= ctx_scale < 1.0:
+                    chosen_ctx = max(4096, int(chosen_ctx * ctx_scale))
+            except Exception:
+                pass
+        raw_cap = os.environ.get("SHIRO_CONTEXT_CAP", "").strip()
+        if raw_cap:
+            try:
+                ctx_cap = int(raw_cap)
+                if ctx_cap >= 4096:
+                    chosen_ctx = min(chosen_ctx, ctx_cap)
+            except Exception:
+                pass
+
     n_threads = get_optimal_n_threads(gpu_layers)
     gpu_offload_ok = check_llama_cpp_gpu_offload(llama_cpp)
     if is_gpu and gpu_offload_ok is False:

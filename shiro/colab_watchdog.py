@@ -66,6 +66,124 @@ def configure_runtime_env() -> Tuple[bool, str]:
     return has_gpu, gpu_info
 
 
+def detect_system_ram_gb() -> float:
+    """Mendeteksi total RAM sistem dalam GB (Linux /proc/meminfo atau Windows GlobalMemoryStatusEx)."""
+    try:
+        if os.path.exists("/proc/meminfo"):
+            with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            return round(int(parts[1]) / (1024.0 * 1024.0), 2)
+    except Exception:
+        pass
+    try:
+        if platform.system() == "Windows":
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return round(stat.ullTotalPhys / (1024.0 ** 3), 2)
+    except Exception:
+        pass
+    return 0.0
+
+
+def detect_gpu_vram_gb() -> float:
+    """Mendeteksi total VRAM GPU pertama dalam GB lewat nvidia-smi."""
+    try:
+        res = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            first = res.stdout.strip().splitlines()[0].strip()
+            return round(float(first) / 1024.0, 2)
+    except Exception:
+        pass
+    return 0.0
+
+
+def configure_adaptive_context(
+    has_gpu: bool,
+    gpu_info: str = "",
+    default_ctx: int = 32768,
+    ram_gb: Optional[float] = None,
+    vram_gb: Optional[float] = None,
+) -> dict:
+    """
+    Menyesuaikan ukuran context secara otomatis berdasarkan ukuran RAM & VRAM:
+    - RAM & VRAM besar (A100 40GB/80GB, G4, H100 High-RAM): gunakan context bawaan penuh (1.0x).
+    - RAM atau VRAM terbatas (L4 24GB, T4 15GB, RAM < 48GB, atau CPU): gunakan setengah (0.5x)
+      disertai cap aman agar respons AI tetap cepat dan tidak OOM.
+    """
+    ram = float(ram_gb) if ram_gb is not None else detect_system_ram_gb()
+    vram = float(vram_gb) if vram_gb is not None else (detect_gpu_vram_gb() if has_gpu else 0.0)
+    base_ctx = max(4096, int(default_ctx))
+
+    is_large_memory = bool(has_gpu and vram >= 38.0 and ram >= 48.0)
+
+    if is_large_memory:
+        mode = "full"
+        scale = 1.0
+        context_size = base_ctx
+        context_cap: Optional[int] = None
+        label = f"Penuh / Bawaan ({context_size:,} default, flagship penuh)"
+        os.environ["SHIRO_CONTEXT_SCALE"] = "1.0"
+        os.environ["SHIRO_CONTEXT_SIZE"] = str(context_size)
+        os.environ.pop("SHIRO_CONTEXT_CAP", None)
+    else:
+        mode = "half"
+        scale = 0.5
+        context_size = max(4096, base_ctx // 2)
+        if not has_gpu or ram < 24.0:
+            context_cap = 16384
+        elif vram < 20.0:
+            context_cap = 32768
+        elif vram < 38.0:
+            context_cap = 65536
+        else:
+            context_cap = None
+
+        if context_cap is not None:
+            label = f"Setengah / Hemat RAM (0.5x, maks {context_cap:,})"
+            os.environ["SHIRO_CONTEXT_CAP"] = str(context_cap)
+        else:
+            label = "Setengah / Hemat RAM (0.5x)"
+            os.environ.pop("SHIRO_CONTEXT_CAP", None)
+
+        os.environ["SHIRO_CONTEXT_SCALE"] = "0.5"
+        os.environ["SHIRO_CONTEXT_SIZE"] = str(context_size)
+
+    return {
+        "mode": mode,
+        "scale": scale,
+        "context_size": context_size,
+        "context_cap": context_cap,
+        "ram_gb": ram,
+        "vram_gb": vram,
+        "label": label,
+    }
+
+
 def refresh_cuda_ldconfig() -> str:
     """Memastikan jalur library CUDA/cuBLAS aktif di LD_LIBRARY_PATH dan ldconfig (Linux)."""
     candidate_globs = [
